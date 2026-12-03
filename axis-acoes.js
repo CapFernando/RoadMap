@@ -719,14 +719,24 @@
       conta[s] = (conta[s] || 0) + 1;
     });
     if (agora && !conta[agora]) conta[agora] = 0;
-    return [{ v: '', n: doDev.length }]
+    var jan = janelaDoPainel(c);
+    var naJanela = doDev.filter(function (m) { return jan.some(function (r) { return SP.naSprint(m, r); }); }).length;
+    return (jan.length ? [{ v: JANELA, n: naJanela, janela: jan }] : []).concat([{ v: '', n: doDev.length }])
       .concat(Object.keys(conta).sort().map(function (s) { return { v: s, n: conta[s], agora: s === agora }; }))
       .concat(fora ? [{ v: '__fora__', n: fora }] : []);
   }
   function casaSprintDoPainel(m, c, f) {
     var SP = mod(c, 'SPRINTPO');
     if (!f || !SP) return true;
+    if (f === JANELA) { var j = janelaDoPainel(c); return !j.length || j.some(function (r) { return SP.naSprint(m, r); }); }
     return f === '__fora__' ? SP.foraDaSprint(m) : SP.naSprint(m, f);
+  }
+  /* A JANELA DO DEV (03/12/2026): anterior (enquanto aberta), atual e proxima
+     (`SPRINTPO.janelaDoDev`) — o padrao do Meu trabalho, como no painel. */
+  var JANELA = '__janela__';
+  function janelaDoPainel(c) {
+    var SP = mod(c, 'SPRINTPO'), D = (c || {}).D || {};
+    return SP && SP.janelaDoDev ? SP.janelaDoDev(D, (c || {}).hoje, D.feriados || []) : [];
   }
 
   /* "POR QUE NAO ESTOU VENDO?" (PRD RF-01 a RF-03, 16/11/2026). As tarefas no
@@ -1300,7 +1310,7 @@
   };
   Object.assign(REGRAS, REGRAS_DO_DEV);
   Object.assign(api, { SUB: SUB, donoDoCard: donoDoCard, mostraNoPainel: mostraNoPainel, doMeuTime: doMeuTime, timeDeOutro: timeDeOutro,
-                       sprintsDoPainel: sprintsDoPainel, casaSprintDoPainel: casaSprintDoPainel, motivosFora: motivosFora,
+                       sprintsDoPainel: sprintsDoPainel, casaSprintDoPainel: casaSprintDoPainel, janelaDoPainel: janelaDoPainel, motivosFora: motivosFora,
                        devsParaVincular: devsParaVincular, pessoasDaConversa: pessoasDaConversa,
                        sugestoesArroba: sugestoesArroba, escolheArroba: escolheArroba });
   Object.assign(api, { soltarEm: soltarEm, podeSoltar: podeSoltar, arrastavel: arrastavel, COLUNAS_BLOQUEADAS_MSG: COLUNAS_BLOQUEADAS_MSG,

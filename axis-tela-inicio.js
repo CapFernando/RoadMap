@@ -847,6 +847,12 @@
     document.head.appendChild(st);
   }
 
+  /* O PADRAO DO FILTRO DE SPRINT (03/12/2026): a janela anterior (enquanto
+     aberta), atual e proxima (`AXIS_ACOES.janelaDoPainel`); sem ela, a atual. */
+  function sprintPadraoMeu() {
+    var AC = window.AXIS_ACOES, cx = AC && AC.contexto ? AC.contexto() : null;
+    return AC && AC.janelaDoPainel && cx && AC.janelaDoPainel(cx).length ? '__janela__' : (H.sprintAtual() || '');
+  }
   function meuTrabalhoDev(ctx) {
     var S = window.SPRINTPO, CAP = window.CAPACIDADE, Q = window.AXIS_QUADRO;
     var vs = H.visiveis();
@@ -871,8 +877,9 @@
        para segunda continuava filtrando a sprint da semana passada, e as tarefas
        da nova "nao apareciam no Meu trabalho". Agora, enquanto a pessoa nao
        escolheu outra no filtro, o padrao vira junto com a semana. */
-    if (sprint && (!EST.sprintPadrao || (!EST.sprintManual && EST.sprintAuto !== sprint && EST.sprint === EST.sprintAuto))) {
-      EST.sprintPadrao = true; EST.sprint = sprint; EST.sprintAuto = sprint;
+    var padraoSp = sprintPadraoMeu();
+    if (padraoSp && (!EST.sprintPadrao || (!EST.sprintManual && EST.sprintAuto !== padraoSp && EST.sprint === EST.sprintAuto))) {
+      EST.sprintPadrao = true; EST.sprint = padraoSp; EST.sprintAuto = padraoSp;
     }
     var opsSprint = AC && AC.sprintsDoPainel ? AC.sprintsDoPainel(vs, cx, sprint) : [];
     // A escolha sobrevive ao redesenho, a nao ser que a sprint tenha saido da lista.
@@ -884,7 +891,7 @@
       ? doPainel.filter(function (m) { return AC.casaSprintDoPainel(m, cx, EST.sprint); })
       : doPainel).filter(function (m) { return casaMeu(m, ctx.D); });
     var times = AC && AC.times ? AC.times() : '';
-    var filtrosAtivos = (EST.sprint !== (sprint || '') ? 1 : 0) + (times ? 1 : 0);
+    var filtrosAtivos = (EST.sprint !== (padraoSp || '') ? 1 : 0) + (times ? 1 : 0);
     filtrosAtivos += (MEU.tipo ? 1 : 0) + (MEU.tema ? 1 : 0) + (MEU.ano ? 1 : 0) + (MEU.mes !== '' ? 1 : 0) + (MEU.sol ? 1 : 0);
     /* TIPO E TEMA COM A CONTAGEM (`f-tipo` e `buildTemaSelect`, dev.html): os
        numeros sao das demandas do dev; o tema so lista os que ele tem. */
@@ -936,9 +943,11 @@
       }).join('') + '</select></span>' +
       // Sprint (368342d): abre na atual; a contagem e a das demandas no seu nome, como no painel.
       (opsSprint.length ? '<span class="qd-par"><label class="note" for="ini-sprint">Sprint</label>' +
-        '<select id="ini-sprint" class="in" data-ini="sprint" style="height:36px" title="Abre na sprint atual. Escolha outra, Todas ou Fora da sprint.">' +
+        '<select id="ini-sprint" class="in" data-ini="sprint" style="height:36px" title="Abre na anterior (se ainda aberta), na atual e na próxima. Escolha outra, Todas ou Fora da sprint.">' +
         opsSprint.map(function (o) {
-          var rot = o.v === '' ? 'Todas' : o.v === '__fora__' ? 'Fora da sprint' : S.rotuloCurto(o.v) + (o.agora ? ' · agora' : '');
+          var rot = o.v === '' ? 'Todas' : o.v === '__fora__' ? 'Fora da sprint'
+            : o.v === '__janela__' ? (o.janela.length === 3 ? 'Anterior, atual e próxima' : 'Atual e próxima') + ' · ' + o.janela.map(function (r) { return S.rotuloCurto(r); }).join(', ')
+            : S.rotuloCurto(o.v) + (o.agora ? ' · agora' : '');
           return opt(o.v, rot + ' (' + o.n + ')', EST.sprint);
         }).join('') + '</select></span>' : '') +
       // Times (5c849fb): por padrao so o seu time; a escolha soma a fila e a vitrine do outro.
@@ -1351,7 +1360,7 @@
         if (q === 'ntf') { EST.ntfFiltro = b.getAttribute('data-f'); EST.ntfLimite = 30; redesenha(el, ctx); return; }
         if (q === 'ntf-mais') { EST.ntfLimite += 30; redesenha(el, ctx); return; }
         // O Limpar do Meu trabalho volta para a sprint atual e so o seu time (o padrao).
-        if (q === 'limpar') { EST.sprint = EST.sprintAuto = H.sprintAtual() || ''; EST.sprintManual = false; MEU.tipo = MEU.tema = MEU.ano = MEU.mes = MEU.sol = MEU.busca = ''; if (window.AXIS_ACOES && AXIS_ACOES.times) AXIS_ACOES.times(''); redesenha(el, ctx); return; }
+        if (q === 'limpar') { EST.sprint = EST.sprintAuto = sprintPadraoMeu(); EST.sprintManual = false; MEU.tipo = MEU.tema = MEU.ano = MEU.mes = MEU.sol = MEU.busca = ''; if (window.AXIS_ACOES && AXIS_ACOES.times) AXIS_ACOES.times(''); redesenha(el, ctx); return; }
         if (q === 'sprint-todas') { EST.sprint = ''; EST.sprintManual = true; redesenha(el, ctx); return; }
         // "Fora da tela" (RF-02): cada motivo desfaz o que esconde aquelas tarefas.
         if (q === 'fora') {

@@ -61,8 +61,9 @@
    card diz de quem e ("No seu nome", "Do time · com Fulano", "Fila do time ·
    sem dono"), o filtro "Mostrar" recorta como o painel dele, e o card da fila
    tem "Pegar" — o gesto de axis-acoes.js, que poe o nome de quem pegou.
-   Como o painel dele (368342d e 5c849fb), o dev abre o Quadro na sprint atual
-   (outra sprint pelo filtro; o Limpar volta para ela) e tem o filtro "Times",
+   Como o painel dele (368342d e 5c849fb), o dev abre o Quadro na anterior
+   (se aberta), na atual e na proxima (`SPRINTPO.janelaDoDev`; outra sprint pelo
+   filtro; o Limpar volta para elas) e tem o filtro "Times",
    que soma a fila de Dados/BI ou Sales Ops a do seu time.
 
    O Meu trabalho (axis-tela-inicio.js) usa o mesmo card, a mesma coluna, o
@@ -107,11 +108,17 @@
   var F = { frente: '', tipo: '', sistema: '', dev: '', sol: '', prazo: '', busca: '', meus: null, vencidas: false, sprint: null, sprintPadrao: false,
             todasConcluidas: false, negadaAberta: false, mais: {}, etapa: '', prod: '', dados: '', estrela: '', prodCol: {} };
 
-  /* A sprint atual e o padrao do dev: so conta como filtro quando ele escolhe outra. */
-  function sprintPadraoDev(ctx) { var a = H.sprintAtual(); return ctx.papel === 'dev' && a ? [a] : null; }
+  /* O padrao do dev e a janela anterior (se aberta) + atual + proxima
+     (`SPRINTPO.janelaDoDev`, 03/12/2026): so conta como filtro quando ele escolhe outra. */
+  function sprintPadraoDev(ctx) {
+    if (ctx.papel !== 'dev') return null;
+    var j = window.SPRINTPO && SPRINTPO.janelaDoDev ? SPRINTPO.janelaDoDev(ctx.D || AX.APP.D || {}, H.hoje(), ((ctx.D || AX.APP.D || {}).feriados) || []) : [];
+    if (!j.length && H.sprintAtual()) j = [H.sprintAtual()];
+    return j.length ? j : null;
+  }
   function sprintEhPadrao(ctx) {
     var p = sprintPadraoDev(ctx);
-    return !!p && !!F.sprint && F.sprint.length === 1 && F.sprint[0] === p[0];
+    return !!p && !!F.sprint && F.sprint.slice().sort().join('|') === p.slice().sort().join('|');
   }
 
   /* O FILTRO SALVO (19/11/2026): o estado acima morria ao recarregar e o quadro
@@ -987,7 +994,7 @@
       '</div></header>';
 
     // ── Alertas e filtros ──
-    // Para o dev o padrao e a sprint atual: "Todas" ou outra sprint contam como filtro.
+    // Para o dev o padrao e a janela anterior/atual/proxima: "Todas" ou outra escolha contam como filtro.
     var sprintAtivo = sprintPadraoDev(ctx) ? !sprintEhPadrao(ctx) : !!F.sprint;
     // Cada coluna filtrada pelo contador conta um (o "Limpar (n)" do admin conta `_kbProdCol`).
     var ativos = (sprintAtivo ? 1 : 0) + (F.meus && times ? 1 : 0) + (F.tipo ? 1 : 0) + (F.sistema ? 1 : 0) + (!F.meus && F.dev ? 1 : 0) + (F.sol ? 1 : 0) + (F.prazo ? 1 : 0) +

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="740ef1901b">
+<html lang="pt-BR" data-build="18b33e8be1">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -758,7 +758,7 @@
      pelo vencimento a partir de novembro. Sem o modulo, o quadro do dev
      desempataria por uma data e os do PM/PO por outra. -->
 <script src="entrega-usuario.js?v=1b8aac9457"></script>
-<script src="sprint.js?v=8e5ada775b"></script>
+<script src="sprint.js?v=69a01b0780"></script>
 <!-- A frente de cada um (`pipelines.js`): a vitrine e o backlog sem dono da
      sprint aparecem só para o time da mesma frente — ver `doMeuTime`. -->
 <script src="requisitos.js?v=cac792c192"></script>
@@ -4611,6 +4611,17 @@ let _sprintEscolhida = false;
 function sprintAtualDev() {
   return window.SPRINTPO ? SPRINTPO.sprintCorrente(window.PRAZO ? PRAZO.hojeISO() : null, state.feriados || []) : '';
 }
+/* A JANELA (03/12/2026): "os devs tenham visão da sprint atual, anterior e a
+   próxima, caso queiram antecipar algo ou fechar algo da anterior caso a sprint
+   ainda esteja aberta". Vira o padrão do filtro (`SPRINTPO.janelaDoDev`): a
+   anterior só enquanto não foi fechada. É calculada a cada desenho, então
+   acompanha o calendário sozinha. */
+const SPRINT_JANELA = '__janela__';
+function janelaDev() {
+  if (!window.SPRINTPO || !SPRINTPO.janelaDoDev) return sprintAtualDev() ? [sprintAtualDev()] : [];
+  return SPRINTPO.janelaDoDev(state, window.PRAZO ? PRAZO.hojeISO() : null, state.feriados || []);
+}
+function sprintPadraoDev() { return janelaDev().length ? SPRINT_JANELA : ''; }
 
 function buildSprintSelect() {
   const sel = document.getElementById('f-sprint');
@@ -4629,7 +4640,12 @@ function buildSprintSelect() {
   // A sprint atual fica na lista mesmo vazia: e o padrao, e o select nao pode abrir sem ela.
   if (agora && !conta[agora]) conta[agora] = 0;
   const rotulos = Object.keys(conta).sort();
+  const jan = janelaDev();
+  const curto = r => SPRINTPO.rotuloCurto ? SPRINTPO.rotuloCurto(r) : r;
+  const naJanela = doDev.filter(m => jan.some(r => SPRINTPO.naSprint(m, r))).length;
   sel.innerHTML =
+    (jan.length ? '<option value="' + SPRINT_JANELA + '">' + (jan.length === 3 ? 'Anterior, atual e próxima' : 'Atual e próxima') +
+      ' · ' + escAttr(jan.map(curto).join(', ')) + ' (' + naJanela + ')</option>' : '') +
     '<option value="">Todas (' + doDev.length + ')</option>' +
     rotulos.map(s => '<option value="' + escAttr(s) + '">' + escAttr(s) +
       (s === agora ? ' · agora' : '') + ' (' + conta[s] + ')</option>').join('') +
@@ -4637,10 +4653,11 @@ function buildSprintSelect() {
   /* A ESCOLHA SOBREVIVE AO REDESENHO — a nao ser que a sprint tenha ficado sem
      demanda nenhuma. Ai ela sai da lista, e manter o valor deixaria o painel
      vazio sem opcao visivel que explicasse por que. */
-  if (agora && (!_sprintPadraoAplicado || (!_sprintEscolhida && _sprintPadraoValor !== agora && antes === _sprintPadraoValor))) {
-    _sprintPadraoAplicado = true; _sprintPadraoValor = agora; sel.value = agora; return;
+  const padrao = sprintPadraoDev() || agora;
+  if (padrao && (!_sprintPadraoAplicado || (!_sprintEscolhida && _sprintPadraoValor !== padrao && antes === _sprintPadraoValor))) {
+    _sprintPadraoAplicado = true; _sprintPadraoValor = padrao; sel.value = padrao; return;
   }
-  sel.value = [...rotulos, '__fora__', ''].includes(antes) ? antes : '';
+  sel.value = [...rotulos, '__fora__', '', SPRINT_JANELA].includes(antes) && (antes !== SPRINT_JANELA || jan.length) ? antes : (padrao || '');
 }
 
 function escAttr(x) { return String(x == null ? '' : x).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
@@ -4652,9 +4669,10 @@ function limparFiltrosDev() {
   ['f-ano','f-mes','f-tipo','f-tema','f-sprint','f-times'].forEach(i => { const e = document.getElementById(i); if (e) e.value = ''; });
   buildTemaSelect();
   buildSprintSelect();
-  // O padrao do filtro de sprint e a sprint atual, e nao "Todas".
+  // O padrao do filtro de sprint e a janela anterior/atual/proxima, e nao "Todas".
   const _fs = document.getElementById('f-sprint');
-  if (_fs && sprintAtualDev()) _fs.value = _sprintPadraoValor = sprintAtualDev();
+  const _pd = sprintPadraoDev() || sprintAtualDev();
+  if (_fs && _pd) _fs.value = _sprintPadraoValor = _pd;
   _sprintEscolhida = false;
   renderKanban();
 }
@@ -4667,7 +4685,7 @@ function atualizaContagemDev() {
   // A sprint atual e o padrao: so conta como filtro quando o dev escolhe outra.
   const ativos = ['f-ano','f-mes','f-tipo','f-tema','f-sprint','f-times'].filter(i => {
     const v = (document.getElementById(i) || {}).value;
-    return i === 'f-sprint' ? v !== sprintAtualDev() : !!v;
+    return i === 'f-sprint' ? v !== (sprintPadraoDev() || sprintAtualDev()) : !!v;
   }).length;
   const btn = document.getElementById('f-limpar');
   if (btn) {
@@ -4711,6 +4729,7 @@ function getFiltered() {
   const now = new Date();
   const curAno = now.getFullYear();
   const curMes = now.getMonth(); // 0-based
+  let _janela = null; // a janela de sprints: calculada uma vez por desenho, so se for usada
   return state.melhorias.filter(m => {
     // Mesclada saiu do fluxo: o dev trata pela demanda principal.
     if (m.mesclado_em) return false;
@@ -4745,6 +4764,7 @@ function getFiltered() {
        ainda não repassou — inclusive as tasks que o próprio dev abriu. */
     const fSprint = document.getElementById('f-sprint')?.value || '';
     if (fSprint === '__fora__') { if (!SPRINTPO.foraDaSprint(m)) return false; }
+    else if (fSprint === '__janela__') { if (!(_janela = _janela || janelaDev()).some(r => SPRINTPO.naSprint(m, r))) return false; }
     else if (fSprint && !SPRINTPO.naSprint(m, fSprint)) return false;
     // Filtro explícito por período
     if (ano || mesN !== null) {

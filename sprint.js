@@ -255,6 +255,22 @@
     return rotuloDeData(iso(hoje) || new Date().toISOString().slice(0, 10), feriados);
   }
 
+  /** A JANELA DO DEV (03/12/2026): "os devs tenham visão da sprint atual,
+   *  anterior e a próxima, caso queiram antecipar algo ou fechar algo da
+   *  anterior caso a sprint ainda esteja aberta". O padrão do filtro de sprint
+   *  do painel do dev e do Quadro. A anterior só entra enquanto não foi
+   *  fechada; a próxima entra sempre (o sem dono dela segue escondido até o
+   *  PM/PO iniciá-la — `escondidaDoTime`). */
+  function janelaDoDev(dados, hoje, feriados) {
+    var a = sprintCorrente(hoje, feriados);
+    if (!a) return [];
+    var ant = sprintAnterior(a, feriados), prox = sprintSeguinte(a, feriados), l = [];
+    if (ant && !estaFechada(dados, ant)) l.push(ant);
+    l.push(a);
+    if (prox) l.push(prox);
+    return l;
+  }
+
   /** A SPRINT EM QUE O PM/PO PÔS ESTA DEMANDA. String vazia = backlog. */
   function doPO(m) {
     var s = txt((m || {}).sprint_po);
@@ -2103,6 +2119,7 @@
     faixaDaSprint: faixaDaSprint,
     sprintAnterior: sprintAnterior,
     sprintCorrente: sprintCorrente,
+    janelaDoDev: janelaDoDev,
     doPO: doPO,
     foraDaSprint: foraDaSprint,
     naSprint: naSprint,
