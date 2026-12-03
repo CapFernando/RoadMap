@@ -390,7 +390,7 @@
   function filaEntra(patch, raizTopo, okMsg) {
     var l = filaLer();
     l.push({ uid: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), patch: filaCodifica(patch),
-             raiz: raizTopo || null, ok: okMsg || '', em: new Date().toISOString(), tent: 0 });
+             raiz: raizTopo || null, ok: okMsg, em: new Date().toISOString(), tent: 0 });
     filaSalvar(l);
     filaPinta();
     setTimeout(filaProcessa, 0);
@@ -423,13 +423,16 @@
         l = filaLer();
         var i = l.findIndex(function (x) { return x.uid === it.uid; });
         if (r && r.ok) {
-          if (i >= 0) { l.splice(i, 1); filaSalvar(l); }
+          if (i >= 0) {
+            l.splice(i, 1);
+            filaSalvar(l);
+            filaPinta();
+            if (it.ok !== false && (it.ok || it.tent)) toast(it.tent ? 'Alterações salvas no servidor.' : it.ok);
+          }
           try { if (raiz.AXIS_ACOES && raiz.AXIS_ACOES.avisaRevertidos) raiz.AXIS_ACOES.avisaRevertidos(r); } catch (_) {}
           if (l.length && temNovaSemCodigo()) { try { await carregar(); desenhar(true); } catch (_) {} }
           if (!l.length) {
-            try { await carregar(); desenhar(true); } catch (_) {}
-            // So avisa quando demorou: no caminho normal o "Salvo." ja saiu na hora.
-            if (it.tent) toast('Alterações salvas no servidor.');
+            carregar(APP.D).then(function (dados) { if (dados) desenhar(true); }).catch(function () {});
           }
           continue;
         }
@@ -489,8 +492,14 @@
     return raiz.HISTCLIENTE ? raiz.HISTCLIENTE.hidrata(j, WORKER, APP.token ? { token: APP.token } : {}) : Promise.resolve(j);
   }
 
-  async function carregar() {
-    var j = await hidrata(await api('dados'));
+  async function carregar(baseEsperada) {
+    // Uma leitura da fila pode terminar depois de outra edicao ou troca de conta.
+    var token = APP.token;
+    var aindaAtual = function () { return baseEsperada === undefined || (APP.D === baseEsperada && APP.token === token); };
+    var dados = await api('dados');
+    if (!aindaAtual()) return;
+    var j = await hidrata(dados);
+    if (!aindaAtual()) return;
     APP.D = comFila(j);
     APP.carregadoEm = Date.now();
     return APP.D;
@@ -569,14 +578,13 @@
     return r;
   }
 
-  /** Guarda a alteracao na fila e ja a mostra na tela, como se tivesse gravado. */
+  /** Mostra a edicao enquanto a fila aguarda confirmacao do servidor. */
   function enfileira(patch, o) {
-    filaEntra(patch, o.raiz, typeof o.ok === 'string' ? o.ok : '');
+    filaEntra(patch, o.raiz, o.ok === false ? false : o.ok || 'Salvo.');
     try {
       if (APP.D && raiz.GRAVACAO && raiz.GRAVACAO.aplicar) APP.D = marcaSalvando(raiz.GRAVACAO.aplicar(APP.D, patch, o.raiz));
     } catch (_) {}
     desenhar(true);
-    if (o.ok !== false) toast(o.ok || 'Salvo.');
     return { ok: true, enfileirado: true, base: APP.D, resp: {} };
   }
 

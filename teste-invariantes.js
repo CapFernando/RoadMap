@@ -25957,8 +25957,9 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
 
     // ── 4dc2aba / bf2d464: a trilha vem do D1 ───────────────────────────
     const APP_SRC = lerTela('axis-app.js');
-    ok(/var j = await hidrata\(await api\('dados'\)\);/.test(APP_SRC) && /H\.api\('dados'\)\.then\(H\.hidrata\)/.test(PKT),
-       'o app hidrata a trilha em toda leitura da base para a tela (carregar e a releitura do poker)');
+    const fCarregar = corpo(APP_SRC, 'async function carregar(baseEsperada) {') || '';
+    ok(!!fCarregar && /H\.api\('dados'\)\.then\(H\.hidrata\)/.test(PKT),
+       'o app tem a rotina de leitura e o poker continua hidratando a trilha');
     /* O historico-cliente.js de verdade faz a busca (a invariante dele esta
        acima); aqui se mede o que o APP passa a ele: o endereco do Worker do app
        e o token da sessao. Sem `fetch` global, para nao cruzar com a de cima. */
@@ -25968,11 +25969,15 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const AXA = require('./axis-app.js');
     pendentes.push((async () => {
       AXA.APP.token = 'tk';
-      const d = await AXA.H.hidrata({ atualizado_em: 'v-app', melhorias: [{ id: 'a' }, { id: 'b' }] });
+      const tela = {};
+      const carregar = new Function('APP', 'api', 'hidrata', 'comFila', fCarregar + '\nreturn carregar;')(
+        tela, async acao => acao === 'dados' ? { atualizado_em: 'v-app', melhorias: [{ id: 'a' }, { id: 'b' }] } : null,
+        AXA.H.hidrata, d => d);
+      const d = await carregar();
       delete global.HISTCLIENTE; delete global.AXIS_APP;
-      ok(d.melhorias[0].historico.length === 1 && d.melhorias[1].historico.length === 0 && chamou.length === 1 &&
+      ok(d === tela.D && d.melhorias[0].historico.length === 1 && d.melhorias[1].historico.length === 0 && chamou.length === 1 &&
          chamou[0].url === AXA.WORKER && chamou[0].cred.token === 'tk',
-         'H.hidrata passa o Worker do app e o token da sessao, e m.historico volta', JSON.stringify(chamou));
+         'carregar aplica a trilha com o endereco do Worker e o token da sessao', JSON.stringify(chamou));
     })());
   })();
 
@@ -30601,6 +30606,31 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        'a fila insiste so na queda; recusa de regra sai da fila e e avisada');
     ok(AXA.includes('setInterval(filaProcessa, FILA_INTERVALO)') && AXA.includes('APP.D = comFila('),
        'a fila roda sozinha e a releitura mantem na tela o que ainda esta na fila');
+    if (fP2) {
+      const caso = (async function () {
+        let lista = [{ uid: 'a', patch: {}, ok: 'Demanda salva.', tent: 0 }];
+        let confirmar, devolverDados, desenhou = false;
+        const gravada = new Promise(resolve => { confirmar = resolve; });
+        const leitura = new Promise(resolve => { devolverDados = resolve; });
+        const contagens = [], mensagens = [];
+        const processa = new Function('APP', 'raiz', 'filaLer', 'filaSalvar', 'filaPinta', 'filaDecodifica',
+          'gravar', 'carregar', 'temNovaSemCodigo', 'desenhar', 'toast',
+          'var _filaRodando = false, _sessaoCaiu = false;\n' + fP2 + '\nreturn filaProcessa;')(
+          { token: 'teste', D: {} }, {}, () => lista.slice(), l => { lista = l; },
+          () => contagens.push(lista.length), p => p, () => gravada, () => leitura,
+          () => false, () => { desenhou = true; }, m => mensagens.push(m));
+        const envio = processa();
+        ok(lista.length === 1 && mensagens.length === 0, 'a gravacao pendente nao tem confirmacao');
+        confirmar({ ok: true });
+        await new Promise(setImmediate);
+        ok(contagens.at(-1) === 0 && mensagens[0] === 'Demanda salva.' && !desenhou,
+           'o recibo do servidor confirma a gravacao mesmo com a releitura pendente');
+        devolverDados({});
+        await envio;
+        ok(desenhou, 'a releitura concluida ainda atualiza o quadro');
+      })();
+      pendentes.push(caso);
+    }
   }
 
   /* HORAS POR TEMA NO APP (PRD RF-28): a aba Por tema dos Paineis repete a
