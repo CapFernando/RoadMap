@@ -25211,11 +25211,12 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
            'a regra roda nas tres portas: publish, dev-publish e a API');
       }
       // O PAINEL DO DEV ABRE NA SPRINT ATUAL (05/11/2026); Limpar volta para ela e ela nao conta como filtro.
-      ok(/if \(agora && \(!_sprintPadraoAplicado \|\| \(!_sprintEscolhida && _sprintPadraoValor !== agora && antes === _sprintPadraoValor\)\)\) \{/.test(DEV) &&
-         /if \(_fs && sprintAtualDev\(\)\) _fs\.value = _sprintPadraoValor = sprintAtualDev\(\);\s*_sprintEscolhida = false;/.test(DEV) &&
+      // 03/12/2026: o padrao passou a ser a janela anterior (se aberta) + atual + proxima (`sprintPadraoDev`).
+      ok(/if \(padrao && \(!_sprintPadraoAplicado \|\| \(!_sprintEscolhida && _sprintPadraoValor !== padrao && antes === _sprintPadraoValor\)\)\) \{/.test(DEV) &&
+         /const _pd = sprintPadraoDev\(\) \|\| sprintAtualDev\(\);\s*if \(_fs && _pd\) _fs\.value = _sprintPadraoValor = _pd;\s*_sprintEscolhida = false;/.test(DEV) &&
          /id="f-sprint" class="filter-select" onchange="_sprintEscolhida = true; renderKanban\(\)"/.test(DEV) &&
-         /i === 'f-sprint' \? v !== sprintAtualDev\(\) : !!v/.test(DEV),
-         'o painel do dev abre na sprint atual, outra sprint pelo filtro, e o Limpar volta para a atual');
+         /i === 'f-sprint' \? v !== \(sprintPadraoDev\(\) \|\| sprintAtualDev\(\)\) : !!v/.test(DEV),
+         'o painel do dev abre na janela anterior/atual/proxima, outra sprint pelo filtro, e o Limpar volta para a janela');
       // O filtro opcional "Times" (05/11/2026) soma outro time sem mudar o padrao.
       ok(ver('Gabriel Fernandes', { dados_bi: true }, 'dados') && !ver('Gabriel Fernandes', { dados_bi: true }, 'sales'),
          'com o filtro Times em Dados/BI, o dev de Desenvolvimento ve a fila de Dados');
@@ -26464,7 +26465,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     {
       // As opcoes do filtro de sprint e o padrao na sprint atual (buildSprintSelect, 368342d).
       const selVelho = new Function('window', 'document', 'state', 'currentDev', 'SPRINTPO', 'DEVNOME', 'PRAZO',
-        'let _sprintPadraoAplicado = false; let _sprintPadraoValor = ""; let _sprintEscolhida = false;\n' + corte('function sprintAtualDev() {') + '\n' + corte('function escAttr(x) {') + '\n' +
+        'let _sprintPadraoAplicado = false; let _sprintPadraoValor = ""; let _sprintEscolhida = false; const SPRINT_JANELA = "__janela__";\n' + corte('function sprintAtualDev() {') + '\n' +
+        corte('function janelaDev() {') + '\n' + corte('function sprintPadraoDev() {') + '\n' + corte('function escAttr(x) {') + '\n' +
         corte('function buildSprintSelect() {') + '\nreturn { build: buildSprintSelect, escolhe: () => { _sprintEscolhida = true; } };');
       const divS = [];
       [[EU, '2026-11-05'], [EU, '2026-11-10'], ['Bia', '2026-11-05'], ['Ninguem', '2026-11-20']].forEach(([quem, hoje]) => {
@@ -26478,10 +26480,11 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
         const opA = AC.sprintsDoPainel(D.melhorias, ctx(D, { quem, nomes: [quem] }), agora).map(o => o.v + ':' + o.n).join(' ');
         const padraoV = sel.value;
         sel.value = '__fora__'; build();
-        if (opV !== opA || padraoV !== agora || sel.value !== '__fora__')
+        // 03/12/2026: o padrao e a janela anterior (se aberta) + atual + proxima (`janelaDoDev`).
+        if (opV !== opA || padraoV !== '__janela__' || sel.value !== '__fora__')
           divS.push(quem + '/' + hoje + ': ' + opV + ' [' + padraoV + '] / ' + opA + ' [' + agora + ']');
       });
-      ok(divS.length === 0, 'as opcoes do filtro de sprint do Meu trabalho = buildSprintSelect do painel (a atual mesmo vazia, Fora da sprint), e o padrao e a sprint atual so na primeira montagem',
+      ok(divS.length === 0, 'as opcoes do filtro de sprint do Meu trabalho = buildSprintSelect do painel (a janela, a atual mesmo vazia, Fora da sprint), e o padrao e a janela anterior/atual/proxima so na primeira montagem',
          divS.join(' | '));
       /* A VIRADA DA SEMANA COM A ABA ABERTA (16/11/2026): "as tarefas da S3-11
          nao aparecem no Meu trabalho". O padrao era aplicado so uma vez; agora
@@ -26495,10 +26498,20 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
         vv.build(); const sexta = sel.value;
         hoje = '2026-11-16'; vv.build(); const segunda = sel.value;
         vv.escolhe(); sel.value = '__fora__'; hoje = '2026-11-23'; vv.build(); const escolhida = sel.value;
-        ok(sexta === 'S2-11-2026' && segunda === 'S3-11-2026' && escolhida === '__fora__',
-           'com a aba aberta de sexta para segunda, o filtro do painel vira para a sprint nova; a que o dev escolheu fica', [sexta, segunda, escolhida].join(' > '));
+        // A janela e calculada a cada desenho: o padrao fica '__janela__' e as sprints dentro dele viram com a semana.
+        const SPj = SPm.janelaDoDev(D, '2026-11-13', []).join(), SPj2 = SPm.janelaDoDev(D, '2026-11-16', []).join();
+        ok(sexta === '__janela__' && segunda === '__janela__' && escolhida === '__fora__' && SPj.indexOf('S2-11-2026') >= 0 && SPj2.indexOf('S3-11-2026') >= 0,
+           'com a aba aberta de sexta para segunda, o filtro do painel segue na janela, que vira para a sprint nova; a que o dev escolheu fica', [sexta, segunda, escolhida, SPj, SPj2].join(' > '));
       }
-      ok(/!EST\.sprintManual && EST\.sprintAuto !== sprint && EST\.sprint === EST\.sprintAuto/.test(lerTela('axis-tela-inicio.js')) &&
+      {
+        /* A JANELA DO DEV (03/12/2026): "visao da sprint atual, anterior e a
+           proxima ... fechar algo da anterior caso a sprint ainda esteja aberta". */
+        const aberta = SPm.janelaDoDev({ sprints: [] }, '2026-11-16', []);
+        const fechada = SPm.janelaDoDev({ sprints: [{ rotulo: 'S2-11-2026', em: '2026-11-14T12:00:00Z' }] }, '2026-11-16', []);
+        ok(aberta.join() === 'S2-11-2026,S3-11-2026,S4-11-2026' && fechada.join() === 'S3-11-2026,S4-11-2026',
+           'a janela do dev: anterior so enquanto nao fechada, atual e proxima', aberta.join() + ' / ' + fechada.join());
+      }
+      ok(/!EST\.sprintManual && EST\.sprintAuto !== padraoSp && EST\.sprint === EST\.sprintAuto/.test(lerTela('axis-tela-inicio.js')) &&
          /spr\.onchange = function \(\) \{ EST\.sprint = spr\.value; EST\.sprintManual = true;/.test(lerTela('axis-tela-inicio.js')),
          'e o Meu trabalho do app tambem: o padrao vira com a semana enquanto a pessoa nao escolhe outra sprint');
       /* "POR QUE NAO ESTOU VENDO?" (PRD RF-01 a RF-03, tarefa 1.0): `motivosFora`
@@ -26818,10 +26831,12 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       }
     }
     const INI = lerTela('axis-tela-inicio.js'), QDT = lerTela('axis-tela-quadro.js');
-    ok(/if \(sprint && \(!EST\.sprintPadrao \|\|[^\n]*\)\) \{\s*EST\.sprintPadrao = true; EST\.sprint = sprint; EST\.sprintAuto = sprint;/.test(INI) &&
-       /AC\.casaSprintDoPainel\(m, cx, EST\.sprint\)/.test(INI) && /if \(q === 'limpar'\) \{ EST\.sprint = EST\.sprintAuto = H\.sprintAtual\(\) \|\| ''; EST\.sprintManual = false;[^\n]*AXIS_ACOES\.times\(''\)/.test(INI) &&
-       /var filtrosAtivos = \(EST\.sprint !== \(sprint \|\| ''\) \? 1 : 0\) \+ \(times \? 1 : 0\);/.test(INI) && /data-ini="times"/.test(INI),
-       'Meu trabalho do dev abre na sprint atual, a atual nao conta como filtro, e o Limpar volta para ela e para o seu time');
+    // 03/12/2026: o padrao e a janela anterior (se aberta) + atual + proxima (`sprintPadraoMeu`), e sem ela a atual.
+    ok(/if \(padraoSp && \(!EST\.sprintPadrao \|\|[^\n]*\)\) \{\s*EST\.sprintPadrao = true; EST\.sprint = padraoSp; EST\.sprintAuto = padraoSp;/.test(INI) &&
+       /'__janela__' : \(H\.sprintAtual\(\) \|\| ''\)/.test(INI) &&
+       /AC\.casaSprintDoPainel\(m, cx, EST\.sprint\)/.test(INI) && /if \(q === 'limpar'\) \{ EST\.sprint = EST\.sprintAuto = sprintPadraoMeu\(\); EST\.sprintManual = false;[^\n]*AXIS_ACOES\.times\(''\)/.test(INI) &&
+       /var filtrosAtivos = \(EST\.sprint !== \(padraoSp \|\| ''\) \? 1 : 0\) \+ \(times \? 1 : 0\);/.test(INI) && /data-ini="times"/.test(INI),
+       'Meu trabalho do dev abre na janela anterior/atual/proxima, ela nao conta como filtro, e o Limpar volta para ela e para o seu time');
     ok(/if \(!F\.sprintPadrao && ctx\.papel === 'dev'\) \{ F\.sprintPadrao = true; if \(sprintPadraoDev\(ctx\)\) F\.sprint = sprintPadraoDev\(ctx\); \}/.test(QDT) &&
        /F\.sprint = sprintPadraoDev\(ctx\); F\.vencidas = false;/.test(QDT) && /var sprintAtivo = sprintPadraoDev\(ctx\) \? !sprintEhPadrao\(ctx\) : !!F\.sprint;/.test(QDT) && /var ativos = \(sprintAtivo \? 1 : 0\)/.test(QDT) &&
        /data-filtro="times"/.test(QDT) && /AXIS_ACOES\.times\(s\.value\)/.test(QDT),
