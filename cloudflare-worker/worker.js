@@ -1078,7 +1078,10 @@ function registraHistorico(recebido, servidor, quem, origem) {
     if (!Array.isArray(recebido.__histNovos)) {
       Object.defineProperty(recebido, '__histNovos', { value: [], enumerable: false, writable: true });
     }
-    recebido.__histNovos.push({ id: m.id, entrada });
+    // `resumo` serve ao aviso do dash (dashEventos); o D1 do historico so le id e entrada.
+    recebido.__histNovos.push({ id: m.id, entrada,
+      resumo: { codigo: m.codigo || '', titulo: m.titulo || '', sprint: m.sprint_po || m.sprint || '',
+                dev: m.dev || '', projeto_id: m.projeto_id || '', tema_id: m.tema_id || '' } });
     n += mudancas.length;
   }
   return n;
@@ -4728,6 +4731,173 @@ async function pokerEstado(db, codigo) {
   };
 }
 
+/* ═══ AVISO AO DASH DA SPRINT (envio na gravacao + fila no D1) ══════════════
+ *
+ * Cada gravacao que poe demanda em PLANEJADO, VALIDACAO DA AREA ou VALIDACAO
+ * PM/PO vira UM POST para o dash da sprint, com todas as demandas daquela
+ * gravacao no mesmo lote. Roda no `waitUntil`, depois da resposta: a tela nao
+ * espera o dash.
+ *
+ * A FILA: antes do envio o lote vai para a tabela `dash_saida` do D1. O que o
+ * dash confirmou (resposta 2xx) sai dela; o que falhou fica, e o cron de 10 em
+ * 10 minutos reenvia, com espera crescente, ate DASH_MAX_TENTATIVAS. Passou
+ * disso, fica guardado e aparece no `dash-saida` (admin), que reenvia sob pedido.
+ *
+ * LIGADO POR `DASH_PUSH=1`, com DASH_WEBHOOK_URL e DASH_WEBHOOK_SEGREDO (secret).
+ * Faltando qualquer um, nada roda: nenhuma consulta a mais em gravacao alguma e
+ * o cron acorda e volta. Desligar e apagar DASH_PUSH: volta na hora.
+ *
+ * CUSTO NO PLANO: o POST e subrequisicao (nao conta como requisicao) e espera de
+ * rede nao e CPU. Sao ~1.300 entradas nessas etapas por mes (historico, out-dez
+ * 2026), um envio por gravacao, mais ~4.500 acordadas do cron por mes.
+ *
+ * ASSINATURA: `X-Roadmap-Assinatura: sha256=<hex>` = HMAC-SHA256(segredo,
+ * `X-Roadmap-Em` + "." + corpo). O dash confere, e recusa `em` velho (reenvio
+ * de terceiro). IDEMPOTENCIA: `evento_id` e fixo por evento; um reenvio repete o
+ * id, e o dash ignora o que ja recebeu.
+ *
+ * O QUE VAI: codigo, titulo, etapa de/para, sprint, responsavel, projeto, tema,
+ * quando e quem. Nada de descricao, anexo ou solicitante. */
+const DASH_ETAPAS = ['planejado', 'validacao_area', 'validacao'];
+const DASH_LOTE = 100;
+const DASH_MAX_TENTATIVAS = 30;
+const DASH_TIMEOUT_MS = 8000;
+const DASH_ESPERA_MAX_MIN = 360;
+const CRON_ESPELHO = '0 9 * * *';
+
+function dashLigado(env) {
+  return !!env && String(env.DASH_PUSH || '').trim() === '1' &&
+    !!String(env.DASH_WEBHOOK_URL || '').trim() && !!String(env.DASH_WEBHOOK_SEGREDO || '').trim() &&
+    !!env.POKER_DB;
+}
+
+/** Da fila do historico desta gravacao, so as ENTRADAS nas etapas do dash. */
+function dashEventos(fila) {
+  const fora = [];
+  (fila || []).forEach(x => {
+    const e = x && x.entrada;
+    if (!x || !x.id || !e || !Array.isArray(e.mudancas)) return;
+    const m = e.mudancas.find(c => c && c.campo === 'status_planejamento' && DASH_ETAPAS.indexOf(String(c.para)) >= 0);
+    if (!m) return;
+    const r = x.resumo || {};
+    fora.push({
+      evento_id: x.id + '|' + e.em + '|' + m.para,
+      demanda_id: x.id,
+      codigo: String(r.codigo || ''),
+      titulo: String(r.titulo || ''),
+      etapa_de: m.de == null ? '' : String(m.de),
+      etapa_para: String(m.para),
+      sprint: String(r.sprint || ''),
+      dev: String(r.dev || ''),
+      projeto_id: String(r.projeto_id || ''),
+      tema_id: String(r.tema_id || ''),
+      em: String(e.em || ''),
+      por: String(e.quem || ''),
+    });
+  });
+  return fora;
+}
+
+async function dashAssina(segredo, em, corpo) {
+  const enc = new TextEncoder();
+  const k = await crypto.subtle.importKey('raw', enc.encode(segredo), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const s = await crypto.subtle.sign('HMAC', k, enc.encode(em + '.' + corpo));
+  return 'sha256=' + Array.from(new Uint8Array(s)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+let _criouDashSaida = false;
+async function dashTabela(db) {
+  if (_criouDashSaida) return;
+  await db.batch([
+    db.prepare('CREATE TABLE IF NOT EXISTS dash_saida (evento_id TEXT PRIMARY KEY, corpo TEXT NOT NULL, ' +
+      'criado_em TEXT NOT NULL, tentativas INTEGER NOT NULL DEFAULT 0, proxima_em TEXT NOT NULL, ultimo_erro TEXT)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS dash_saida_proxima ON dash_saida (proxima_em)'),
+  ]);
+  _criouDashSaida = true;
+}
+
+async function dashPost(env, eventos, fetchFn) {
+  const em = new Date().toISOString();
+  const corpo = JSON.stringify({ origem: 'roadmap', em, eventos });
+  const resp = await (fetchFn || fetch)(String(env.DASH_WEBHOOK_URL).trim(), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'User-Agent': 'roadmap-worker',
+      'X-Roadmap-Em': em,
+      'X-Roadmap-Assinatura': await dashAssina(String(env.DASH_WEBHOOK_SEGREDO).trim(), em, corpo),
+    },
+    body: corpo,
+    signal: AbortSignal.timeout(DASH_TIMEOUT_MS),
+  });
+  if (!resp || !resp.ok) throw new Error('dash respondeu ' + (resp ? resp.status : 'sem resposta'));
+}
+
+/** Tira da fila o que o dash confirmou, ou marca a tentativa com espera crescente. */
+async function dashBaixa(db, ids, erro, tentativas) {
+  for (let i = 0; i < ids.length; i += 50) {
+    const lote = ids.slice(i, i + 50), marcas = lote.map(() => '?').join(',');
+    if (!erro) {
+      await db.prepare('DELETE FROM dash_saida WHERE evento_id IN (' + marcas + ')').bind(...lote).run();
+    } else {
+      const espera = Math.min(DASH_ESPERA_MAX_MIN, 10 * Math.pow(2, Math.max(0, tentativas || 0)));
+      const proxima = new Date(Date.now() + espera * 60000).toISOString();
+      await db.prepare('UPDATE dash_saida SET tentativas = tentativas + 1, proxima_em = ?, ultimo_erro = ? ' +
+        'WHERE evento_id IN (' + marcas + ')').bind(proxima, String(erro).slice(0, 300), ...lote).run();
+    }
+  }
+}
+
+/** Na gravacao: guarda o lote na fila e tenta mandar na hora. */
+async function dashEnfileiraEEnvia(env, eventos, fetchFn) {
+  if (!eventos.length) return { enviados: 0 };
+  const db = env.POKER_DB;
+  await dashTabela(db);
+  const agora = new Date().toISOString();
+  for (let i = 0; i < eventos.length; i += 20) {
+    const lote = eventos.slice(i, i + 20);
+    await db.prepare('INSERT OR IGNORE INTO dash_saida (evento_id, corpo, criado_em, proxima_em) VALUES ' +
+      lote.map(() => '(?, ?, ?, ?)').join(', '))
+      .bind(...lote.flatMap(e => [e.evento_id, JSON.stringify(e), agora, agora])).run();
+  }
+  const ids = eventos.map(e => e.evento_id);
+  try { await dashPost(env, eventos, fetchFn); }
+  catch (e) { await dashBaixa(db, ids, (e && e.message) || e, 0); throw e; }
+  await dashBaixa(db, ids, null);
+  return { enviados: eventos.length };
+}
+
+/** No cron (e no reenvio do admin): manda o que esta vencido na fila, um lote por vez. */
+async function dashDrena(env, fetchFn) {
+  if (!dashLigado(env)) return { enviados: 0 };
+  const db = env.POKER_DB;
+  await dashTabela(db);
+  const r = await db.prepare('SELECT evento_id, corpo, tentativas FROM dash_saida WHERE proxima_em <= ? AND tentativas < ? ' +
+    'ORDER BY criado_em LIMIT ?').bind(new Date().toISOString(), DASH_MAX_TENTATIVAS, DASH_LOTE).all();
+  const linhas = (r && r.results) || [];
+  if (!linhas.length) return { enviados: 0 };
+  const eventos = [], ids = [];
+  let tent = 0;
+  linhas.forEach(l => {
+    ids.push(l.evento_id);
+    tent = Math.max(tent, Number(l.tentativas) || 0);
+    try { eventos.push(JSON.parse(l.corpo)); } catch (_) { /* corpo ilegivel: sai da fila junto */ }
+  });
+  try { if (eventos.length) await dashPost(env, eventos, fetchFn); }
+  catch (e) { await dashBaixa(db, ids, (e && e.message) || e, tent); throw e; }
+  await dashBaixa(db, ids, null);
+  return { enviados: eventos.length };
+}
+
+async function dashSituacao(db) {
+  await dashTabela(db);
+  const r = await db.prepare('SELECT COUNT(*) AS pendentes, ' +
+    'SUM(CASE WHEN tentativas >= ? THEN 1 ELSE 0 END) AS desistidos, MIN(criado_em) AS mais_antigo, ' +
+    'MAX(ultimo_erro) AS um_erro FROM dash_saida').bind(DASH_MAX_TENTATIVAS).first();
+  return { pendentes: Number((r && r.pendentes) || 0), desistidos: Number((r && r.desistidos) || 0),
+           mais_antigo: (r && r.mais_antigo) || '', um_erro: (r && r.um_erro) || '' };
+}
+
 export default {
   /* A FILA DO HISTORICO E POR REQUISICAO. As rotas recolhem as entradas novas
      ao gravar (`textoDaBase`); elas so vao para o D1 se a rota terminou bem —
@@ -4739,6 +4909,18 @@ export default {
     if (_histFila.length && resp && resp.status >= 200 && resp.status < 300) {
       try { await guardaHistorico(env, _histFila); }
       catch (e) { console.log('historico: ' + ((e && e.message) || e)); }
+    }
+    /* O AVISO AO DASH: so se a rota terminou bem, e depois da resposta. Falha
+       aqui fica na fila do D1 e o cron reenvia; a gravacao ja valeu. */
+    if (_histFila.length && dashLigado(env) && resp && resp.status >= 200 && resp.status < 300) {
+      const eventos = dashEventos(_histFila);
+      if (eventos.length) {
+        const t0 = Date.now();
+        const tarefa = dashEnfileiraEEnvia(env, eventos)
+          .then(r => console.log(JSON.stringify({ acao: 'dash-aviso', ok: true, ms: Date.now() - t0, enviados: r.enviados })))
+          .catch(e => console.log(JSON.stringify({ acao: 'dash-aviso', ok: false, ms: Date.now() - t0, eventos: eventos.length, motivo: String((e && e.message) || e) })));
+        if (ctx && ctx.waitUntil) ctx.waitUntil(tarefa); else await tarefa;
+      }
     }
     /* A GRAVACAO DUPLA: so se a rota terminou bem (como o historico) e depois
        da resposta. Erro aqui nao volta para a tela: a base ja foi gravada. */
@@ -4755,9 +4937,18 @@ export default {
   /* A COMPARACAO DIARIA (wrangler.toml, [triggers] crons). Desligada junto com
      o espelho: sem ESPELHO_D1=1 o cron acorda e volta. */
   async scheduled(event, env, ctx) {
-    if (!espelhoLigado(env) || !env.POKER_DB) return;
-    const tarefa = espelhoCompara(env, ghCliente(env), 'cron')
-      .catch(e => console.log(JSON.stringify({ acao: 'espelho-comparar', ok: false, origem: 'cron', motivo: String((e && e.message) || e) })));
+    let tarefa = null;
+    if (event && event.cron && event.cron !== CRON_ESPELHO) {
+      /* O REENVIO DO AVISO AO DASH (cron de 10 em 10 min). Desligado, volta aqui. */
+      if (!dashLigado(env)) return;
+      tarefa = dashDrena(env)
+        .then(r => { if (r.enviados) console.log(JSON.stringify({ acao: 'dash-reenvio', ok: true, enviados: r.enviados })); })
+        .catch(e => console.log(JSON.stringify({ acao: 'dash-reenvio', ok: false, motivo: String((e && e.message) || e) })));
+    } else {
+      if (!espelhoLigado(env) || !env.POKER_DB) return;
+      tarefa = espelhoCompara(env, ghCliente(env), 'cron')
+        .catch(e => console.log(JSON.stringify({ acao: 'espelho-comparar', ok: false, origem: 'cron', motivo: String((e && e.message) || e) })));
+    }
     if (ctx && ctx.waitUntil) ctx.waitUntil(tarefa); else await tarefa;
   },
 };
@@ -8308,6 +8499,29 @@ async function rotear(request, env, _histFila) {
       const permV = await exigePapel(env, body, ['admin'], headers);
       if (permV.recusa) return permV.recusa;
       return json({ ok: true, chave: String(env.VIEW_CHAVE || '').trim() }, 200, headers);
+    }
+
+    /* A FILA DO AVISO AO DASH: quantos esperam, quantos desistiram e um erro de
+       amostra (op status); `reenviar` volta os desistidos para a fila e manda
+       um lote na hora. */
+    if (body.action === 'dash-saida') {
+      const permD = await exigePapel(env, body, ['admin'], headers);
+      if (permD.recusa) return permD.recusa;
+      const db = env.POKER_DB;
+      if (!db) return json({ error: 'indisponivel', detail: 'O banco D1 não está disponível neste ambiente.' }, 503, headers);
+      const ligado = dashLigado(env);
+      try {
+        if (String(body.op || 'status') === 'reenviar') {
+          if (!ligado) return json({ error: 'desligado', detail: 'O aviso ao dash está desligado (variáveis DASH_PUSH, DASH_WEBHOOK_URL e DASH_WEBHOOK_SEGREDO).' }, 409, headers);
+          await dashTabela(db);
+          await db.prepare('UPDATE dash_saida SET tentativas = 0, proxima_em = ?').bind(new Date().toISOString()).run();
+          const r = await dashDrena(env);
+          return json(Object.assign({ ok: true, ligado }, r, await dashSituacao(db)), 200, headers);
+        }
+        return json(Object.assign({ ok: true, ligado }, await dashSituacao(db)), 200, headers);
+      } catch (e) {
+        return json({ error: 'dash', detail: 'O aviso ao dash falhou: ' + String((e && e.message) || e).slice(0, 200) }, 502, headers);
+      }
     }
 
     if (body.action === 'espelho-d1') {

@@ -43,8 +43,10 @@ database_id = "03dd80b0-ea64-4042-bc23-6e7ee438b7cc"
 # com a variavel ESPELHO_D1=1 — sem ela, acorda e volta, sem custo.
 # Para ligar o espelho: `wrangler secret put ESPELHO_D1` (valor 1) ou a
 # variavel no painel do Worker. Desligar e apagar a variavel: volta na hora.
+# A segunda (de 10 em 10 min) reenvia a fila do aviso ao dash da sprint
+# (`dash_saida` no D1); so trabalha com DASH_PUSH=1 e a URL e o segredo do dash.
 [triggers]
-crons = ["0 9 * * *"]
+crons = ["0 9 * * *", "*/10 * * * *"]
 
 # Repositorio DO DADO. O repo do site e publico (GitHub Pages) e servia
 # data/melhorias.json como arquivo estatico: qualquer pessoa com a URL lia a base
