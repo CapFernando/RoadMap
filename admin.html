@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="abf088a831">
+<html lang="pt-BR" data-build="e1f8049c35">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -5364,6 +5364,8 @@ function renderEntregasSprint() {
   };
   const msTodas = (state.melhorias || []).filter(m => {
     if (ehMesclada(m)) return false;
+    // AudaxAuto fica fora da conta da sprint (SPRINTPO.contaNaSprint), como no placar.
+    if (SPRINTPO.contaNaSprint && !SPRINTPO.contaNaSprint(m, _esSprint)) return false;
     if (!regraEs) return SPRINTPO.naSprint(m, _esSprint);
     const st = sitEs(m);
     return st === 'negada' ? SPRINTPO.naSprint(m, _esSprint) : !!st;

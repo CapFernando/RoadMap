@@ -24007,6 +24007,15 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
            bal.pendentes.map(m => m.codigo).join() === 'AX-9003',
            'AudaxAuto sai da conta da S1-12-2026 em diante e continua nas sprints anteriores',
            'S1-12=' + naS112 + ' S5-11=' + naS511 + ' balanco=' + bal.pendentes.map(m => m.codigo).join());
+        /* O RESUMO DA ABA SPRINTS monta a propria lista (esResumo no AXIS, msTodas no
+           admin) e contava AudaxAuto no "% entregues" (04/12/2026: 162 contra 154 do
+           placar). As duas copias tem de passar pelo contaNaSprint. */
+        const SPRS = fs.readFileSync('axis-tela-sprints.js', 'utf8');
+        const esR = corpo(SPRS, 'function esResumo(') || '';
+        const admT = (ADMIN.match(/const msTodas = \(state\.melhorias \|\| \[\]\)\.filter\(m => \{[\s\S]*?\n  \}\);/) || [''])[0];
+        ok(/var todas = vivas\.filter\(function \(m\) \{[\s\S]{0,200}!SPm\.contaNaSprint\(m, r\)\) return false;/.test(esR) &&
+           /!SPRINTPO\.contaNaSprint\(m, _esSprint\)\) return false;/.test(admT),
+           'AudaxAuto fica fora do resumo da aba Sprints (AXIS e admin), como no placar');
       }
 
       // Os casos que a regra TEM de pegar e soltar, afirmados um a um.
