@@ -1545,6 +1545,8 @@
   function esResumo(SPm, etapa, vivas, r, hoje, projetos, feriados, esteira, esteiraDe, fech) {
     var S = esSituacao(SPm, etapa, r, feriados || [], fech), sit = S.sit;
     var todas = vivas.filter(function (m) {
+      // AudaxAuto fica fora da conta da sprint (SPRINTPO.contaNaSprint), como no placar.
+      if (SPm.contaNaSprint && !SPm.contaNaSprint(m, r)) return false;
       if (!S.regra) return SPm.naSprint(m, r);
       var st = sit(m);
       return st === 'negada' ? SPm.naSprint(m, r) : !!st;
