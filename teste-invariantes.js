@@ -30844,7 +30844,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const LPI = +((W.match(/const ESPELHO_LINHAS_POR_INSERT = (\d+);/) || [])[1]), MAX = +((W.match(/const ESPELHO_MAX_LINHAS = (\d+);/) || [])[1]);
     ok(LPI * 5 <= 100 && Math.ceil(MAX / LPI) + 1 + 2 <= 40, 'cada INSERT cabe nos 100 parametros do D1 e a chamada fica longe das 50 consultas do plano Free', LPI + ' por insert, ' + MAX + ' por chamada');
     const WT = fs.readFileSync('cloudflare-worker/wrangler.toml', 'utf8');
-    ok(/\[triggers\]\s*\ncrons = \["0 9 \* \* \*"[,\]]/.test(WT), 'o wrangler.toml declara o cron diario');
+    ok(/\[triggers\]\s*\ncrons = \["0 9 \* \* \*"\]/.test(WT), 'o wrangler.toml declara o cron diario');
     const fQ = corpo(W, "if (body.action === 'quem-sou') {") || '';
     ok(fQ.includes('espelhoLigado(env) && env.POKER_DB && ident.usuario && ident.usuario.area_produto'), 'a diferenca so vai no quem-sou da area de produto, com o espelho ligado');
     const fE = corpo(W, "if (body.action === 'espelho-d1') {") || '';
@@ -31034,49 +31034,41 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        'espelho: Sincronizar (admin) e a comparacao leem o D1 de verdade');
   }
 
-  /* ═══ AVISO AO DASH DA SPRINT (fila no D1 + disparo de 10 em 10 minutos) ═══ */
+  /* ═══ AVISO AO DASH DA SPRINT (fila no D1; o n8n consulta) ═══════════════ */
   {
     const ini = W.indexOf('/* ═══ AVISO AO DASH DA SPRINT');
     const fim = W.indexOf('export default {');
     ok(ini > 0 && fim > ini, 'aviso ao dash: o bloco existe antes do export');
     const D = new Function(W.slice(ini, fim) +
-      '\nreturn { dashLigado, dashEventos, dashEnfileira, dashDrena, dashSituacao, CRON_ESPELHO, DASH_MAX_TENTATIVAS };')();
+      '\nreturn { dashLigado, dashEventos, dashEnfileira, dashConsulta, dashSituacao, dashTokenConfere, DASH_GUARDA_DIAS };')();
 
     // D1 de mentira: so as consultas que o bloco faz, sobre um Map.
     const d1Falso = () => {
-      const t = new Map();
+      const t = new Map(), meta = new Map();
       const stmt = (sql) => ({
         b: [],
         bind(...a) { this.b = a; return this; },
         async run() {
           const b = this.b;
           if (/^INSERT OR IGNORE INTO dash_saida/.test(sql)) {
-            for (let i = 0; i < b.length; i += 4) if (!t.has(b[i])) t.set(b[i], { evento_id: b[i], corpo: b[i + 1], criado_em: b[i + 2], proxima_em: b[i + 3], tentativas: 0, ultimo_erro: null });
-          } else if (/^DELETE FROM dash_saida/.test(sql)) b.forEach(id => t.delete(id));
-          else if (/^UPDATE dash_saida SET tentativas = tentativas \+ 1/.test(sql)) {
-            b.slice(2).forEach(id => { const r = t.get(id); if (r) { r.tentativas++; r.proxima_em = b[0]; r.ultimo_erro = b[1]; } });
-          } else if (/^UPDATE dash_saida SET tentativas = 0/.test(sql)) t.forEach(r => { r.tentativas = 0; r.proxima_em = b[0]; });
+            for (let i = 0; i < b.length; i += 3) if (!t.has(b[i])) t.set(b[i], { evento_id: b[i], corpo: b[i + 1], criado_em: b[i + 2] });
+          } else if (/^DELETE FROM dash_saida WHERE criado_em </.test(sql)) t.forEach((r, k) => { if (r.criado_em < b[0]) t.delete(k); });
+          else if (/^DELETE FROM dash_saida WHERE evento_id IN/.test(sql)) b.forEach(id => t.delete(id));
+          else if (/^INSERT INTO dash_meta/.test(sql)) meta.set(b[0], b[1]);
           else throw new Error('sql inesperado: ' + sql);
           return {};
         },
         async all() {
-          const [agora, max, lim] = this.b;
-          const rs = [...t.values()].filter(r => r.proxima_em <= agora && r.tentativas < max)
-            .sort((x, y) => x.criado_em.localeCompare(y.criado_em)).slice(0, lim);
-          return { results: rs.map(r => ({ ...r })) };
+          return { results: [...t.values()].sort((x, y) => x.criado_em.localeCompare(y.criado_em)).slice(0, this.b[0]).map(r => ({ ...r })) };
         },
         async first() {
+          if (/^SELECT COUNT\(\*\) AS n FROM/.test(sql)) return { n: t.size };
+          if (/^SELECT valor FROM dash_meta/.test(sql)) return meta.has(this.b[0]) ? { valor: meta.get(this.b[0]) } : null;
           const rs = [...t.values()];
-          return { pendentes: rs.length, desistidos: rs.filter(r => r.tentativas >= this.b[0]).length,
-                   mais_antigo: rs.map(r => r.criado_em).sort()[0] || null, um_erro: rs.map(r => r.ultimo_erro).filter(Boolean)[0] || null };
+          return { pendentes: rs.length, mais_antigo: rs.map(r => r.criado_em).sort()[0] || null };
         },
       });
-      return { t, prepare: stmt, async batch() { return []; } };
-    };
-    const fetchFalso = (status) => {
-      const f = async (url, o) => { f.chamadas.push({ url, o }); return { ok: status >= 200 && status < 300, status }; };
-      f.chamadas = [];
-      return f;
+      return { t, meta, prepare: stmt, async batch() { return []; } };
     };
     const entrada = (para, de, em) => ({ em, quem: 'Ana', origem: 'quadro', mudancas: [{ campo: 'status_planejamento', de, para }] });
     const fila = [
@@ -31093,67 +31085,48 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        'aviso ao dash: o evento leva id fixo, sprint, etapa de/para e quem — e nada de descricao', JSON.stringify(ev[0]));
 
     const db = d1Falso();
-    const env = { DASH_PUSH: '1', DASH_WEBHOOK_URL: 'https://dash.exemplo/webhook/axis-atualizar', DASH_WEBHOOK_TOKEN: 'tk', POKER_DB: db };
-    ok(D.dashLigado(env) && !D.dashLigado({ ...env, DASH_PUSH: '' }) && !D.dashLigado({ ...env, DASH_WEBHOOK_TOKEN: '' }) && !D.dashLigado({ ...env, DASH_WEBHOOK_URL: ' ' }) && !D.dashLigado({ ...env, POKER_DB: null }),
-       'aviso ao dash: so liga com DASH_PUSH=1, a URL, o token e o D1');
+    const env = { DASH_FILA: '1', DASH_TOKEN: 'tk-certo', POKER_DB: db };
+    ok(D.dashLigado(env) && !D.dashLigado({ ...env, DASH_FILA: '' }) && !D.dashLigado({ ...env, DASH_TOKEN: ' ' }) && !D.dashLigado({ ...env, POKER_DB: null }),
+       'aviso ao dash: so liga com DASH_FILA=1, o token e o D1');
 
     pendentes.push((async () => {
-      // 1) A gravacao so enfileira; varias gravacoes viram UM disparo no cron.
+      ok(await D.dashTokenConfere(env, 'tk-certo') && !(await D.dashTokenConfere(env, 'tk-errado')) && !(await D.dashTokenConfere(env, '')) && !(await D.dashTokenConfere({ DASH_TOKEN: '' }, '')),
+         'aviso ao dash: o token confere so quando e igual ao DASH_TOKEN (vazio nunca confere)');
+
+      // 1) A gravacao enfileira; o mesmo evento nao duplica.
       await D.dashEnfileira(env, ev.slice(0, 1));
       await D.dashEnfileira(env, ev.slice(1));
-      await D.dashEnfileira(env, ev.slice(0, 1));           // a mesma entrada de novo: nao duplica
-      ok(db.t.size === 3, 'aviso ao dash: a gravacao so enfileira, e o mesmo evento nao duplica', String(db.t.size));
-      const f1 = fetchFalso(200);
-      const r1 = await D.dashDrena(env, f1);
-      const c = f1.chamadas[0] || { o: { headers: {} } };
-      ok(r1.enviados === 3 && f1.chamadas.length === 1 && c.o.method === 'POST' && JSON.parse(c.o.body).eventos.length === 3 && db.t.size === 0,
-         'aviso ao dash: o cron faz UM POST com tudo o que estava na fila, e ela esvazia com 2xx', JSON.stringify({ r1, n: f1.chamadas.length, fila: db.t.size }));
-      ok(c.url === env.DASH_WEBHOOK_URL && c.o.headers['X-Roadmap-Token'] === 'tk' && !('X-Roadmap-Assinatura' in c.o.headers),
-         'aviso ao dash: o POST vai para o webhook com o token no cabecalho X-Roadmap-Token');
-      const f0 = fetchFalso(200);
-      ok((await D.dashDrena(env, f0)).enviados === 0 && f0.chamadas.length === 0, 'aviso ao dash: fila vazia, o cron nao chama o dash');
-
-      // 2) Dash fora do ar: fica na fila, com tentativa contada e espera adiante.
-      await D.dashEnfileira(env, ev);
-      let caiu = false;
-      try { await D.dashDrena(env, fetchFalso(503)); } catch (_) { caiu = true; }
-      const linhas = [...db.t.values()];
-      ok(caiu && linhas.length === 3 && linhas.every(l => l.tentativas === 1 && l.proxima_em > new Date().toISOString() && /503/.test(l.ultimo_erro)),
-         'aviso ao dash: falha do dash deixa os eventos na fila, com a tentativa contada e espera adiante', JSON.stringify(linhas[0]));
-
-      // 3) O cron so manda o que venceu; vencido, manda e esvazia.
-      const f3 = fetchFalso(200);
-      ok((await D.dashDrena(env, f3)).enviados === 0 && f3.chamadas.length === 0, 'aviso ao dash: o cron nao reenvia antes da espera vencer');
-      db.t.forEach(r => { r.proxima_em = '2000-01-01T00:00:00.000Z'; });
-      const depois = await D.dashDrena(env, f3);
-      ok(depois.enviados === 3 && f3.chamadas.length === 1 && db.t.size === 0,
-         'aviso ao dash: vencida a espera, o cron manda e a fila esvazia', JSON.stringify(depois));
-
-      // 4) Passado o teto de tentativas, desiste (fica guardado e aparece na situacao).
       await D.dashEnfileira(env, ev.slice(0, 1));
-      db.t.forEach(r => { r.tentativas = D.DASH_MAX_TENTATIVAS; r.proxima_em = '2000-01-01T00:00:00.000Z'; r.ultimo_erro = 'dash respondeu 500'; });
-      const f4 = fetchFalso(200);
-      const des = await D.dashDrena(env, f4);
-      const sit = await D.dashSituacao(db);
-      ok(des.enviados === 0 && f4.chamadas.length === 0 && sit.pendentes === 1 && sit.desistidos === 1,
-         'aviso ao dash: passado o teto, o cron desiste e a situacao mostra o desistido', JSON.stringify(sit));
+      ok(db.t.size === 3, 'aviso ao dash: a gravacao enfileira, e o mesmo evento nao duplica', String(db.t.size));
 
-      // 5) Desligado, o cron nao toca no banco nem na rede.
-      const f5 = fetchFalso(200);
-      const off = await D.dashDrena({ ...env, DASH_PUSH: '0' }, f5);
-      ok(off.enviados === 0 && f5.chamadas.length === 0, 'aviso ao dash: desligado, o cron volta sem enviar');
+      // 2) A consulta do n8n devolve tudo, marca como lido e grava a hora da consulta.
+      const c1 = await D.dashConsulta(db);
+      ok(c1.houve === true && c1.eventos.length === 3 && c1.restam === 0 && db.t.size === 0,
+         'aviso ao dash: a consulta diz que houve movimento, traz os eventos e os tira da fila', JSON.stringify({ houve: c1.houve, n: c1.eventos.length, restam: c1.restam }));
+      const c2 = await D.dashConsulta(db);
+      ok(c2.houve === false && c2.eventos.length === 0, 'aviso ao dash: a consulta seguinte, sem movimento, diz que nao houve');
+      const sit = await D.dashSituacao(db);
+      ok(sit.pendentes === 0 && sit.ultima_consulta && sit.ultima_consulta.lidos === 0 && /^\d{4}-/.test(sit.ultima_consulta.em),
+         'aviso ao dash: a situacao do admin mostra a ultima consulta do n8n', JSON.stringify(sit));
+
+      // 3) Fila sem leitor: o vencido sai na gravacao seguinte.
+      db.t.set('velho', { evento_id: 'velho', corpo: '{}', criado_em: '2000-01-01T00:00:00.000Z' });
+      await D.dashEnfileira(env, ev.slice(0, 1));
+      ok(!db.t.has('velho') && db.t.size === 1, 'aviso ao dash: evento com mais de ' + D.DASH_GUARDA_DIAS + ' dias sai da fila');
     })().catch((e) => ok(false, 'aviso ao dash: comportamento', e.message)));
 
-    // Ligacoes: a fila do historico leva o resumo; a gravacao so enfileira; o cron dispara.
+    // Ligacoes.
     ok(/recebido\.__histNovos\.push\(\{ id: m\.id, entrada,\s*resumo: \{ codigo:/.test(W),
        'aviso ao dash: a entrada do historico leva o resumo (codigo, sprint, responsavel)');
-    ok(/dashLigado\(env\) && resp && resp\.status >= 200 && resp\.status < 300\)[\s\S]{0,200}dashEventos\(_histFila\)[\s\S]{0,200}dashEnfileira\(env, eventos\)/.test(W) && !/dashPost\(/.test(corpo(W, 'async function dashEnfileira(') || 'dashPost('),
-       'aviso ao dash: a gravacao que terminou bem so enfileira — nada e enviado na hora');
-    ok(/event\.cron !== CRON_ESPELHO\)[\s\S]{0,200}dashDrena\(env\)/.test(W),
-       'aviso ao dash: o cron de 10 em 10 minutos e quem dispara');
+    ok(/dashLigado\(env\) && resp && resp\.status >= 200 && resp\.status < 300\)[\s\S]{0,200}dashEventos\(_histFila\)[\s\S]{0,200}dashEnfileira\(env, eventos\)/.test(W),
+       'aviso ao dash: so a gravacao que terminou bem enfileira');
+    const rota = corpo(W, "if (body.action === 'dash-movimento') {") || '';
+    ok(rota.indexOf('dashLigado(env)') >= 0 && rota.indexOf("dashTokenConfere(env, request.headers.get('X-Roadmap-Token'))") > rota.indexOf('dashLigado(env)') &&
+       rota.indexOf('dashConsulta(') > rota.indexOf('dashTokenConfere('),
+       'aviso ao dash: a consulta do n8n confere o token do cabecalho ANTES de ler a fila');
+    ok(/'dash-movimento':\s*\{ max: \d+, janela: \d+ \}/.test(W), 'aviso ao dash: a consulta do n8n tem freio');
     const TOML = fs.readFileSync('cloudflare-worker/wrangler.toml', 'utf8');
-    ok(TOML.includes('crons = ["' + D.CRON_ESPELHO + '", "*/10 * * * *"]'),
-       'aviso ao dash: o wrangler tem o cron do espelho (o mesmo de CRON_ESPELHO) e o de 10 em 10 minutos');
+    ok(/crons = \["0 9 \* \* \*"\]/.test(TOML), 'aviso ao dash: nao ha cron novo — quem busca e o n8n');
   }
 
   Promise.all(pendentes).then(() => {
