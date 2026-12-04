@@ -294,6 +294,8 @@ const LIMITES = {
   'dados':          { max: 40,  janela: 60 },
   'historico':      { max: 40,  janela: 60 },
   'historico-importar': { max: 30, janela: 60 },
+  // O n8n do BI consulta de 10 em 10 minutos; 10 por minuto sobra para testes.
+  'dash-movimento': { max: 10, janela: 60 },
   // poker-estado fica de fora: o painel faz polling a cada 1,5s (~40/min por pessoa)
 };
 
@@ -1078,7 +1080,10 @@ function registraHistorico(recebido, servidor, quem, origem) {
     if (!Array.isArray(recebido.__histNovos)) {
       Object.defineProperty(recebido, '__histNovos', { value: [], enumerable: false, writable: true });
     }
-    recebido.__histNovos.push({ id: m.id, entrada });
+    // `resumo` serve ao aviso do dash (dashEventos); o D1 do historico so le id e entrada.
+    recebido.__histNovos.push({ id: m.id, entrada,
+      resumo: { codigo: m.codigo || '', titulo: m.titulo || '', sprint: m.sprint_po || m.sprint || '',
+                dev: m.dev || '', projeto_id: m.projeto_id || '', tema_id: m.tema_id || '' } });
     n += mudancas.length;
   }
   return n;
@@ -4728,6 +4733,140 @@ async function pokerEstado(db, codigo) {
   };
 }
 
+/* ═══ AVISO AO DASH DA SPRINT (fila no D1; o n8n consulta) ══════════════════
+ *
+ * Cada gravacao que poe demanda em PLANEJADO, VALIDACAO DA AREA ou VALIDACAO
+ * PM/PO grava os eventos na tabela `dash_saida` do D1, no `waitUntil`, depois
+ * da resposta.
+ *
+ * QUEM BUSCA E O N8N do time de BI. Ele roda dentro da rede da Audax e alcanca
+ * este Worker; o contrario nao (o webhook `axis-atualizar` vive em 172.16.30.10,
+ * e o navegador bloqueia chamar http interno de uma pagina https). De 10 em 10
+ * minutos o n8n chama a acao `dash-movimento` com o cabecalho `X-Roadmap-Token`.
+ * A resposta diz se houve movimento desde a ultima consulta, com os eventos, e
+ * os marca como lidos (saem da fila). Houve: o n8n roda a atualizacao do dash.
+ * Nao houve: nada roda — a atualizacao inteira (login, busca de todas as
+ * demandas, foto) so acontece quando tem motivo.
+ *
+ * LIGADO POR `DASH_FILA=1`, com DASH_TOKEN (secret). Faltando um, a gravacao nao
+ * enfileira nada (nenhuma consulta a mais) e `dash-movimento` responde 503.
+ * Desligar e apagar DASH_FILA: volta na hora.
+ *
+ * CUSTO NO PLANO: uma consulta leve a cada 10 minutos (~4.500 requisicoes por
+ * mes, leitura pelo indice) e ~1.300 eventos gravados por mes.
+ *
+ * FILA SEM LEITOR: se o n8n parar de consultar, o que tiver mais de
+ * DASH_GUARDA_DIAS dias e apagado na gravacao seguinte. O admin ve a situacao
+ * (pendentes, o mais antigo e a ultima consulta) pela acao `dash-saida`.
+ *
+ * O QUE VAI: codigo, titulo, etapa de/para, sprint, responsavel, projeto, tema,
+ * quando e quem. Nada de descricao, anexo ou solicitante. */
+const DASH_ETAPAS = ['planejado', 'validacao_area', 'validacao'];
+const DASH_LOTE = 500;
+const DASH_GUARDA_DIAS = 30;
+
+function dashLigado(env) {
+  return !!env && String(env.DASH_FILA || '').trim() === '1' &&
+    !!String(env.DASH_TOKEN || '').trim() && !!env.POKER_DB;
+}
+
+/** Da fila do historico desta gravacao, so as ENTRADAS nas etapas do dash. */
+function dashEventos(fila) {
+  const fora = [];
+  (fila || []).forEach(x => {
+    const e = x && x.entrada;
+    if (!x || !x.id || !e || !Array.isArray(e.mudancas)) return;
+    const m = e.mudancas.find(c => c && c.campo === 'status_planejamento' && DASH_ETAPAS.indexOf(String(c.para)) >= 0);
+    if (!m) return;
+    const r = x.resumo || {};
+    fora.push({
+      evento_id: x.id + '|' + e.em + '|' + m.para,
+      demanda_id: x.id,
+      codigo: String(r.codigo || ''),
+      titulo: String(r.titulo || ''),
+      etapa_de: m.de == null ? '' : String(m.de),
+      etapa_para: String(m.para),
+      sprint: String(r.sprint || ''),
+      dev: String(r.dev || ''),
+      projeto_id: String(r.projeto_id || ''),
+      tema_id: String(r.tema_id || ''),
+      em: String(e.em || ''),
+      por: String(e.quem || ''),
+    });
+  });
+  return fora;
+}
+
+/** O token do n8n confere? Compara os hashes, em tempo que nao depende de onde difere. */
+async function dashTokenConfere(env, recebido) {
+  const esperado = String((env && env.DASH_TOKEN) || '').trim();
+  const veio = String(recebido || '').trim();
+  if (!esperado || !veio) return false;
+  const enc = new TextEncoder();
+  const [a, b] = await Promise.all([crypto.subtle.digest('SHA-256', enc.encode(esperado)),
+                                    crypto.subtle.digest('SHA-256', enc.encode(veio))]);
+  const x = new Uint8Array(a), y = new Uint8Array(b);
+  let dif = 0;
+  for (let i = 0; i < x.length; i++) dif |= x[i] ^ y[i];
+  return dif === 0;
+}
+
+let _criouDashSaida = false;
+async function dashTabela(db) {
+  if (_criouDashSaida) return;
+  await db.batch([
+    db.prepare('CREATE TABLE IF NOT EXISTS dash_saida (evento_id TEXT PRIMARY KEY, corpo TEXT NOT NULL, criado_em TEXT NOT NULL)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS dash_saida_criado ON dash_saida (criado_em)'),
+    db.prepare('CREATE TABLE IF NOT EXISTS dash_meta (chave TEXT PRIMARY KEY, valor TEXT)'),
+  ]);
+  _criouDashSaida = true;
+}
+
+/** Na gravacao: guarda os eventos na fila (o mesmo evento nao duplica) e apaga o vencido. */
+async function dashEnfileira(env, eventos) {
+  if (!eventos.length) return { enfileirados: 0 };
+  const db = env.POKER_DB;
+  await dashTabela(db);
+  const agora = new Date().toISOString();
+  for (let i = 0; i < eventos.length; i += 30) {
+    const lote = eventos.slice(i, i + 30);
+    await db.prepare('INSERT OR IGNORE INTO dash_saida (evento_id, corpo, criado_em) VALUES ' +
+      lote.map(() => '(?, ?, ?)').join(', '))
+      .bind(...lote.flatMap(e => [e.evento_id, JSON.stringify(e), agora])).run();
+  }
+  const limite = new Date(Date.now() - DASH_GUARDA_DIAS * 864e5).toISOString();
+  await db.prepare('DELETE FROM dash_saida WHERE criado_em < ?').bind(limite).run();
+  return { enfileirados: eventos.length };
+}
+
+/** A consulta do n8n: o que esta na fila (ate DASH_LOTE), e marca como lido. */
+async function dashConsulta(db) {
+  await dashTabela(db);
+  const r = await db.prepare('SELECT evento_id, corpo FROM dash_saida ORDER BY criado_em LIMIT ?').bind(DASH_LOTE).all();
+  const linhas = (r && r.results) || [];
+  const eventos = [];
+  linhas.forEach(l => { try { eventos.push(JSON.parse(l.corpo)); } catch (_) { /* ilegivel: sai junto */ } });
+  // Apaga SO o que foi lido: o que entrou entre o SELECT e aqui fica para a proxima.
+  const ids = linhas.map(l => l.evento_id);
+  for (let i = 0; i < ids.length; i += 50) {
+    const lote = ids.slice(i, i + 50);
+    await db.prepare('DELETE FROM dash_saida WHERE evento_id IN (' + lote.map(() => '?').join(',') + ')').bind(...lote).run();
+  }
+  const resto = await db.prepare('SELECT COUNT(*) AS n FROM dash_saida').first();
+  await db.prepare('INSERT INTO dash_meta (chave, valor) VALUES (?, ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor')
+    .bind('ultima_consulta', JSON.stringify({ em: new Date().toISOString(), lidos: eventos.length })).run();
+  return { houve: eventos.length > 0, eventos, restam: Number((resto && resto.n) || 0) };
+}
+
+async function dashSituacao(db) {
+  await dashTabela(db);
+  const r = await db.prepare('SELECT COUNT(*) AS pendentes, MIN(criado_em) AS mais_antigo FROM dash_saida').first();
+  const u = await db.prepare('SELECT valor FROM dash_meta WHERE chave = ?').bind('ultima_consulta').first();
+  let ultima = null;
+  try { ultima = u && u.valor ? JSON.parse(u.valor) : null; } catch (_) { ultima = null; }
+  return { pendentes: Number((r && r.pendentes) || 0), mais_antigo: (r && r.mais_antigo) || '', ultima_consulta: ultima };
+}
+
 export default {
   /* A FILA DO HISTORICO E POR REQUISICAO. As rotas recolhem as entradas novas
      ao gravar (`textoDaBase`); elas so vao para o D1 se a rota terminou bem —
@@ -4739,6 +4878,18 @@ export default {
     if (_histFila.length && resp && resp.status >= 200 && resp.status < 300) {
       try { await guardaHistorico(env, _histFila); }
       catch (e) { console.log('historico: ' + ((e && e.message) || e)); }
+    }
+    /* O AVISO AO DASH: so se a rota terminou bem, e depois da resposta. Aqui so
+       entra na fila do D1; o n8n do BI consulta pela acao `dash-movimento`. */
+    if (_histFila.length && dashLigado(env) && resp && resp.status >= 200 && resp.status < 300) {
+      const eventos = dashEventos(_histFila);
+      if (eventos.length) {
+        const t0 = Date.now();
+        const tarefa = dashEnfileira(env, eventos)
+          .then(r => console.log(JSON.stringify({ acao: 'dash-fila', ok: true, ms: Date.now() - t0, enfileirados: r.enfileirados })))
+          .catch(e => console.log(JSON.stringify({ acao: 'dash-fila', ok: false, ms: Date.now() - t0, eventos: eventos.length, motivo: String((e && e.message) || e) })));
+        if (ctx && ctx.waitUntil) ctx.waitUntil(tarefa); else await tarefa;
+      }
     }
     /* A GRAVACAO DUPLA: so se a rota terminou bem (como o historico) e depois
        da resposta. Erro aqui nao volta para a tela: a base ja foi gravada. */
@@ -8310,6 +8461,20 @@ async function rotear(request, env, _histFila) {
       return json({ ok: true, chave: String(env.VIEW_CHAVE || '').trim() }, 200, headers);
     }
 
+    /* A FILA DO AVISO AO DASH (admin): quantos esperam, o mais antigo e a
+       ultima consulta do n8n — "o dash parou de atualizar" comeca por aqui. */
+    if (body.action === 'dash-saida') {
+      const permD = await exigePapel(env, body, ['admin'], headers);
+      if (permD.recusa) return permD.recusa;
+      const db = env.POKER_DB;
+      if (!db) return json({ error: 'indisponivel', detail: 'O banco D1 não está disponível neste ambiente.' }, 503, headers);
+      try {
+        return json(Object.assign({ ok: true, ligado: dashLigado(env) }, await dashSituacao(db)), 200, headers);
+      } catch (e) {
+        return json({ error: 'dash', detail: 'A fila do dash falhou: ' + String((e && e.message) || e).slice(0, 200) }, 502, headers);
+      }
+    }
+
     if (body.action === 'espelho-d1') {
       const permE = await exigePapel(env, body, ['admin'], headers);
       if (permE.recusa) return permE.recusa;
@@ -8835,6 +9000,22 @@ async function rotear(request, env, _histFila) {
         status: 200,
         headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers },
       });
+    }
+
+    /* A CONSULTA DO N8N (aviso ao dash da sprint). Sem conta: quem autentica e o
+       token no cabecalho `X-Roadmap-Token`, o mesmo do secret DASH_TOKEN. Responde
+       se houve entrada em planejado ou validacao desde a ultima consulta, com os
+       eventos, e os tira da fila. */
+    if (body.action === 'dash-movimento') {
+      if (!dashLigado(env)) return json({ error: 'desligado', detail: 'A fila do dash está desligada.' }, 503, headers);
+      if (!(await dashTokenConfere(env, request.headers.get('X-Roadmap-Token')))) return json({ error: 'token' }, 401, headers);
+      try {
+        const r = await dashConsulta(env.POKER_DB);
+        return json(Object.assign({ ok: true, em: new Date().toISOString() }, r), 200, headers);
+      } catch (e) {
+        console.log(JSON.stringify({ acao: 'dash-movimento', ok: false, motivo: String((e && e.message) || e) }));
+        return json({ error: 'dash', detail: 'A fila do dash falhou.' }, 502, headers);
+      }
     }
 
     /* A COPIA DA TRILHA ANTIGA PARA O D1, em lotes, pelo admin. Junta com o que

@@ -31034,6 +31034,101 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        'espelho: Sincronizar (admin) e a comparacao leem o D1 de verdade');
   }
 
+  /* ═══ AVISO AO DASH DA SPRINT (fila no D1; o n8n consulta) ═══════════════ */
+  {
+    const ini = W.indexOf('/* ═══ AVISO AO DASH DA SPRINT');
+    const fim = W.indexOf('export default {');
+    ok(ini > 0 && fim > ini, 'aviso ao dash: o bloco existe antes do export');
+    const D = new Function(W.slice(ini, fim) +
+      '\nreturn { dashLigado, dashEventos, dashEnfileira, dashConsulta, dashSituacao, dashTokenConfere, DASH_GUARDA_DIAS };')();
+
+    // D1 de mentira: so as consultas que o bloco faz, sobre um Map.
+    const d1Falso = () => {
+      const t = new Map(), meta = new Map();
+      const stmt = (sql) => ({
+        b: [],
+        bind(...a) { this.b = a; return this; },
+        async run() {
+          const b = this.b;
+          if (/^INSERT OR IGNORE INTO dash_saida/.test(sql)) {
+            for (let i = 0; i < b.length; i += 3) if (!t.has(b[i])) t.set(b[i], { evento_id: b[i], corpo: b[i + 1], criado_em: b[i + 2] });
+          } else if (/^DELETE FROM dash_saida WHERE criado_em </.test(sql)) t.forEach((r, k) => { if (r.criado_em < b[0]) t.delete(k); });
+          else if (/^DELETE FROM dash_saida WHERE evento_id IN/.test(sql)) b.forEach(id => t.delete(id));
+          else if (/^INSERT INTO dash_meta/.test(sql)) meta.set(b[0], b[1]);
+          else throw new Error('sql inesperado: ' + sql);
+          return {};
+        },
+        async all() {
+          return { results: [...t.values()].sort((x, y) => x.criado_em.localeCompare(y.criado_em)).slice(0, this.b[0]).map(r => ({ ...r })) };
+        },
+        async first() {
+          if (/^SELECT COUNT\(\*\) AS n FROM/.test(sql)) return { n: t.size };
+          if (/^SELECT valor FROM dash_meta/.test(sql)) return meta.has(this.b[0]) ? { valor: meta.get(this.b[0]) } : null;
+          const rs = [...t.values()];
+          return { pendentes: rs.length, mais_antigo: rs.map(r => r.criado_em).sort()[0] || null };
+        },
+      });
+      return { t, meta, prepare: stmt, async batch() { return []; } };
+    };
+    const entrada = (para, de, em) => ({ em, quem: 'Ana', origem: 'quadro', mudancas: [{ campo: 'status_planejamento', de, para }] });
+    const fila = [
+      { id: 'd1', entrada: entrada('planejado', 'planning', '2026-12-04T10:00:00.000Z'), resumo: { codigo: 'AX-10', titulo: 'T10', sprint: 'S1-12-2026', dev: 'Bia' } },
+      { id: 'd2', entrada: entrada('em_andamento', 'planejado', '2026-12-04T10:00:00.000Z'), resumo: { codigo: 'AX-11' } },
+      { id: 'd3', entrada: { em: '2026-12-04T10:00:00.000Z', quem: 'Ana', mudancas: [{ campo: 'dev', de: '', para: 'Bia' }] } },
+      { id: 'd4', entrada: entrada('validacao_area', 'em_andamento', '2026-12-04T10:00:01.000Z'), resumo: { codigo: 'AX-12' } },
+      { id: 'd5', entrada: entrada('validacao', 'validacao_area', '2026-12-04T10:00:02.000Z'), resumo: { codigo: 'AX-13' } },
+    ];
+    const ev = D.dashEventos(fila);
+    ok(ev.map(e => e.codigo).join() === 'AX-10,AX-12,AX-13',
+       'aviso ao dash: so entradas em planejado, validacao da area e validacao PM/PO viram evento', JSON.stringify(ev.map(e => e.codigo)));
+    ok(ev[0].evento_id === 'd1|2026-12-04T10:00:00.000Z|planejado' && ev[0].sprint === 'S1-12-2026' && ev[0].etapa_de === 'planning' && ev[0].por === 'Ana' && !('descricao' in ev[0]),
+       'aviso ao dash: o evento leva id fixo, sprint, etapa de/para e quem — e nada de descricao', JSON.stringify(ev[0]));
+
+    const db = d1Falso();
+    const env = { DASH_FILA: '1', DASH_TOKEN: 'tk-certo', POKER_DB: db };
+    ok(D.dashLigado(env) && !D.dashLigado({ ...env, DASH_FILA: '' }) && !D.dashLigado({ ...env, DASH_TOKEN: ' ' }) && !D.dashLigado({ ...env, POKER_DB: null }),
+       'aviso ao dash: so liga com DASH_FILA=1, o token e o D1');
+
+    pendentes.push((async () => {
+      ok(await D.dashTokenConfere(env, 'tk-certo') && !(await D.dashTokenConfere(env, 'tk-errado')) && !(await D.dashTokenConfere(env, '')) && !(await D.dashTokenConfere({ DASH_TOKEN: '' }, '')),
+         'aviso ao dash: o token confere so quando e igual ao DASH_TOKEN (vazio nunca confere)');
+
+      // 1) A gravacao enfileira; o mesmo evento nao duplica.
+      await D.dashEnfileira(env, ev.slice(0, 1));
+      await D.dashEnfileira(env, ev.slice(1));
+      await D.dashEnfileira(env, ev.slice(0, 1));
+      ok(db.t.size === 3, 'aviso ao dash: a gravacao enfileira, e o mesmo evento nao duplica', String(db.t.size));
+
+      // 2) A consulta do n8n devolve tudo, marca como lido e grava a hora da consulta.
+      const c1 = await D.dashConsulta(db);
+      ok(c1.houve === true && c1.eventos.length === 3 && c1.restam === 0 && db.t.size === 0,
+         'aviso ao dash: a consulta diz que houve movimento, traz os eventos e os tira da fila', JSON.stringify({ houve: c1.houve, n: c1.eventos.length, restam: c1.restam }));
+      const c2 = await D.dashConsulta(db);
+      ok(c2.houve === false && c2.eventos.length === 0, 'aviso ao dash: a consulta seguinte, sem movimento, diz que nao houve');
+      const sit = await D.dashSituacao(db);
+      ok(sit.pendentes === 0 && sit.ultima_consulta && sit.ultima_consulta.lidos === 0 && /^\d{4}-/.test(sit.ultima_consulta.em),
+         'aviso ao dash: a situacao do admin mostra a ultima consulta do n8n', JSON.stringify(sit));
+
+      // 3) Fila sem leitor: o vencido sai na gravacao seguinte.
+      db.t.set('velho', { evento_id: 'velho', corpo: '{}', criado_em: '2000-01-01T00:00:00.000Z' });
+      await D.dashEnfileira(env, ev.slice(0, 1));
+      ok(!db.t.has('velho') && db.t.size === 1, 'aviso ao dash: evento com mais de ' + D.DASH_GUARDA_DIAS + ' dias sai da fila');
+    })().catch((e) => ok(false, 'aviso ao dash: comportamento', e.message)));
+
+    // Ligacoes.
+    ok(/recebido\.__histNovos\.push\(\{ id: m\.id, entrada,\s*resumo: \{ codigo:/.test(W),
+       'aviso ao dash: a entrada do historico leva o resumo (codigo, sprint, responsavel)');
+    ok(/dashLigado\(env\) && resp && resp\.status >= 200 && resp\.status < 300\)[\s\S]{0,200}dashEventos\(_histFila\)[\s\S]{0,200}dashEnfileira\(env, eventos\)/.test(W),
+       'aviso ao dash: so a gravacao que terminou bem enfileira');
+    const rota = corpo(W, "if (body.action === 'dash-movimento') {") || '';
+    ok(rota.indexOf('dashLigado(env)') >= 0 && rota.indexOf("dashTokenConfere(env, request.headers.get('X-Roadmap-Token'))") > rota.indexOf('dashLigado(env)') &&
+       rota.indexOf('dashConsulta(') > rota.indexOf('dashTokenConfere('),
+       'aviso ao dash: a consulta do n8n confere o token do cabecalho ANTES de ler a fila');
+    ok(/'dash-movimento':\s*\{ max: \d+, janela: \d+ \}/.test(W), 'aviso ao dash: a consulta do n8n tem freio');
+    const TOML = fs.readFileSync('cloudflare-worker/wrangler.toml', 'utf8');
+    ok(/crons = \["0 9 \* \* \*"\]/.test(TOML), 'aviso ao dash: nao ha cron novo — quem busca e o n8n');
+  }
+
   Promise.all(pendentes).then(() => {
     console.log('\n' + (falhas ? falhas + ' INVARIANTE(S) VIOLADA(S)' : 'todas as invariantes de pe'));
     process.exit(falhas ? 1 : 0);
