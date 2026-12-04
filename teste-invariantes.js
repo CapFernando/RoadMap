@@ -31034,13 +31034,13 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        'espelho: Sincronizar (admin) e a comparacao leem o D1 de verdade');
   }
 
-  /* ═══ AVISO AO DASH DA SPRINT (envio na gravacao + fila no D1) ═══════════ */
+  /* ═══ AVISO AO DASH DA SPRINT (fila no D1 + disparo de 10 em 10 minutos) ═══ */
   {
     const ini = W.indexOf('/* ═══ AVISO AO DASH DA SPRINT');
     const fim = W.indexOf('export default {');
     ok(ini > 0 && fim > ini, 'aviso ao dash: o bloco existe antes do export');
     const D = new Function(W.slice(ini, fim) +
-      '\nreturn { dashLigado, dashEventos, dashEnfileiraEEnvia, dashDrena, dashSituacao, CRON_ESPELHO, DASH_MAX_TENTATIVAS };')();
+      '\nreturn { dashLigado, dashEventos, dashEnfileira, dashDrena, dashSituacao, CRON_ESPELHO, DASH_MAX_TENTATIVAS };')();
 
     // D1 de mentira: so as consultas que o bloco faz, sobre um Map.
     const d1Falso = () => {
@@ -31093,63 +31093,64 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        'aviso ao dash: o evento leva id fixo, sprint, etapa de/para e quem — e nada de descricao', JSON.stringify(ev[0]));
 
     const db = d1Falso();
-    const env = { DASH_PUSH: '1', DASH_WEBHOOK_URL: 'https://dash.exemplo/receber', DASH_WEBHOOK_SEGREDO: 'seg', POKER_DB: db };
-    ok(D.dashLigado(env) && !D.dashLigado({ ...env, DASH_PUSH: '' }) && !D.dashLigado({ ...env, DASH_WEBHOOK_SEGREDO: '' }) && !D.dashLigado({ ...env, POKER_DB: null }),
-       'aviso ao dash: so liga com DASH_PUSH=1, a URL, o segredo e o D1');
+    const env = { DASH_PUSH: '1', DASH_WEBHOOK_URL: 'https://dash.exemplo/webhook/axis-atualizar', DASH_WEBHOOK_TOKEN: 'tk', POKER_DB: db };
+    ok(D.dashLigado(env) && !D.dashLigado({ ...env, DASH_PUSH: '' }) && !D.dashLigado({ ...env, DASH_WEBHOOK_TOKEN: '' }) && !D.dashLigado({ ...env, DASH_WEBHOOK_URL: ' ' }) && !D.dashLigado({ ...env, POKER_DB: null }),
+       'aviso ao dash: so liga com DASH_PUSH=1, a URL, o token e o D1');
 
     pendentes.push((async () => {
-      const nodeCrypto = require('crypto');
-      // 1) Envio na hora: um POST com o lote todo, assinado, e a fila fica vazia.
+      // 1) A gravacao so enfileira; varias gravacoes viram UM disparo no cron.
+      await D.dashEnfileira(env, ev.slice(0, 1));
+      await D.dashEnfileira(env, ev.slice(1));
+      await D.dashEnfileira(env, ev.slice(0, 1));           // a mesma entrada de novo: nao duplica
+      ok(db.t.size === 3, 'aviso ao dash: a gravacao so enfileira, e o mesmo evento nao duplica', String(db.t.size));
       const f1 = fetchFalso(200);
-      const r1 = await D.dashEnfileiraEEnvia(env, ev, f1);
+      const r1 = await D.dashDrena(env, f1);
       const c = f1.chamadas[0] || { o: { headers: {} } };
-      const esperado = 'sha256=' + nodeCrypto.createHmac('sha256', 'seg').update(c.o.headers['X-Roadmap-Em'] + '.' + c.o.body).digest('hex');
-      ok(r1.enviados === 3 && f1.chamadas.length === 1 && JSON.parse(c.o.body).eventos.length === 3 && db.t.size === 0,
-         'aviso ao dash: uma gravacao com tres entradas vira UM envio, e a fila esvazia com 2xx', JSON.stringify({ r1, n: f1.chamadas.length, fila: db.t.size }));
-      ok(c.o.headers['X-Roadmap-Assinatura'] === esperado,
-         'aviso ao dash: a assinatura e HMAC-SHA256 de `em` + "." + corpo com o segredo');
+      ok(r1.enviados === 3 && f1.chamadas.length === 1 && c.o.method === 'POST' && JSON.parse(c.o.body).eventos.length === 3 && db.t.size === 0,
+         'aviso ao dash: o cron faz UM POST com tudo o que estava na fila, e ela esvazia com 2xx', JSON.stringify({ r1, n: f1.chamadas.length, fila: db.t.size }));
+      ok(c.url === env.DASH_WEBHOOK_URL && c.o.headers['X-Roadmap-Token'] === 'tk' && !('X-Roadmap-Assinatura' in c.o.headers),
+         'aviso ao dash: o POST vai para o webhook com o token no cabecalho X-Roadmap-Token');
+      const f0 = fetchFalso(200);
+      ok((await D.dashDrena(env, f0)).enviados === 0 && f0.chamadas.length === 0, 'aviso ao dash: fila vazia, o cron nao chama o dash');
 
       // 2) Dash fora do ar: fica na fila, com tentativa contada e espera adiante.
-      const f2 = fetchFalso(503);
+      await D.dashEnfileira(env, ev);
       let caiu = false;
-      try { await D.dashEnfileiraEEnvia(env, ev, f2); } catch (_) { caiu = true; }
+      try { await D.dashDrena(env, fetchFalso(503)); } catch (_) { caiu = true; }
       const linhas = [...db.t.values()];
       ok(caiu && linhas.length === 3 && linhas.every(l => l.tentativas === 1 && l.proxima_em > new Date().toISOString() && /503/.test(l.ultimo_erro)),
-         'aviso ao dash: falha do dash deixa o lote na fila, com a tentativa contada e espera adiante', JSON.stringify(linhas[0]));
+         'aviso ao dash: falha do dash deixa os eventos na fila, com a tentativa contada e espera adiante', JSON.stringify(linhas[0]));
 
-      // 3) A mesma gravacao de novo nao duplica (evento_id fixo).
-      try { await D.dashEnfileiraEEnvia(env, ev.slice(0, 1), fetchFalso(503)); } catch (_) { /* esperado */ }
-      ok(db.t.size === 3, 'aviso ao dash: reenfileirar o mesmo evento nao duplica a linha', String(db.t.size));
-
-      // 4) O cron so manda o que venceu; vencido, manda e esvazia.
+      // 3) O cron so manda o que venceu; vencido, manda e esvazia.
       const f3 = fetchFalso(200);
-      const antes = await D.dashDrena(env, f3);
-      ok(antes.enviados === 0 && f3.chamadas.length === 0, 'aviso ao dash: o cron nao reenvia antes da espera vencer');
+      ok((await D.dashDrena(env, f3)).enviados === 0 && f3.chamadas.length === 0, 'aviso ao dash: o cron nao reenvia antes da espera vencer');
       db.t.forEach(r => { r.proxima_em = '2000-01-01T00:00:00.000Z'; });
       const depois = await D.dashDrena(env, f3);
       ok(depois.enviados === 3 && f3.chamadas.length === 1 && db.t.size === 0,
-         'aviso ao dash: vencida a espera, o cron manda o lote e a fila esvazia', JSON.stringify(depois));
+         'aviso ao dash: vencida a espera, o cron manda e a fila esvazia', JSON.stringify(depois));
 
-      // 5) Passado o teto de tentativas, desiste (fica guardado e aparece na situacao).
-      try { await D.dashEnfileiraEEnvia(env, ev.slice(0, 1), fetchFalso(500)); } catch (_) { /* esperado */ }
-      db.t.forEach(r => { r.tentativas = D.DASH_MAX_TENTATIVAS; r.proxima_em = '2000-01-01T00:00:00.000Z'; });
+      // 4) Passado o teto de tentativas, desiste (fica guardado e aparece na situacao).
+      await D.dashEnfileira(env, ev.slice(0, 1));
+      db.t.forEach(r => { r.tentativas = D.DASH_MAX_TENTATIVAS; r.proxima_em = '2000-01-01T00:00:00.000Z'; r.ultimo_erro = 'dash respondeu 500'; });
       const f4 = fetchFalso(200);
       const des = await D.dashDrena(env, f4);
       const sit = await D.dashSituacao(db);
       ok(des.enviados === 0 && f4.chamadas.length === 0 && sit.pendentes === 1 && sit.desistidos === 1,
          'aviso ao dash: passado o teto, o cron desiste e a situacao mostra o desistido', JSON.stringify(sit));
 
-      // 6) Desligado, o cron nao toca no banco nem na rede.
+      // 5) Desligado, o cron nao toca no banco nem na rede.
       const f5 = fetchFalso(200);
       const off = await D.dashDrena({ ...env, DASH_PUSH: '0' }, f5);
       ok(off.enviados === 0 && f5.chamadas.length === 0, 'aviso ao dash: desligado, o cron volta sem enviar');
     })().catch((e) => ok(false, 'aviso ao dash: comportamento', e.message)));
 
-    // Ligacoes: a fila do historico leva o resumo; o fetch e o cron chamam o bloco.
+    // Ligacoes: a fila do historico leva o resumo; a gravacao so enfileira; o cron dispara.
     ok(/recebido\.__histNovos\.push\(\{ id: m\.id, entrada,\s*resumo: \{ codigo:/.test(W),
        'aviso ao dash: a entrada do historico leva o resumo (codigo, sprint, responsavel)');
-    ok(/dashLigado\(env\) && resp && resp\.status >= 200 && resp\.status < 300\)[\s\S]{0,200}dashEventos\(_histFila\)/.test(W),
-       'aviso ao dash: so avisa quando a gravacao terminou bem');
+    ok(/dashLigado\(env\) && resp && resp\.status >= 200 && resp\.status < 300\)[\s\S]{0,200}dashEventos\(_histFila\)[\s\S]{0,200}dashEnfileira\(env, eventos\)/.test(W) && !/dashPost\(/.test(corpo(W, 'async function dashEnfileira(') || 'dashPost('),
+       'aviso ao dash: a gravacao que terminou bem so enfileira — nada e enviado na hora');
+    ok(/event\.cron !== CRON_ESPELHO\)[\s\S]{0,200}dashDrena\(env\)/.test(W),
+       'aviso ao dash: o cron de 10 em 10 minutos e quem dispara');
     const TOML = fs.readFileSync('cloudflare-worker/wrangler.toml', 'utf8');
     ok(TOML.includes('crons = ["' + D.CRON_ESPELHO + '", "*/10 * * * *"]'),
        'aviso ao dash: o wrangler tem o cron do espelho (o mesmo de CRON_ESPELHO) e o de 10 em 10 minutos');
