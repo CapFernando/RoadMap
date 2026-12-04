@@ -337,9 +337,20 @@
                    PROJETOS_SEM_SPRINT.indexOf(txt(m.projeto_id)) >= 0);
   }
 
-  /** A demanda entra na conta DESTA sprint? Só a do AudaxAuto, e só da
-   *  S1-12-2026 em diante, fica de fora. */
+  /* A CONTA ROBO NÃO CONTA (04/12/2026): demanda com ROBO de responsável fica
+     fora de toda conta de sprint e produtividade. O servidor já não deixa gravar
+     esse nome (CONTAS_SEM_TASKS no Worker); isto cobre o que sobrar. */
+  var DEVS_SEM_TASKS = ['robo'];
+  function devSemTasks(m) {
+    return !!m && String(m.dev || '').split(/[\/,;]/).some(function (p) {
+      return DEVS_SEM_TASKS.indexOf(String(p).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()) >= 0;
+    });
+  }
+
+  /** A demanda entra na conta DESTA sprint? Fica de fora a do AudaxAuto (da
+   *  S1-12-2026 em diante) e a que tem ROBO de responsável. */
   function contaNaSprint(m, rotulo) {
+    if (devSemTasks(m)) return false;
     if (!livreDeSprint(m)) return true;
     var r = txt(rotulo);
     return !!r && chaveOrdem(r) < chaveOrdem(SEM_SPRINT_DESDE);
@@ -2210,6 +2221,7 @@
     SEM_SPRINT_DESDE: SEM_SPRINT_DESDE,
     livreDeSprint: livreDeSprint,
     contaNaSprint: contaNaSprint,
+    devSemTasks: devSemTasks,
     travaDeAlocacao: travaDeAlocacao,
     proximasSprints: proximasSprints,
     podeRepassar: podeRepassar,
