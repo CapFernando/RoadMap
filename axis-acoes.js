@@ -118,8 +118,11 @@
   /* CONCLUIDA FORA DE SPRINT (24/11/2026): so o time de produto chega a
      Concluido sem sprint; a marca fica como sinal no card. Sair de Concluido
      apaga. Separada da `marcaConclusao`, que espelha a do admin.html. */
-  function marcaSemSprint(m, destino) {
-    if (destino === 'concluido') return { concluido_sem_sprint: !txt(m.sprint_po) };
+  /* AudaxAuto (04/12/2026) nao leva a marca: fora da sprint e a regra dela, e
+     nao um sinal de desorganizacao (`SPRINTPO.livreDeSprint`). */
+  function marcaSemSprint(m, destino, c) {
+    var SP = mod(c, 'SPRINTPO');
+    if (destino === 'concluido') return { concluido_sem_sprint: !txt(m.sprint_po) && !(SP && SP.livreDeSprint && SP.livreDeSprint(m)) };
     return m.concluido_sem_sprint ? { concluido_sem_sprint: undefined } : {};
   }
   function marcaConclusao(m, destino, hoje) {
@@ -229,7 +232,7 @@
     if (destino === 'negada') return falha('Negar pede o motivo: use "Negar".');
     if (salesOpsLivre(m, c)) {
       var pl = { status_planejamento: destino, status: STATUS_DEV[destino] || m.status };
-      Object.assign(pl, marcaConclusao(m, destino, c.hoje), marcaSemSprint(m, destino));
+      Object.assign(pl, marcaConclusao(m, destino, c.hoje), marcaSemSprint(m, destino, c));
       Object.assign(pl, tiraInicioDoBacklog(Object.assign({}, m, pl)));
       var assumiuL = assumeAoComecar(m, destino, c);
       if (assumiuL) pl.dev = assumiuL;
@@ -263,7 +266,7 @@
     var t = travaDoMovimento(m, destino, c) || travaDoDevPublish(m, destino, c);
     if (t) return t;
     var p = { status_planejamento: destino, status: STATUS_ADMIN[destino] || m.status };
-    Object.assign(p, marcaConclusao(m, destino, c.hoje), marcaSemSprint(m, destino));
+    Object.assign(p, marcaConclusao(m, destino, c.hoje), marcaSemSprint(m, destino, c));
     Object.assign(p, tiraInicioDoBacklog(Object.assign({}, m, p)));
     return { ok: true, patch: p, msg: 'Movida para ' + rotulo(destino) + '.' };
   }
@@ -284,7 +287,7 @@
     /* APROVAR E CONCLUIR, e concluir exige sprint (`valDecidir`, 02/11/2026) —
        a mesma `SPRINTPO.travaDeAlocacao` do arraste; o servidor recusa igual. */
     var SP = mod(c, 'SPRINTPO');
-    var semSprint = !(SP && SP.doPO(m)) && !txt(m.sprint_po);
+    var semSprint = !(SP && SP.doPO(m)) && !txt(m.sprint_po) && !(SP && SP.livreDeSprint && SP.livreDeSprint(m));
     var ta = SP ? SP.travaDeAlocacao(m, etapa(m), 'concluido', c.hoje, { produto: !!c.dono }) : null;
     if (ta && ta.trava) return falha('Concluir sem sprint é do time de produto. Peça à área de produto para concluir, ou para incluir a demanda numa sprint.', 'sprint');
     if (gestoSemDev(m, 'concluido', m.dev, m.sprint_po, c)) {

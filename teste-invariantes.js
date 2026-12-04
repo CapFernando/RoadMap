@@ -23920,11 +23920,23 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        'e as MESMAS etapas depois da Planning',
        'worker=' + JSON.stringify(posW) + ' telas=' + JSON.stringify(SP.ETAPAS_POS_PLANNING));
 
-    if (semSprintFn && mTrava && mLivres && mPos) {
+    /* AUDAXAUTO FORA DA SPRINT (04/12/2026): o tema e o projeto que passam sem
+       sprint sao os MESMOS nas duas copias. */
+    const mTemasSS = W.match(/const TEMAS_SEM_SPRINT = (\[[^\]]*\]);/);
+    const mProjSS = W.match(/const PROJETOS_SEM_SPRINT = (\[[^\]]*\]);/);
+    ok(!!mTemasSS && !!mProjSS &&
+       mTemasSS[1].replace(/'/g, '"') === JSON.stringify(SP.TEMAS_SEM_SPRINT) &&
+       mProjSS[1].replace(/'/g, '"') === JSON.stringify(SP.PROJETOS_SEM_SPRINT),
+       'e os MESMOS tema e projeto (AudaxAuto) que passam sem sprint',
+       'worker=' + (mTemasSS ? mTemasSS[1] : '?') + ' ' + (mProjSS ? mProjSS[1] : '?'));
+
+    if (semSprintFn && mTrava && mLivres && mPos && mTemasSS && mProjSS) {
       const WTRAVA = new Function([
         semSprintFn,
         "const TRAVA_ALOCACAO_DESDE = '" + mTrava[1] + "';",
         'const TIPOS_LIVRES_DA_SPRINT = ' + mLivres[1] + ';',
+        'const TEMAS_SEM_SPRINT = ' + mTemasSS[1] + ';',
+        'const PROJETOS_SEM_SPRINT = ' + mProjSS[1] + ';',
         'const ETAPAS_POS_PLANNING = ' + mPos[1] + ';',
         'function hojeBR(){ return "2026-11-03"; }',
         'return alocacaoSemSprint;',
@@ -23947,6 +23959,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
         ['da area para o PM/PO',           { tipo: 'evolucao' }, 'validacao_area', 'validacao'],
         ['voltando para planejado',        { tipo: 'evolucao' }, 'em_andamento', 'planejado'],
         ['do backlog direto para validacao', { tipo: 'evolucao' }, 'backlog', 'validacao'],
+        ['AudaxAuto pelo tema, comecando',   { tipo: 'evolucao', tema_id: 'mvvalh3cantyz' }, 'planning', 'em_andamento'],
+        ['AudaxAuto pelo projeto, concluindo', { tipo: 'evolucao', projeto_id: 'prj-mumpeiq0-bkq6r', entregue_em: '2026-12-03' }, 'validacao', 'concluido'],
       ];
       /* OS DOIS LADOS DA VIRADA. A comparacao rodava so em 03/11, depois do
          corte — entao o ramo da DATA da tela nunca era exercitado, e apagar
@@ -23972,6 +23986,28 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       ok(!SP.travaDeAlocacao({ tipo: 'evolucao' }, 'planejado', 'em_andamento', '2026-10-31').trava &&
          SP.travaDeAlocacao({ tipo: 'evolucao' }, 'planejado', 'em_andamento', '2026-11-01').trava,
          'e a regra da TELA nasce em 01/11, e nao antes');
+      /* AUDAXAUTO (04/12/2026): move e conclui sem sprint, e sai da conta so
+         da S1-12-2026 em diante — sprint anterior mantem o numero. */
+      {
+        const auto = { id: 'a1', codigo: 'AX-9001', tipo: 'evolucao', tema_id: 'mvvalh3cantyz', dev: 'Ana Souza',
+                       status_planejamento: 'em_andamento', sprint_po: 'S1-12-2026' };
+        const proj = { id: 'a2', codigo: 'AX-9002', tipo: 'evolucao', projeto_id: 'prj-mumpeiq0-bkq6r', dev: 'Ana Souza',
+                       status_planejamento: 'em_andamento', sprint_po: 'S5-11-2026' };
+        const comum = { id: 'a3', codigo: 'AX-9003', tipo: 'evolucao', tema_id: 'outro', dev: 'Ana Souza',
+                        status_planejamento: 'em_andamento', sprint_po: 'S1-12-2026' };
+        ok(!SP.travaDeAlocacao({ tipo: 'evolucao', tema_id: 'mvvalh3cantyz' }, 'planning', 'em_andamento', '2026-12-04').trava &&
+           !SP.travaDeAlocacao({ tipo: 'evolucao', projeto_id: 'prj-mumpeiq0-bkq6r', entregue_em: '2026-12-03' }, 'validacao', 'concluido', '2026-12-04').trava &&
+           SP.travaDeAlocacao({ tipo: 'evolucao', tema_id: 'outro', entregue_em: '2026-12-03' }, 'validacao', 'concluido', '2026-12-04').trava,
+           'AudaxAuto (tema ou projeto) comeca e conclui sem sprint; o resto continua travado');
+        const D = { melhorias: [auto, proj, comum], sprints: [], feriados: [] };
+        const naS112 = SP.demandasDaSprint(D, 'S1-12-2026').map(m => m.codigo).join();
+        const naS511 = SP.demandasDaSprint(Object.assign({}, D, { melhorias: [proj] }), 'S5-11-2026').map(m => m.codigo).join();
+        const bal = SP.balancoDaSprint(D, 'S1-12-2026');
+        ok(naS112 === 'AX-9003' && naS511 === 'AX-9002' &&
+           bal.pendentes.map(m => m.codigo).join() === 'AX-9003',
+           'AudaxAuto sai da conta da S1-12-2026 em diante e continua nas sprints anteriores',
+           'S1-12=' + naS112 + ' S5-11=' + naS511 + ' balanco=' + bal.pendentes.map(m => m.codigo).join());
+      }
 
       // Os casos que a regra TEM de pegar e soltar, afirmados um a um.
       const roda = (base, antes, depois, dia) => WTRAVA(
