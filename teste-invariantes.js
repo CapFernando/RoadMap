@@ -31129,6 +31129,52 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(/crons = \["0 9 \* \* \*"\]/.test(TOML), 'aviso ao dash: nao ha cron novo — quem busca e o n8n');
   }
 
+  /* ═══ A CONTA ROBO NAO ABRE, NAO ASSUME, NAO ENTREGA E NAO CONTA (04/12/2026) ═══ */
+  {
+    const ini = W.indexOf('/* ═══ A CONTA ROBO NAO ABRE');
+    const fim = W.indexOf('/* QUEM NAO E DONO SO ABRE NO BACKLOG.');
+    ok(ini > 0 && fim > ini, 'conta ROBO: o bloco existe no Worker');
+    const R = new Function('json', W.slice(ini, fim) +
+      '\nreturn { nomeSemTasks, ehContaSemTasks, roboNaDemanda, ACOES_DA_CONTA_ROBO };')((b, s) => ({ b, s }));
+
+    ok(R.nomeSemTasks('ROBO') && R.nomeSemTasks('Robô') && R.nomeSemTasks(' robo ') && R.nomeSemTasks('Ana / ROBO') &&
+       !R.nomeSemTasks('Roberto') && !R.nomeSemTasks('Robson') && !R.nomeSemTasks(''),
+       'conta ROBO: o nome e reconhecido sem acento nem caixa, inclusive em responsavel duplo — e Roberto nao e ROBO');
+    ok(R.ehContaSemTasks({ login: 'robo', nome: 'x' }) && R.ehContaSemTasks({ login: 'x', nome: 'ROBO' }) && !R.ehContaSemTasks({ login: 'ana', nome: 'Ana' }) && !R.ehContaSemTasks(null),
+       'conta ROBO: a conta e reconhecida pelo login, pelo nome ou pelo nome nas demandas');
+    ok(R.ACOES_DA_CONTA_ROBO.indexOf('deploy-versao') >= 0 &&
+       ['publish', 'dev-publish', 'demanda-nova', 'demanda-atualizar', 'demanda-entregar', 'sugestao'].every(a => R.ACOES_DA_CONTA_ROBO.indexOf(a) < 0),
+       'conta ROBO: segue marcando a subida (deploy-versao), mas nao abre, nao atualiza e nao entrega');
+
+    const serv = { melhorias: [{ id: 'a', codigo: 'AX-1', dev: 'Ana' }, { id: 'b', codigo: 'AX-2', dev: 'ROBO', solicitante: 'ROBO' }] };
+    const rec = (mods) => ({ melhorias: [Object.assign({ id: 'a', codigo: 'AX-1', dev: 'Ana' }, mods.a || {}), Object.assign({ id: 'b', codigo: 'AX-2', dev: 'ROBO', solicitante: 'ROBO' }, mods.b || {})].concat(mods.nova ? [mods.nova] : []) });
+    ok(R.roboNaDemanda(rec({ a: { dev: 'ROBO' } }), serv).map(x => x.codigo + ':' + x.campo).join() === 'AX-1:dev',
+       'conta ROBO: ninguem passa uma demanda para o ROBO (assumir pela mao de outro)');
+    ok(R.roboNaDemanda(rec({ nova: { id: 'c', titulo: 'x', dev: 'Ana', solicitante: 'Robô' } }), serv).map(x => x.campo).join() === 'solicitante',
+       'conta ROBO: demanda nova nao nasce com o ROBO de solicitante');
+    ok(R.roboNaDemanda(rec({}), serv).length === 0 && R.roboNaDemanda(rec({ b: { dev: 'Guilherme Augusto', solicitante: 'Guilherme Augusto' } }), serv).length === 0,
+       'conta ROBO: sobra antiga que nao mudou nao trava a gravacao, e tirar o ROBO do card passa');
+
+    // Ligacoes: a conta, dentro de identifica; o nome, em todas as portas de gravacao.
+    const idf = corpo(W, 'async function identifica(env, body) {') || '';
+    ok(/if \(ehContaSemTasks\(r\) && ACOES_DA_CONTA_ROBO\.indexOf\(String\(\(body && body\.action\) \|\| ''\)\) < 0\) \{[\s\S]{0,300}return null;/.test(idf) &&
+       idf.indexOf('ehContaSemTasks(r)') < idf.indexOf('return { papel: r.papel'),
+       'conta ROBO: a sessao da conta vale so para deploy e leitura — o resto e tratado como sem login, dentro de identifica');
+    ok(/const roboPub = roboNaDemanda\(data, antesPub\);\s*if \(roboPub\.length\) return recusaRobo\(roboPub, headers\);/.test(W) &&
+       /const roboDev = roboNaDemanda\(data, antesDev\);\s*if \(roboDev\.length\) return recusaRobo\(roboDev, headers\);/.test(W),
+       'conta ROBO: publish e painel do dev recusam ROBO de responsavel ou solicitante');
+    ok(/if \(nomeSemTasks\(devNome\) \|\| nomeSemTasks\(body\.solicitante\)\) \{\s*return recusaRobo/.test(W) &&
+       /if \(nomeSemTasks\(m\.solicitante\)\) return recusaRobo/.test(W),
+       'conta ROBO: a API (demanda-nova) e a sugestao publica recusam o ROBO');
+
+    // A contagem: demanda com ROBO de responsavel nao conta em sprint nem produtividade.
+    const SPR = require('./sprint.js');
+    ok(SPR.devSemTasks({ dev: 'ROBO' }) && SPR.devSemTasks({ dev: 'Robô / Ana' }) && !SPR.devSemTasks({ dev: 'Roberto' }) &&
+       SPR.contaNaSprint({ dev: 'ROBO' }, 'S1-12-2026') === false && SPR.contaNaSprint({ dev: 'ROBO' }, 'S1-10-2026') === false &&
+       SPR.contaNaSprint({ dev: 'Ana' }, 'S1-12-2026') === true,
+       'conta ROBO: demanda com ROBO de responsavel fica fora de toda conta de sprint, em qualquer sprint');
+  }
+
   Promise.all(pendentes).then(() => {
     console.log('\n' + (falhas ? falhas + ' INVARIANTE(S) VIOLADA(S)' : 'todas as invariantes de pe'));
     process.exit(falhas ? 1 : 0);

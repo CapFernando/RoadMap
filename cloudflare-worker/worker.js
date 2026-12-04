@@ -2274,6 +2274,69 @@ function ehDonoDaSprint(ident) {
   return !!ident.usuario.area_produto;
 }
 
+/* ═══ A CONTA ROBO NAO ABRE, NAO ASSUME, NAO ENTREGA E NAO CONTA (04/12/2026) ═══
+ *
+ * "Bloqueie de forma definitiva qualquer abertura de task do usuario ROBO. Nao
+ *  devera abrir, nao devera assumir, entregar e contar produtividade."
+ *
+ * O levantamento de 04/12 mostrou a conta ROBO servindo a duas coisas: a esteira
+ * de deploy (`deploy-versao`, versao e producao nos cards — 344 registros) e
+ * automacoes de pessoas, que abriam e moviam tasks no nome dela (18 cards, com o
+ * trabalho de verdade feito por gente identificavel nos PRs). O historico dizia
+ * "ROBO" onde havia uma pessoa, e a produtividade ia para ninguem.
+ *
+ * DUAS TRAVAS, e as duas no servidor:
+ *  1. A CONTA: sessao da ROBO so vale para a esteira de deploy e para leitura
+ *     (ACOES_DA_CONTA_ROBO). Qualquer outra acao a trata como nao autenticada —
+ *     `identifica` devolve null, e toda rota que exige conta recusa. E feito
+ *     dentro de `identifica` para nao depender de cada rota lembrar.
+ *  2. O NOME: ninguem grava ROBO como responsavel (`dev`) nem como solicitante,
+ *     em demanda nova ou alterada — por publish, painel do dev, API ou sugestao.
+ *     Assim a conta tambem nao "assume" pela mao de outro.
+ *
+ * A CONTAGEM (sprint.js, `contaNaSprint`) tira qualquer demanda com ROBO de
+ * responsavel das contas de sprint e produtividade, para o caso de sobrar uma.
+ *
+ * POR NOME NORMALIZADO (acento, caixa, espaco): "Robo", "ROBO" e "Robô" sao a
+ * mesma conta. Para bloquear outra conta de automacao, acrescente aqui. */
+const CONTAS_SEM_TASKS = ['robo'];
+const ACOES_DA_CONTA_ROBO = ['deploy-versao', 'dados', 'historico', 'demanda-consultar', 'demanda-procurar'];
+
+function normPessoaSemTasks(t) {
+  return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+/** Algum dos nomes (separados por / , ;) e de conta sem tasks? */
+function nomeSemTasks(t) {
+  return String(t || '').split(/[\/,;]/).some(p => CONTAS_SEM_TASKS.indexOf(normPessoaSemTasks(p)) >= 0);
+}
+function ehContaSemTasks(u) {
+  return !!u && [u.login, u.nome, u.nome_demandas].some(x => CONTAS_SEM_TASKS.indexOf(normPessoaSemTasks(x)) >= 0);
+}
+/** Demandas novas ou alteradas que poem ROBO de responsavel ou solicitante. A que
+ *  ja estava assim no servidor e nao mudou nao trava a gravacao (senao uma sobra
+ *  antiga travaria a tela de todo mundo) — mas nao conta (sprint.js). */
+function roboNaDemanda(recebido, servidor) {
+  if (!recebido || !Array.isArray(recebido.melhorias)) return [];
+  const antes = new Map();
+  for (const m of (servidor && servidor.melhorias) || []) if (m && m.id) antes.set(m.id, m);
+  const fora = [];
+  for (const m of recebido.melhorias) {
+    if (!m) continue;
+    const v = antes.get(m.id);
+    for (const campo of ['dev', 'solicitante']) {
+      if (!nomeSemTasks(m[campo])) continue;
+      if (v && String(v[campo] || '') === String(m[campo] || '')) continue;
+      fora.push({ codigo: m.codigo || m.id || '(nova)', campo });
+    }
+  }
+  return fora;
+}
+function recusaRobo(lista, headers) {
+  return json({ error: 'conta_sem_tasks', demandas: lista,
+                detail: 'A conta ROBO não pode ser responsável nem solicitante de demanda (' +
+                        lista.map(x => x.codigo + ' · ' + x.campo).join(', ') + '). Use o nome de quem faz o trabalho.' }, 403, headers);
+}
+
 /* QUEM NAO E DONO SO ABRE NO BACKLOG. Demanda que o servidor nunca viu, vinda
  * de quem nao e dono, nasce em `backlog`, sem `inicio` (backlog com inicio no
  * passado vira "em andamento" por `etapa-demanda.js`) e fora de sprint — a
@@ -4189,6 +4252,11 @@ async function identifica(env, body) {
            FROM sessao s JOIN usuario u ON u.id = s.usuario_id
           WHERE s.token = ?`).bind(String(body.token)).first();
       if (r && r.ativo && new Date(r.expira_em) > new Date()) {
+        // A CONTA ROBO so serve a esteira de deploy e a leitura (ver CONTAS_SEM_TASKS).
+        if (ehContaSemTasks(r) && ACOES_DA_CONTA_ROBO.indexOf(String((body && body.action) || '')) < 0) {
+          console.log(JSON.stringify({ acao: 'conta-sem-tasks', login: String(r.login || ''), pedida: String((body && body.action) || '') }));
+          return null;
+        }
         // "Ultimo acesso" era gravado SO no login. A sessao vale 12h e a aba fica
         // aberta o dia inteiro: quem entrou de manha e trabalhou ate a noite
         // aparecia com o horario da manha, e quem deixou a aba aberta de ontem
@@ -7837,6 +7905,9 @@ async function rotear(request, env, _histFila) {
        *
        * A recusa e so nesse canto, entao nada do que ja funciona muda: quem
        * abre com a propria conta segue sem informar campo nenhum. */
+      if (nomeSemTasks(devNome) || nomeSemTasks(body.solicitante)) {
+        return recusaRobo([{ codigo: '(nova)', campo: nomeSemTasks(devNome) ? 'dev' : 'solicitante' }], headers);
+      }
       if (semDono && !String(body.solicitante || '').trim()) {
         return json({ error: 'sem_solicitante',
                       detail: 'Abrindo sem dono, informe "solicitante": e ele quem homologa ' +
@@ -9089,6 +9160,8 @@ async function rotear(request, env, _histFila) {
       const sprintsRevPub = travaSprintDoPO(data, antesPub, _donoPub);
       const nascidasNoBacklogPub = _donoPub ? [] : nascendoForaDoBacklog(data, antesPub);
       if (!_donoPub) data.sprints = (antesPub && antesPub.sprints) || [];
+      const roboPub = roboNaDemanda(data, antesPub);
+      if (roboPub.length) return recusaRobo(roboPub, headers);
       const semSprintPub = alocacaoSemSprint(data, antesPub, 'admin', undefined, _donoPub);
       if (semSprintPub.length) {
         return json({ error: 'fora_da_sprint',
@@ -9410,6 +9483,8 @@ async function rotear(request, env, _histFila) {
          travas acima: nao ha valor anterior que faca sentido restaurar — o dev
          esta pedindo para comecar, e devolver o card em silencio o faria
          tentar de novo sem descobrir por que ele volta sozinho. */
+      const roboDev = roboNaDemanda(data, antesDev);
+      if (roboDev.length) return recusaRobo(roboDev, headers);
       const semSprint = alocacaoSemSprint(data, antesDev, _papelDev);
       if (semSprint.length) {
         return json({ error: 'fora_da_sprint',
@@ -9673,6 +9748,7 @@ async function rotear(request, env, _histFila) {
      *
      * Nas outras rotas ha sempre um nome por tras da credencial; aqui, nenhum.
      * Por isso esta e a unica onde a recusa e seca, sem fallback. */
+    if (nomeSemTasks(m.solicitante)) return recusaRobo([{ codigo: '(nova)', campo: 'solicitante' }], headers);
     if (!String(m.solicitante || '').trim()) {
       return json({ error: 'sem_solicitante',
                     campo: 'nm-solicitante',
