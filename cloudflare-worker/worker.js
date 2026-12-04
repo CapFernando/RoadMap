@@ -2479,6 +2479,12 @@ function travaTipoDemandaExistente(recebido, servidor, papel) {
  *     sprint, e a regra e justamente que ele a escolha antes de mover. */
 const TRAVA_ALOCACAO_DESDE = '2026-11-01';
 const TIPOS_LIVRES_DA_SPRINT = [];
+/* AUDAXAUTO FORA DA SPRINT (04/12/2026): "quando marcado AudaxAuto, dar
+   liberdade de finalizar ou movimentar sem a marcacao da sprint". A marca e o
+   tema ou o projeto. Copia de `SPRINTPO.TEMAS_SEM_SPRINT` / `PROJETOS_SEM_SPRINT`
+   (sprint.js); a invariante confere as duas copias. */
+const TEMAS_SEM_SPRINT = ['mvvalh3cantyz'];          // tema "Auto"
+const PROJETOS_SEM_SPRINT = ['prj-mumpeiq0-bkq6r'];  // projeto "AudaxAuto" (EP-011)
 const ETAPAS_POS_PLANNING = ['planejado', 'em_andamento', 'validacao_area',
                              'validacao', 'concluido', 'atrasado'];
 
@@ -2521,6 +2527,8 @@ function alocacaoSemSprint(recebido, servidor, papel, hoje, produto) {
        (24/11/2026): mesma regra de `SPRINTPO.travaDeAlocacao` com `opts.produto`. */
     if (produto && ['planejado', 'validacao_area', 'validacao', 'concluido'].includes(depois)) continue;
     if (TIPOS_LIVRES_DA_SPRINT.includes(String(m.tipo || '').toLowerCase())) continue;
+    if (TEMAS_SEM_SPRINT.includes(String(m.tema_id || '').trim()) ||
+        PROJETOS_SEM_SPRINT.includes(String(m.projeto_id || '').trim())) continue;
     if (String(m.sprint_po || '').trim()) continue;
     presos.push({ id: m.id, codigo: m.codigo || m.id,
                   tipo: String(m.tipo || '') || '(sem classificacao)' });

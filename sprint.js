@@ -310,6 +310,41 @@
     return !t || trilhaDe(m) === t;
   }
 
+  /* ═══ AUDAXAUTO: FORA DA SPRINT (04/12/2026) ══════════════════════════════
+   *
+   * "Tasks do AudaxAuto não devem ser contabilizadas nas sprints. Quando
+   *  marcado AudaxAuto, dar liberdade de finalizar ou movimentar sem a marcação
+   *  da sprint." A marca é o TEMA ou o PROJETO AudaxAuto (decisão do Fernando:
+   *  "tema ou projeto") — hoje o tema Auto e o projeto EP-011 AudaxAuto.
+   *
+   * DUAS CONSEQUÊNCIAS:
+   *   - MOVER: a trava de sprint (`travaDeAlocacao`) não vale para elas, em
+   *     nenhuma etapa e para nenhum papel. O Worker repete a lista
+   *     (`TEMAS_SEM_SPRINT` / `PROJETOS_SEM_SPRINT`) e há invariante conferindo.
+   *   - CONTAR: saem do placar, do ranking, da capacidade, do balanço e do
+   *     transbordo — mas SÓ das sprints a partir da S1-12-2026, a corrente na
+   *     decisão ("só daqui para frente"): sprint fechada mantém o número que
+   *     teve. Uma que ainda tenha o carimbo da sprint continua mostrando o
+   *     carimbo; ele só não pesa na conta.
+   *
+   * POR ID, E NÃO POR NOME: renomear o tema não pode abrir nem fechar a porta. */
+  var TEMAS_SEM_SPRINT = ['mvvalh3cantyz'];           // tema "Auto"
+  var PROJETOS_SEM_SPRINT = ['prj-mumpeiq0-bkq6r'];   // projeto "AudaxAuto" (EP-011)
+  var SEM_SPRINT_DESDE = 'S1-12-2026';
+
+  function livreDeSprint(m) {
+    return !!m && (TEMAS_SEM_SPRINT.indexOf(txt(m.tema_id)) >= 0 ||
+                   PROJETOS_SEM_SPRINT.indexOf(txt(m.projeto_id)) >= 0);
+  }
+
+  /** A demanda entra na conta DESTA sprint? Só a do AudaxAuto, e só da
+   *  S1-12-2026 em diante, fica de fora. */
+  function contaNaSprint(m, rotulo) {
+    if (!livreDeSprint(m)) return true;
+    var r = txt(rotulo);
+    return !!r && chaveOrdem(r) < chaveOrdem(SEM_SPRINT_DESDE);
+  }
+
   /** Está fora de qualquer sprint — é o estado em que toda demanda começa, e o
    *  estado em que toda task aberta pelo dev tem de nascer. */
   function foraDaSprint(m) { return doPO(m) === ''; }
@@ -579,6 +614,7 @@
        falta de sprint fica como sinal. Em andamento continua exigindo sprint. */
     if (opts && opts.produto && ETAPAS_DE_ENTREGA.indexOf(txt(etapaDepois)) >= 0) return { trava: false };
     if (tipoLivre(m)) return { trava: false };
+    if (livreDeSprint(m)) return { trava: false };   // AudaxAuto (04/12/2026)
     if (doPO(m)) return { trava: false };
     if (conclui && !cruza && !comeca) {
       return { trava: true,
@@ -793,7 +829,7 @@
     var dia = iso(hoje) || new Date().toISOString().slice(0, 10);
     if (!P || typeof P.estaAtrasada !== 'function') return [];
     return ((dados || {}).melhorias || []).filter(function (m) {
-      if (!m || m.oculto || m.mesclado_em || !txt(m.dev)) return false;
+      if (!m || m.oculto || m.mesclado_em || !txt(m.dev) || !contaNaSprint(m, r)) return false;
       var e = etapaDe ? etapaDe(m) : txt(m.status_planejamento);
       if (ETAPAS_VENCIVEIS.indexOf(e) < 0) return false;
       if (!P.estaAtrasada(m, e, dia)) return false;
@@ -818,7 +854,7 @@
     var r = txt(rotulo);
     var etapaDe = (opts || {}).etapaDe;
     return ((dados || {}).melhorias || []).filter(function (m) {
-      if (!m || m.oculto || m.mesclado_em || !txt(m.pausado_em)) return false;
+      if (!m || m.oculto || m.mesclado_em || !txt(m.pausado_em) || !contaNaSprint(m, r)) return false;
       var e = etapaDe ? etapaDe(m) : txt(m.status_planejamento);
       if (ETAPAS_ENTREGUES.indexOf(e) >= 0) return false;
       var s = doPO(m);
@@ -992,7 +1028,7 @@
       if (e.pessoas.indexOf(nome) < 0) { e.pessoas.push(nome); e.capacidade += porDev; }
     });
     ((dados || {}).melhorias || []).forEach(function (m) {
-      if (!m || m.oculto || m.mesclado_em || !naSprint(m, r)) return;
+      if (!m || m.oculto || m.mesclado_em || !naSprint(m, r) || !contaNaSprint(m, r)) return;
       var et = etapaDe ? etapaDe(m) : txt(m.status_planejamento);
       if (et === 'negada') return;
       var pts = pontosDe(m);
@@ -1076,7 +1112,7 @@
       if (g.k === 'tecnologia') { var f = frente(g, fDev(n)); f.pessoas.push(n); f.capacidade += porDev; }
     });
     ((dados || {}).melhorias || []).forEach(function (m) {
-      if (!m || m.oculto || m.mesclado_em || !naSprint(m, r)) return;
+      if (!m || m.oculto || m.mesclado_em || !naSprint(m, r) || !contaNaSprint(m, r)) return;
       var et = etapaDe ? etapaDe(m) : txt(m.status_planejamento);
       if (et === 'negada') return;
       var g = grupos[trilhaDe(m)];
@@ -1324,7 +1360,7 @@
     var saida = { entregues: [], aguardando: [], pendentes: [] };
     ((dados || {}).melhorias || []).forEach(function (m) {
       if (!m || m.oculto || m.mesclado_em) return;
-      if (!naSprint(m, rotulo)) return;
+      if (!naSprint(m, rotulo) || !contaNaSprint(m, rotulo)) return;
       var e = etapaDe ? etapaDe(m) : txt(m.status_planejamento);
       if (naArea(e)) return;                 // na área: fora do fechamento
       if (e === 'concluido') saida.entregues.push(m);
@@ -1483,7 +1519,7 @@
   function demandasDaSprint(dados, rotulo, trilha) {
     return ((dados || {}).melhorias || []).filter(function (m) {
       return m && !m.oculto && !m.mesclado_em && esteveNaSprint(m, rotulo) &&
-             daTrilha(m, trilha);
+             daTrilha(m, trilha) && contaNaSprint(m, rotulo);
     });
   }
 
@@ -1642,7 +1678,7 @@
   function demandasDaSprintPorEntrega(dados, rotulo, trilha, etapaDe) {
     var r = txt(rotulo), fer = (dados || {}).feriados || [], fech = fechamentoEm(dados);
     return ((dados || {}).melhorias || []).filter(function (m) {
-      if (!m || m.oculto || m.mesclado_em || !daTrilha(m, trilha)) return false;
+      if (!m || m.oculto || m.mesclado_em || !daTrilha(m, trilha) || !contaNaSprint(m, r)) return false;
       var e = etapaDe ? etapaDe(m) : txt(m.status_planejamento);
       var sit = situacaoNaSprint(m, r, e, fer, fech);
       return !!sit;
@@ -2169,6 +2205,11 @@
     ETAPAS_POS_PLANNING: ETAPAS_POS_PLANNING,
     posPlanning: posPlanning,
     tipoLivre: tipoLivre,
+    TEMAS_SEM_SPRINT: TEMAS_SEM_SPRINT,
+    PROJETOS_SEM_SPRINT: PROJETOS_SEM_SPRINT,
+    SEM_SPRINT_DESDE: SEM_SPRINT_DESDE,
+    livreDeSprint: livreDeSprint,
+    contaNaSprint: contaNaSprint,
     travaDeAlocacao: travaDeAlocacao,
     proximasSprints: proximasSprints,
     podeRepassar: podeRepassar,
