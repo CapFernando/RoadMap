@@ -1651,6 +1651,29 @@
     spikeAssinar: function (m) { return assinaSpike(m, true); },
     spikeRetirar: function (m) { return assinaSpike(m, false); },
 
+    /* O CODIGO NO GIT (07/12/2026): a entrega sem codigo anda com a justificativa
+       do dev aprovada pela area de produto. Rotas proprias; quem escreve e quem
+       decide vem da SESSAO no Worker. */
+    gitJustificar: async function (m) {
+      var v = await caixa({ titulo: 'Justificar ' + cod(m) + ' sem código no git',
+        texto: 'A entrega anda sem branch e sem main só depois que a área de produto aprovar esta justificativa.',
+        campos: [{ nome: 'texto', rotulo: 'Por que esta entrega não tem código no git', tipo: 'area',
+                   dica: 'Ex.: configuração feita direto no painel do Bitrix, sem código', obrig: true }],
+        ok: 'Enviar para o produto' });
+      if (!v) return;
+      return chamaGit('git-justificar', m, { texto: v.texto }, 'Justificativa enviada. A área de produto decide.');
+    },
+    gitAprovar: function (m) {
+      return chamaGit('git-justificativa-decidir', m, { decisao: 'aprovar' }, 'Justificativa aprovada: a entrega pode seguir sem código no git.');
+    },
+    gitRecusar: async function (m) {
+      var v = await caixa({ titulo: 'Recusar a justificativa de ' + cod(m),
+        texto: 'O dev lê o motivo e pode justificar de novo ou levar o código para o git.',
+        campos: [{ nome: 'motivo', rotulo: 'Motivo da recusa', tipo: 'area', obrig: true }], ok: 'Recusar' });
+      if (!v) return;
+      return chamaGit('git-justificativa-decidir', m, { decisao: 'recusar', motivo: v.motivo }, 'Justificativa recusada.');
+    },
+
     validar: async function (m) {
       var aviso = String(m.implementacao || '').trim() ? '' : '\n\nO dev não descreveu o que foi implementado: sem esse texto o relatório do comitê fica vazio para esta demanda.';
       /* SEM SPRINT (24/11/2026): o time de produto conclui sem bloqueio; a
@@ -2096,6 +2119,14 @@
     var v = await p;
     if (v) return aplicar('solicitante', m, v);
   };
+
+  async function chamaGit(acao, m, extra, ok) {
+    try { await H.api(acao, Object.assign({ id: m.id }, extra || {})); }
+    catch (e) { H.toast(e.message || 'Não foi possível registrar.', 'erro'); return { ok: false }; }
+    try { await H.recarregar(); } catch (_) { AX.desenhar(true); }
+    H.toast(ok);
+    return { ok: true };
+  }
 
   async function assinaSpike(m, assinar) {
     var corpo;

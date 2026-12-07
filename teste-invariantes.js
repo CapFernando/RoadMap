@@ -31129,6 +31129,147 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(/crons = \["0 9 \* \* \*"\]/.test(TOML), 'aviso ao dash: nao ha cron novo — quem busca e o n8n');
   }
 
+  /* ═══ A ENTREGA SO COM O CODIGO NO GIT (07/12/2026) ═══ */
+  {
+    const ini = W.indexOf('/* ═══ A ENTREGA SO COM O CODIGO NO GIT');
+    const fim = W.indexOf('/* ═══ SALES OPS SEM TRAVAS, POR ENQUANTO');
+    ok(ini > 0 && fim > ini, 'entrega com git: o bloco existe no Worker');
+    const mDias = W.match(/const DIAS_UTEIS_NA_AREA = (\d+);/);
+    const G = new Function('json', 'fetch', [
+      corpo(W, 'function feriadosISO(data) {'), corpo(W, 'function diasUteis(de, ate, feriados) {'),
+      corpo(W, 'function feriadosSetW(data) {'), corpo(W, 'function segundaDaSemana(') || '',
+      corpo(W, 'function sprintsDoMesW(ano, mes, fer) {'), corpo(W, 'function sprintDaDataW(dia, fer) {'),
+      corpo(W, 'function promoveAreaVencida(data, hoje) {'), corpo(W, 'function faltaHoras(m) {'),
+      'const DIAS_UTEIS_NA_AREA = ' + (mDias ? mDias[1] : 5) + ';',
+      'function hojeBR(){ return "2026-12-14"; }',
+      W.slice(ini, fim),
+      'return { codigoNoTexto, travaGitExigencias, travaGit, recusaTravaGit, preservaCamposGit, conferirGitDasVencidas, promoveAreaVencida, TRAVA_GIT_ORG };',
+    ].join('\n'))((b, s) => ({ b, s }), null);
+
+    ok(G.codigoNoTexto('AX-1979', 'feat(operacoes): AX-1979 raio-x') && G.codigoNoTexto('AX-1979', 'feat/ax1979-raio') &&
+       G.codigoNoTexto('AX-004', 'fix/AX-4-botao') && !G.codigoNoTexto('AX-1979', 'AX-19790') &&
+       !G.codigoNoTexto('AX-197', 'AX-1979') && !G.codigoNoTexto('AX-1979', 'MAX-1979'),
+       'entrega com git: o codigo e achado no titulo ou na branch, sem confundir AX-197 com AX-1979');
+
+    const serv = { melhorias: [
+      { id: 'a', codigo: 'AX-1', status_planejamento: 'em_andamento' },
+      { id: 'b', codigo: 'AX-2', status_planejamento: 'em_andamento', spike: true },
+      { id: 'c', codigo: 'AX-3', status_planejamento: 'em_andamento', dados_bi: true },
+      { id: 'd', codigo: 'AX-4', status_planejamento: 'validacao_area' },
+      { id: 'e', codigo: 'AX-5', status_planejamento: 'validacao' },
+      { id: 'f', codigo: 'AX-6', status_planejamento: 'em_andamento', sales_ops: true,
+        git_justificativa: { status: 'aprovada', texto: 'configuracao no painel do Bitrix' } },
+    ] };
+    const mov = (pares) => ({ melhorias: serv.melhorias.map(m => Object.assign(JSON.parse(JSON.stringify(m)), pares[m.id] || {})) });
+    const ex = (pares) => G.travaGitExigencias(mov(pares), serv).map(x => x.codigo + ':' + x.precisa).join();
+    ok(ex({ a: { status_planejamento: 'validacao_area' } }) === 'AX-1:branch' &&
+       ex({ a: { status_planejamento: 'validacao' } }) === 'AX-1:main' &&
+       ex({ d: { status_planejamento: 'validacao' } }) === 'AX-4:main' &&
+       ex({ a: { status_planejamento: 'concluido' } }) === 'AX-1:main',
+       'entrega com git: a area pede a branch; o PM/PO (e concluir sem passar por ele) pede a main');
+    ok(ex({ b: { status_planejamento: 'validacao' }, c: { status_planejamento: 'validacao' } }) === 'AX-2:main,AX-3:main' &&
+       ex({ e: { status_planejamento: 'concluido' } }) === '' && ex({ a: { status_planejamento: 'planejado' } }) === '' && ex({}) === '',
+       'entrega com git: trava tudo — Spike e Dados/BI tambem; aprovar o que ja esta com o PM/PO passa');
+
+    // As telas nao forjam prova, pendencia nem justificativa.
+    const forja = mov({ a: { git_justificativa: { status: 'aprovada', texto: 'inventada' }, git_prova: { main_em: '2026-12-01' } } });
+    G.preservaCamposGit(forja, serv);
+    ok(!forja.melhorias[0].git_justificativa && !forja.melhorias[0].git_prova &&
+       forja.melhorias[5].git_justificativa.status === 'aprovada',
+       'entrega com git: publish e painel do dev devolvem os campos do git ao valor do servidor');
+
+    const resposta = (nodes, branches) => async (url, o) => {
+      const q = JSON.parse(o.body).query;
+      if (/organization/.test(q)) return { ok: true, json: async () => ({ data: { organization: { repositories: {
+        pageInfo: { hasNextPage: false }, nodes: [{ name: 'repo', refs: { nodes: (branches || []).map(n => ({ name: n })) } }] } } } }) };
+      return { ok: true, json: async () => ({ data: { search: { nodes } } }) };
+    };
+    const pr = (o) => Object.assign({ title: 'x', headRefName: 'x', baseRefName: 'develop', merged: false, state: 'OPEN', url: 'u', repository: { name: 'r' } }, o);
+    const env = { GH_ORG_TOKEN: 't' };
+    const area = () => mov({ a: { status_planejamento: 'validacao_area' } });
+    const pmpo = () => mov({ a: { status_planejamento: 'validacao' } });
+    pendentes.push((async () => {
+      let r = await G.travaGit({}, pmpo(), serv, resposta([]));
+      ok(r.desligada === true && G.recusaTravaGit(r, {}) === null, 'entrega com git: sem o secret GH_ORG_TOKEN a trava fica desligada');
+      let d = area();
+      r = await G.travaGit(env, d, serv, resposta([pr({ title: 'feat: AX-1 tela' })]));
+      ok(r.presos.length === 0 && d.melhorias[0].git_prova.branch === 'r:x', 'entrega com git: PR aberto com o codigo libera a area, e a prova fica no card');
+      d = area();
+      r = await G.travaGit(env, d, serv, resposta([], ['feat/AX-1-tela']));
+      ok(r.presos.length === 0 && d.melhorias[0].git_prova.branch === 'repo:feat/AX-1-tela', 'entrega com git: sem PR, a branch com o codigo tambem vale para a area');
+      r = await G.travaGit(env, area(), serv, resposta([pr({ title: 'feat: outra', headRefName: 'feat/AX-12' })], ['feat/AX-12']));
+      ok(r.presos.length === 1 && r.presos[0].falta === 'branch', 'entrega com git: sem branch nem PR com o codigo, a area recusa');
+      r = await G.travaGit(env, pmpo(), serv, resposta([pr({ headRefName: 'feat/AX-1-tela', merged: true, state: 'MERGED', baseRefName: 'develop' })]));
+      ok(r.presos.length === 1 && r.presos[0].falta === 'main', 'entrega com git: mergeado so na develop/homolog nao libera o PM/PO');
+      d = pmpo(); d.melhorias[0].git_pendencia = { em: '2026-12-01' };
+      r = await G.travaGit(env, d, serv, resposta([pr({ title: 'release: AX-9 AX-1', merged: true, state: 'MERGED', baseRefName: 'main' })]));
+      ok(r.presos.length === 0 && d.melhorias[0].git_prova.main_em && !d.melhorias[0].git_pendencia,
+         'entrega com git: PR mergeado na main libera o PM/PO e limpa a pendencia');
+      r = await G.travaGit(env, mov({ a: { status_planejamento: 'validacao', em_producao: true } }), serv, async () => { throw new Error('nao devia chamar'); });
+      ok(r.presos.length === 0, 'entrega com git: a marca em_producao da esteira vale como main, sem ir ao GitHub');
+      r = await G.travaGit(env, mov({ f: { status_planejamento: 'validacao' } }), serv, async () => { throw new Error('nao devia chamar'); });
+      ok(r.presos.length === 0, 'entrega com git: justificativa aprovada pelo produto libera sem codigo');
+      r = await G.travaGit(env, pmpo(), serv, async () => ({ ok: false, status: 502 }));
+      const rec = G.recusaTravaGit(r, {});
+      ok(r.erro && rec && rec.s === 503 && rec.b.error === 'git_indisponivel', 'entrega com git: GitHub fora do ar recusa (na duvida, nao entrega)');
+      r = await G.travaGit(env, pmpo(), serv, resposta([]));
+      const rec2 = G.recusaTravaGit(r, {});
+      ok(rec2 && rec2.s === 409 && rec2.b.error === 'sem_codigo_no_git' && /AX-1 para Validação PM\/PO/.test(rec2.b.detail) && /justificativa/.test(rec2.b.detail),
+         'entrega com git: a recusa diz a demanda, a etapa, o que falta e a saida da justificativa');
+
+      // OS CINCO DIAS DA AREA (hoje = 14/12/2026, segunda).
+      const vencida = (o) => Object.assign({ id: 'v', codigo: 'AX-7', status_planejamento: 'validacao_area', horas_realizadas: 2,
+                                             validacao_area_em: '2026-12-04', sprint_po: 'S1-12-2026', sprint_po_historico: [] }, o);
+      let base = { feriados: [], sprints: [], melhorias: [vencida()] };
+      await G.conferirGitDasVencidas(env, base, resposta([pr({ title: 'feat: AX-7', merged: true, state: 'MERGED', baseRefName: 'develop' })]));
+      G.promoveAreaVencida(base, '2026-12-14');
+      const v0 = base.melhorias[0];
+      ok(v0.status_planejamento === 'em_andamento' && v0.git_pendencia && v0.git_pendencia.falta === 'main' &&
+         v0.sprint_po === 'S3-12-2026' && v0.sprint_po_historico.length === 1 && !v0.validacao_area_em,
+         'entrega com git: vencida a area sem main, volta para Em andamento na sprint corrente com o que falta', JSON.stringify(v0));
+      base = { feriados: [], sprints: [], melhorias: [vencida()] };
+      await G.conferirGitDasVencidas(env, base, resposta([pr({ title: 'release: AX-7', merged: true, state: 'MERGED', baseRefName: 'main' })]));
+      G.promoveAreaVencida(base, '2026-12-14');
+      ok(base.melhorias[0].status_planejamento === 'validacao' && base.melhorias[0].git_prova.main_em,
+         'entrega com git: vencida a area COM main comprovada, sobe para o PM/PO');
+      base = { feriados: [], sprints: [], melhorias: [vencida()] };
+      await G.conferirGitDasVencidas(env, base, async () => ({ ok: false, status: 500 }));
+      G.promoveAreaVencida(base, '2026-12-14');
+      ok(base.melhorias[0].status_planejamento === 'validacao_area' && JSON.stringify(base).indexOf('__gitSegura') < 0,
+         'entrega com git: GitHub fora do ar, a vencida fica na area (nao sobe nem volta no escuro), e a marca nao vai para a base');
+      base = { feriados: [], sprints: [], melhorias: [vencida({ validacao_area_em: '2026-12-11' })] };
+      await G.conferirGitDasVencidas(env, base, async () => { throw new Error('nao devia chamar'); });
+      ok(base.melhorias[0].status_planejamento === 'validacao_area', 'entrega com git: dentro dos cinco dias a area nao e tocada');
+      base = { feriados: [], sprints: [], melhorias: [vencida()] };
+      ok(await G.conferirGitDasVencidas({}, base) === null, 'entrega com git: sem o secret, a promocao segue como antes');
+    })().catch((e) => ok(false, 'entrega com git: comportamento', e.message)));
+
+    // Ligacoes.
+    ok(/preservaCamposGit\(data, antesPub\);\s*const gitPub = recusaTravaGit\(await travaGit\(env, data, antesPub\), headers\);\s*if \(gitPub\) return gitPub;/.test(W) &&
+       W.indexOf('const gitPub') < W.indexOf("registraHistorico(data, antesPub"),
+       'entrega com git: o publish do Admin (PM/PO) confere antes de registrar o historico');
+    ok(/preservaCamposGit\(data, antesDev\);\s*const gitDev = recusaTravaGit\(await travaGit\(env, data, antesDev\), headers\);\s*if \(gitDev\) return gitDev;/.test(W),
+       'entrega com git: o painel do dev confere');
+    ok(/normalizaEstados\(atual\);\s*(\/\/[^\n]*\n\s*)*const gitApi = recusaTravaGit\(await travaGit\(env, atual, base\), headers\);\s*if \(gitApi\) return gitApi;\s*registraHistorico\(atual, base, eu \|\| ident\.papel, 'api'\);/.test(W),
+       'entrega com git: a API (demanda-atualizar e demanda-entregar) confere antes de gravar');
+    const chamadas = (WC.match(/^\s+promoveAreaVencida\((\w+)\);/gm) || []).length;
+    const conferidas = (WC.match(/await conferirGitDasVencidas\(env, (\w+)\);[^\n]*\n\s+promoveAreaVencida\(\1\);/g) || []).length;
+    ok(chamadas > 0 && conferidas === chamadas, 'entrega com git: toda promocao da area passa antes pela conferencia da main', conferidas + '/' + chamadas);
+    ok(/if \(m\.__gitSegura\) continue;\s*m\.status_planejamento = 'validacao';/.test(W), 'entrega com git: a que o GitHub nao deixou conferir nao sobe');
+    const rotaJ = corpo(W, "if (body.action === 'git-justificar' || body.action === 'git-justificativa-decidir') {") || '';
+    ok(/decidirJ \? \['admin'\] : \['dev', 'admin', 'analista'\]/.test(rotaJ) && /if \(decidirJ && !ehDonoDaSprint\(identJ\)\)/.test(rotaJ) &&
+       rotaJ.indexOf('body.por') < 0 && rotaJ.indexOf('body.status') < 0,
+       'entrega com git: o dev justifica, so a area de produto decide, e quem assina vem da sessao');
+    ok(/'git-justificar':\s*\{ max: \d+/.test(W) && /'git-justificativa-decidir':\s*\{ max: \d+/.test(W), 'entrega com git: as rotas da justificativa tem freio');
+    ok(G.TRAVA_GIT_ORG === 'audaxcapitalsa' && !/GH_ORG_TOKEN\s*[:=]\s*['"][^'"]+['"]/.test(W),
+       'entrega com git: procura na organizacao da Audax, e o token vem so do secret');
+    const ITEM = fs.readFileSync('axis-tela-item.js', 'utf8'), ACO = fs.readFileSync('axis-acoes.js', 'utf8');
+    ok(/function gitSec\(m, ctx\)/.test(ITEM) && /var git = gitSec\(m, ctx\);/.test(ITEM) &&
+       /gitJustificar:/.test(ACO) && /gitAprovar:/.test(ACO) && /gitRecusar:/.test(ACO) &&
+       /chamaGit\('git-justificar'/.test(ACO) && /chamaGit\('git-justificativa-decidir'/.test(ACO),
+       'entrega com git: o card do AXIS mostra a prova, a pendencia e a justificativa, com os botoes do dev e do produto');
+  }
+
   Promise.all(pendentes).then(() => {
     console.log('\n' + (falhas ? falhas + ' INVARIANTE(S) VIOLADA(S)' : 'todas as invariantes de pe'));
     process.exit(falhas ? 1 : 0);
