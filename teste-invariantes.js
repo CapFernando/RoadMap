@@ -31129,6 +31129,79 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(/crons = \["0 9 \* \* \*"\]/.test(TOML), 'aviso ao dash: nao ha cron novo — quem busca e o n8n');
   }
 
+  /* ═══ A ENTREGA SO COM O CODIGO NO GIT (07/12/2026) ═══ */
+  {
+    const ini = W.indexOf('/* ═══ A ENTREGA SO COM O CODIGO NO GIT');
+    const fim = W.indexOf('/* ═══ SALES OPS SEM TRAVAS, POR ENQUANTO');
+    ok(ini > 0 && fim > ini, 'entrega com git: o bloco existe no Worker');
+    const G = new Function('json', 'fetch', W.slice(ini, fim) +
+      '\nreturn { codigoNoTexto, travaGitExigencias, travaGit, recusaTravaGit, TRAVA_GIT_ORG };')((b, s) => ({ b, s }), null);
+
+    ok(G.codigoNoTexto('AX-1979', 'feat(operacoes): AX-1979 raio-x') && G.codigoNoTexto('AX-1979', 'feat/ax1979-raio') &&
+       G.codigoNoTexto('AX-004', 'fix/AX-4-botao') && !G.codigoNoTexto('AX-1979', 'AX-19790') &&
+       !G.codigoNoTexto('AX-197', 'AX-1979') && !G.codigoNoTexto('AX-1979', 'MAX-1979'),
+       'entrega com git: o codigo e achado no titulo ou na branch, sem confundir AX-197 com AX-1979');
+
+    const serv = { melhorias: [
+      { id: 'a', codigo: 'AX-1', status_planejamento: 'em_andamento' },
+      { id: 'b', codigo: 'AX-2', status_planejamento: 'em_andamento', spike: true },
+      { id: 'c', codigo: 'AX-3', status_planejamento: 'em_andamento', dados_bi: true },
+      { id: 'd', codigo: 'AX-4', status_planejamento: 'validacao_area' },
+      { id: 'e', codigo: 'AX-5', status_planejamento: 'validacao' },
+      { id: 'f', codigo: 'AX-6', status_planejamento: 'em_andamento', sales_ops: true },
+    ] };
+    const mov = (pares) => ({ melhorias: serv.melhorias.map(m => Object.assign({}, m, pares[m.id] || {})) });
+    const ex = (pares) => G.travaGitExigencias(mov(pares), serv).map(x => x.codigo + ':' + x.precisa).join();
+    ok(ex({ a: { status_planejamento: 'validacao_area' } }) === 'AX-1:branch' &&
+       ex({ a: { status_planejamento: 'validacao' } }) === 'AX-1:main' &&
+       ex({ d: { status_planejamento: 'validacao' } }) === 'AX-4:main' &&
+       ex({ a: { status_planejamento: 'concluido' } }) === 'AX-1:main',
+       'entrega com git: a area pede a branch; o PM/PO (e concluir sem passar por ele) pede a main');
+    ok(ex({ b: { status_planejamento: 'validacao' }, c: { status_planejamento: 'validacao' }, f: { status_planejamento: 'validacao' } }) === '' &&
+       ex({ a: { status_planejamento: 'validacao', spike: true } }) === 'AX-1:main' &&
+       ex({ e: { status_planejamento: 'concluido' } }) === '' && ex({ a: { status_planejamento: 'planejado' } }) === '' && ex({}) === '',
+       'entrega com git: Spike, Dados/BI e Sales Ops ficam fora; marcar Spike no mesmo salvamento nao abre; aprovar o que ja esta com o PM/PO passa');
+
+    // Comportamento com o GitHub falso.
+    const resposta = (nodes) => async () => ({ ok: true, json: async () => ({ data: { search: { nodes } } }) });
+    const pr = (o) => Object.assign({ title: 'x', headRefName: 'x', baseRefName: 'develop', merged: false, state: 'OPEN' }, o);
+    const env = { GH_ORG_TOKEN: 't' };
+    const area = mov({ a: { status_planejamento: 'validacao_area' } });
+    const pmpo = mov({ a: { status_planejamento: 'validacao' } });
+    pendentes.push((async () => {
+      let r = await G.travaGit({}, pmpo, serv, resposta([]));
+      ok(r.desligada === true && G.recusaTravaGit(r, {}) === null, 'entrega com git: sem o secret GH_ORG_TOKEN a trava fica desligada');
+      r = await G.travaGit(env, area, serv, resposta([pr({ title: 'feat: AX-1 tela' })]));
+      ok(r.presos.length === 0, 'entrega com git: PR aberto com o codigo libera a Validacao da area');
+      r = await G.travaGit(env, area, serv, resposta([pr({ title: 'feat: outra', headRefName: 'feat/AX-12' })]));
+      ok(r.presos.length === 1 && r.presos[0].falta === 'branch', 'entrega com git: sem PR com o codigo, a area recusa');
+      r = await G.travaGit(env, pmpo, serv, resposta([pr({ headRefName: 'feat/AX-1-tela', merged: true, state: 'MERGED', baseRefName: 'develop' })]));
+      ok(r.presos.length === 1 && r.presos[0].falta === 'main', 'entrega com git: mergeado so na develop/homolog nao libera o PM/PO');
+      r = await G.travaGit(env, pmpo, serv, resposta([pr({ title: 'release: AX-9 AX-1', merged: true, state: 'MERGED', baseRefName: 'main' })]));
+      ok(r.presos.length === 0, 'entrega com git: PR mergeado na main com o codigo libera o PM/PO');
+      r = await G.travaGit(env, mov({ a: { status_planejamento: 'validacao', em_producao: true } }), serv, async () => { throw new Error('nao devia chamar'); });
+      ok(r.presos.length === 0, 'entrega com git: a marca em_producao da esteira vale como main, sem ir ao GitHub');
+      r = await G.travaGit(env, pmpo, serv, async () => ({ ok: false, status: 502 }));
+      const rec = G.recusaTravaGit(r, {});
+      ok(r.erro && rec && rec.s === 503 && rec.b.error === 'git_indisponivel', 'entrega com git: GitHub fora do ar recusa (na duvida, nao entrega)');
+      r = await G.travaGit(env, pmpo, serv, resposta([]));
+      const rec2 = G.recusaTravaGit(r, {});
+      ok(rec2 && rec2.s === 409 && rec2.b.error === 'sem_codigo_no_git' && /AX-1 para Validação PM\/PO/.test(rec2.b.detail),
+         'entrega com git: a recusa diz a demanda, a etapa e o que falta');
+    })().catch((e) => ok(false, 'entrega com git: comportamento', e.message)));
+
+    // Ligacoes: as tres portas que movem etapa.
+    ok(/const gitPub = recusaTravaGit\(await travaGit\(env, data, antesPub\), headers\);\s*if \(gitPub\) return gitPub;/.test(W) &&
+       W.indexOf('const gitPub') < W.indexOf("registraHistorico(data, antesPub"),
+       'entrega com git: o publish do Admin (PM/PO) confere antes de registrar o historico');
+    ok(/const gitDev = recusaTravaGit\(await travaGit\(env, data, antesDev\), headers\);\s*if \(gitDev\) return gitDev;/.test(W),
+       'entrega com git: o painel do dev confere');
+    ok(/normalizaEstados\(atual\);\s*(\/\/[^\n]*\n\s*)*const gitApi = recusaTravaGit\(await travaGit\(env, atual, base\), headers\);\s*if \(gitApi\) return gitApi;\s*registraHistorico\(atual, base, eu \|\| ident\.papel, 'api'\);/.test(W),
+       'entrega com git: a API (demanda-atualizar e demanda-entregar) confere antes de gravar');
+    ok(G.TRAVA_GIT_ORG === 'audaxcapitalsa' && !/GH_ORG_TOKEN\s*[:=]\s*['"][^'"]+['"]/.test(W),
+       'entrega com git: procura na organizacao da Audax, e o token vem so do secret');
+  }
+
   Promise.all(pendentes).then(() => {
     console.log('\n' + (falhas ? falhas + ' INVARIANTE(S) VIOLADA(S)' : 'todas as invariantes de pe'));
     process.exit(falhas ? 1 : 0);

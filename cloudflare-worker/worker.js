@@ -2906,6 +2906,149 @@ function entrandoEmValidacaoSemHoras(recebido, servidor) {
   return presos;
 }
 
+/* ═══ A ENTREGA SO COM O CODIGO NO GIT (07/12/2026) ═══════════════════════
+ *
+ * "Preciso ajustar o roadmap, onde na esteira preciso travar o desenvolvimento
+ *  (apenas desenvolvimento). So permitir entregar quando a demanda tiver sido
+ *  levada para MAIN." E, na decisao: "Homologacao necessito de branch, validar
+ *  branch e main (PM/PO)."
+ *
+ * A REGRA, pela etapa de DESTINO (vale de qualquer origem):
+ *   Validacao da area (homologacao)  existe a branch da demanda
+ *   Validacao PM/PO                  a branch E o merge na main
+ *   Concluido, sem passar pelo PM/PO o merge na main (senao seria a porta dos
+ *                                    fundos da regra acima)
+ *
+ * QUEM: toda demanda da frente Desenvolvimento — nem Dados/BI, nem Sales Ops.
+ * O Spike fica fora (estudo nao gera codigo). Nao ha liberacao manual: vale
+ * para o dev, para a API e para o PM/PO no Admin.
+ *
+ * COMO SE PROVA, no GitHub da organizacao (TRAVA_GIT_ORG):
+ *   branch  um PR (aberto ou mergeado) com o codigo AX-NNN no titulo ou no
+ *           nome da branch. Branch sem PR nao aparece na busca do GitHub.
+ *   main    um PR MERGEADO em main (ou master) com o codigo no titulo ou na
+ *           branch — ou a marca `em_producao`, que a esteira do AXCRED grava
+ *           no merge para a main (o PR "homolog -> main" nao leva o codigo no
+ *           titulo; o `deploy-versao` le os merges de dentro dele).
+ * O corpo do PR NAO conta: ali o codigo aparece tambem como referencia
+ * ("depende da AX-..."), e um PR alheio liberaria a demanda.
+ *
+ * O SECRET `GH_ORG_TOKEN` (token so-leitura de PRs da organizacao) LIGA A
+ * TRAVA. Sem ele, ela fica desligada — o deploy nao trava ninguem antes de o
+ * token existir. Com ele, se o GitHub nao responder, a movimentacao e recusada
+ * (503) e nada e gravado: na duvida, nao entrega.
+ *
+ *     npx wrangler secret put GH_ORG_TOKEN
+ */
+const TRAVA_GIT_ORG = 'audaxcapitalsa';
+const TRAVA_GIT_MAIN = ['main', 'master'];
+const TRAVA_GIT_NOME = { validacao_area: 'Validação da área', validacao: 'Validação PM/PO', concluido: 'Concluído' };
+
+/** A demanda e da frente Desenvolvimento e nao e Spike? */
+function travaGitAlcance(m) {
+  return !!m && m.dados_bi !== true && m.sales_ops !== true && m.spike !== true;
+}
+
+/** O codigo aparece no texto como AX-NNN (ou AXNNN), sem pegar AX-NNN0. */
+function codigoNoTexto(codigo, texto) {
+  const n = String(codigo || '').match(/^AX-?0*(\d+)$/i);
+  if (!n) return false;
+  return new RegExp('(^|[^A-Za-z0-9])AX-?0*' + n[1] + '(?!\\d)', 'i').test(String(texto || ''));
+}
+
+/** O que cada demanda que esta MUDANDO de etapa precisa provar no git. */
+function travaGitExigencias(recebido, servidor) {
+  if (!recebido || !Array.isArray(recebido.melhorias)) return [];
+  const antes = new Map();
+  for (const v of (servidor && servidor.melhorias) || []) if (v && v.id) antes.set(v.id, v);
+  const fora = [];
+  for (const m of recebido.melhorias) {
+    const velha = m && antes.get(m.id);
+    if (!velha) continue;                       // demanda nova: ainda nao ha codigo no git
+    const nova = String(m.status_planejamento || '');
+    const orig = String(velha.status_planejamento || '');
+    if (nova === orig) continue;
+    // Trocar a marca (Spike, Dados/BI, Sales Ops) no mesmo salvamento nao abre a porta.
+    if (!travaGitAlcance(m) && !travaGitAlcance(velha)) continue;
+    let precisa = '';
+    if (nova === 'validacao_area') precisa = 'branch';
+    else if (nova === 'validacao') precisa = 'main';
+    else if (nova === 'concluido' && orig !== 'validacao') precisa = 'main';
+    if (!precisa) continue;
+    const codigo = String(m.codigo || velha.codigo || '').trim().toUpperCase();
+    fora.push({ codigo, etapa: nova, precisa, em_producao: !!(m.em_producao || velha.em_producao) });
+  }
+  return fora;
+}
+
+/** Os PRs da organizacao que citam o codigo, pela busca do GitHub (GraphQL). */
+async function prsDoCodigo(env, codigo, buscar) {
+  const q = 'query($q:String!){search(query:$q,type:ISSUE,first:50){nodes{... on PullRequest{' +
+            'title headRefName baseRefName merged state url repository{nameWithOwner}}}}}';
+  const r = await (buscar || fetch)('https://api.github.com/graphql', {
+    method: 'POST',
+    headers: { Authorization: 'bearer ' + env.GH_ORG_TOKEN, 'Content-Type': 'application/json',
+               'User-Agent': 'audax-roadmap-worker' },
+    body: JSON.stringify({ query: q, variables: { q: 'org:' + TRAVA_GIT_ORG + ' is:pr "' + codigo + '"' } }),
+  });
+  if (!r.ok) throw new Error('github ' + r.status);
+  const j = await r.json();
+  if (!j || j.errors || !j.data || !j.data.search) throw new Error('github sem resposta');
+  return (j.data.search.nodes || []).filter(pr => pr && (codigoNoTexto(codigo, pr.title) ||
+                                                        codigoNoTexto(codigo, pr.headRefName)));
+}
+
+/** Confere no git cada demanda que esta entrando em validacao ou concluido.
+ *  Devolve { desligada } | { erro } | { presos: [{codigo, etapa, falta, detalhe}] }. */
+async function travaGit(env, recebido, servidor, buscar) {
+  const exig = travaGitExigencias(recebido, servidor);
+  if (!exig.length) return { presos: [] };
+  if (!String(env.GH_ORG_TOKEN || '').trim()) {
+    console.log(JSON.stringify({ acao: 'trava-git-desligada', codigos: exig.map(x => x.codigo) }));
+    return { desligada: true, presos: [] };
+  }
+  const cache = new Map();
+  const presos = [];
+  for (const x of exig) {
+    if (x.em_producao) continue;                 // a esteira ja marcou o merge na main
+    if (!x.codigo) { presos.push({ codigo: '(sem código)', etapa: x.etapa, falta: x.precisa }); continue; }
+    let prs = cache.get(x.codigo);
+    if (!prs) {
+      try { prs = await prsDoCodigo(env, x.codigo, buscar); }
+      catch (e) { return { erro: String(e && e.message || e) }; }
+      cache.set(x.codigo, prs);
+    }
+    const temBranch = prs.some(pr => pr.merged || String(pr.state || '').toUpperCase() === 'OPEN');
+    const naMain = prs.some(pr => pr.merged && TRAVA_GIT_MAIN.includes(String(pr.baseRefName || '')));
+    if (x.precisa === 'branch' && !temBranch) presos.push({ codigo: x.codigo, etapa: x.etapa, falta: 'branch' });
+    if (x.precisa === 'main' && !naMain) presos.push({ codigo: x.codigo, etapa: x.etapa, falta: temBranch ? 'main' : 'branch_e_main' });
+  }
+  return { presos };
+}
+
+/** A resposta da trava: null se pode gravar. */
+function recusaTravaGit(res, headers) {
+  if (!res || res.desligada) return null;
+  if (res.erro) {
+    return json({ error: 'git_indisponivel',
+                  detail: 'Não foi possível conferir o GitHub agora para liberar a entrega. Nada foi gravado: tente de novo em instantes.' },
+                503, headers);
+  }
+  if (!res.presos || !res.presos.length) return null;
+  const FALTA = {
+    branch: 'não há PR com o código no título ou na branch',
+    main: 'o PR ainda não foi mergeado na main',
+    branch_e_main: 'não há PR com o código no título ou na branch, nem merge na main',
+  };
+  return json({ error: 'sem_codigo_no_git',
+                codigos: res.presos.map(p => p.codigo),
+                demandas: res.presos,
+                detail: 'Entrega de desenvolvimento só com o código no git (repositórios da ' + TRAVA_GIT_ORG + '): ' +
+                        res.presos.map(p => p.codigo + ' para ' + (TRAVA_GIT_NOME[p.etapa] || p.etapa) + ', ' + FALTA[p.falta]).join('; ') +
+                        '. A Validação da área pede a branch (PR com AX-NNN no título ou na branch); a Validação PM/PO pede o merge na main.' },
+              409, headers);
+}
+
 /* ═══ SALES OPS SEM TRAVAS, POR ENQUANTO (09/11/2026) ════════════════════
  * Josias Bueno e Rikelme Santos (Sales Ops) ficam fora das travas do painel do
  * dev nas demandas deles: abrir task, definir sprint e mover no Kanban. Vale para
@@ -7104,6 +7247,10 @@ async function rotear(request, env, _histFila) {
       }
 
       normalizaEstados(atual);
+      // A ENTREGA SO COM O CODIGO NO GIT (ver TRAVA_GIT_ORG). Antes da promocao
+      // automatica da area, para nao cobrar de quem chamou o que ele nao moveu.
+      const gitApi = recusaTravaGit(await travaGit(env, atual, base), headers);
+      if (gitApi) return gitApi;
       registraHistorico(atual, base, eu || ident.papel, 'api');
       atribuiCodigos(atual);
       corrigeProjetoInvalido(atual);
@@ -9098,6 +9245,9 @@ async function rotear(request, env, _histFila) {
                               semSprintPub.map(p => p.codigo).join(', ') + '). Escolha a ' +
                               'sprint no card antes de mover.' }, 403, headers);
       }
+      // A ENTREGA SO COM O CODIGO NO GIT — tambem para o PM/PO (ver TRAVA_GIT_ORG).
+      const gitPub = recusaTravaGit(await travaGit(env, data, antesPub), headers);
+      if (gitPub) return gitPub;
       const aprovadoresPub = await spikeAprovadores(env);
       const spikeSemAssPub = entrandoEmConcluidoSpikeSemAssinatura(data, antesPub, aprovadoresPub);
       if (spikeSemAssPub.length) {
@@ -9439,6 +9589,9 @@ async function rotear(request, env, _histFila) {
                               'de desenvolvimento e o que foi implementado. E o que o PM/PO le ' +
                               'para validar.' }, 400, headers);
       }
+      // A ENTREGA SO COM O CODIGO NO GIT (ver TRAVA_GIT_ORG).
+      const gitDev = recusaTravaGit(await travaGit(env, data, antesDev), headers);
+      if (gitDev) return gitDev;
       // Nada entra em Concluido sem custo registrado. A recusa vem ANTES de
       // registraHistorico: gravar historico de uma publicacao que sera recusada
       // sujaria a trilha com um evento que nao aconteceu.
