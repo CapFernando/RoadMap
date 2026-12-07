@@ -1000,6 +1000,50 @@
               : '<span class="it-spk-av ok">Assinado. Pode concluir.</span>') + bt + '</div>';
   }
 
+  /* O CODIGO NO GIT (07/12/2026). A entrega so anda com a branch (Validacao da
+     area) e com o merge na main (Validacao PM/PO) — `travaGit` no Worker. Aqui:
+     o que ele ja comprovou (`git_prova`), o que falta quando a area venceu sem
+     main (`git_pendencia`) e a justificativa do dev, que a area de produto
+     aprova ou recusa (`git_justificativa`). */
+  function gitSec(m, ctx) {
+    var col = H.colunaDe(m);
+    var pr = m.git_prova || {}, pd = m.git_pendencia, j = m.git_justificativa;
+    if (['em_andamento', 'validacao_area', 'validacao'].indexOf(col) < 0 && !pd && !j) return '';
+    var AC = window.AXIS_ACOES;
+    var dono = !!(AC && AC.contexto && AC.contexto().dono);
+    var leitura = ctx.papel === 'consulta';
+    var temMain = !!(pr.main_em || m.em_producao);
+    var temBranch = !!(pr.branch_em || temMain);
+    var linha = function (ok, rot, txt) {
+      return '<div class="it-spk-l' + (ok ? ' ok' : '') + '">' + H.ico(ok ? 'check' : 'circle', 'style="color:var(' + (ok ? '--ok-t' : '--tx4') + ')"') +
+        '<span class="n">' + rot + '</span><span class="em">' + H.esc(txt) + '</span></div>';
+    };
+    var h = linha(temBranch, 'Branch', pr.branch ? pr.branch + (pr.branch_em ? ' · ' + pr.branch_em : '') : temMain ? 'comprovada pelo merge na main' : 'conferida ao mandar para a Validação da área') +
+            linha(temMain, 'Main', pr.main_em ? 'merge em ' + pr.main_em : m.em_producao ? 'em produção pela esteira' : 'conferida ao mandar para a Validação PM/PO');
+    if (pd) {
+      h += '<div class="it-ent-av x-dg" data-git="pendencia">' + H.ico('undo') + '<span><b>Voltou para Em andamento em ' + H.esc(pd.em || '') + '.</b> ' + H.esc(pd.detalhe || '') + '</span></div>';
+    }
+    if (j) {
+      var st = { pendente: ['wn', 'Justificativa esperando a área de produto'], aprovada: ['ok', 'Justificativa aprovada pela área de produto'], recusada: ['dg', 'Justificativa recusada'] }[j.status] || ['', 'Justificativa'];
+      h += '<div class="it-ent-av x-' + st[0] + '" data-git="justificativa">' + H.ico(j.status === 'aprovada' ? 'check' : j.status === 'recusada' ? 'undo' : 'hourglass') +
+        '<span><b>' + st[1] + '.</b> "' + H.esc(j.texto || '') + '" — ' + H.esc(j.por || '') + (j.em ? ', ' + H.esc(j.em) : '') +
+        (j.decidido_por ? '<br>Decisão de ' + H.esc(j.decidido_por) + (j.decidido_em ? ' em ' + H.esc(j.decidido_em) : '') + (j.motivo ? ': "' + H.esc(j.motivo) + '"' : '') : '') + '</span></div>';
+    }
+    var bt = '';
+    if (AC && !leitura) {
+      if (j && j.status === 'pendente' && dono) {
+        bt = AC.botao('gitRecusar', m, 'Recusar justificativa', 'btn perigo', { ico: 'undo' }) +
+             AC.botao('gitAprovar', m, 'Aprovar justificativa', 'btnp ok', { ico: 'check', titulo: 'A entrega anda sem branch e sem main' });
+      } else if ((!j || j.status === 'recusada') && !temMain && ['dev', 'admin', 'analista'].indexOf(ctx.papel) >= 0) {
+        bt = AC.botao('gitJustificar', m, 'Justificar entrega sem código', 'btn', { ico: 'info', titulo: 'Para entrega sem código no git: a área de produto aprova ou recusa' });
+      }
+    }
+    return '<section class="it-sec" id="it-git" aria-labelledby="it-git-t">' +
+      '<h2 class="it-h2" id="it-git-t">CÓDIGO NO GIT</h2>' +
+      '<span class="note">A Validação da área pede a branch (AX-NNN no nome da branch ou no título do PR); a Validação PM/PO pede o merge na main.</span>' +
+      h + (bt ? '<div class="it-ent-ac">' + bt + '</div>' : '') + '</section>';
+  }
+
   var COR_AVISO = { espera: ['wn', 'hourglass'], aprovada: ['ok', 'check'], rejeitada: ['dg', 'undo'], 'no-ar': ['ok', 'rocket'], 'fora-ar': ['', 'info'], nota: ['', 'info'] };
   function entregaSec(m, ctx) {
     var col = H.colunaDe(m);
@@ -1222,11 +1266,16 @@
        de concluida ela fica abaixo do que foi pedido. */
     var ent = entregaSec(m, ctx);
     var noTopo = ['validacao', 'validacao_area'].indexOf(H.colunaDe(m)) >= 0;
+    // O codigo no git sobe para o topo junto com a entrega, e quando ha pendencia para o dev.
+    var git = gitSec(m, ctx);
+    var gitTopo = noTopo || !!m.git_pendencia;
     var h = (noTopo ? ent : '') + sec('DESCRIÇÃO', sp.desc ? '<p class="it-desc">' + descHTML(sp.desc) + '</p>' : '<span class="note">Sem descrição registrada.</span>');
+    if (gitTopo) h = git + h;
     h += casoUso(m, ctx);
     if (sp.crit.length) h += sec('CRITÉRIOS DE ACEITE', sp.crit.map(function (l) { return '<div class="it-crit">' + critHTML(l) + '</div>'; }).join(''));
     h += discoverySec(m);
     if (!noTopo) h += ent;
+    if (!gitTopo) h += git;
 
     h += grillSec(m);
     h += '<section class="it-sec" id="it-tasks">' + tasksInterno(m) + '</section>';
