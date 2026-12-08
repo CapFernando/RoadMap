@@ -3001,6 +3001,8 @@ function preservaCamposGit(recebido, servidor) {
       if (v && v[c] !== undefined) m[c] = JSON.parse(JSON.stringify(v[c]));
       else delete m[c];
     }
+    // Dados/BI nao deve nada ao git: pendencia antiga nao fica pendurada no card.
+    if (isentaTravaGit(m)) delete m.git_pendencia;
   }
 }
 
@@ -9607,15 +9609,15 @@ async function rotear(request, env, _histFila) {
       if (semHorasValPub.length) {
         return json({ error: 'horas_obrigatorias',
                       codigos: semHorasValPub,
-                      detail: 'Informe as horas de desenvolvimento antes de mandar para a validacao: ' +
-                              semHorasValPub.join(', ') + '.' }, 400, headers);
+                      detail: semHorasValPub.join(', ') + ' não foi para a validação: faltam as horas trabalhadas. ' +
+                              'No card, use "Registrar entrega" e informe as horas e o que foi implementado.' }, 400, headers);
       }
       if (semHorasPub.length) {
         return json({ error: 'horas_obrigatorias',
                       codigos: semHorasPub,
-                      detail: 'Informe as horas de desenvolvimento antes de concluir: ' +
-                              semHorasPub.join(', ') + '. A hora e a unica medida de ' +
-                              'custo da base — sem ela a entrega entra no relatorio sem preco.' },
+                      detail: semHorasPub.join(', ') + ' não foi concluída: faltam as horas trabalhadas. ' +
+                              'Lance as horas no card (Editar → Horas realizadas) e conclua de novo — a hora é a ' +
+                              'única medida de custo da entrega.' },
                     400, headers);
       }
       // ANTES do historico, de proposito: assim o carimbo automatico do mes
@@ -9827,16 +9829,16 @@ async function rotear(request, env, _histFila) {
       if (semHorasSaida.length) {
         return json({ error: 'horas_obrigatorias',
                       codigos: semHorasSaida,
-                      detail: 'Para tirar de Em andamento (' + semHorasSaida.join(', ') + ') ' +
-                              'lance as horas trabalhadas.' }, 400, headers);
+                      detail: semHorasSaida.join(', ') + ' não saiu de Em andamento: faltam as horas trabalhadas. ' +
+                              'No card, use "Registrar entrega" e informe as horas e o que foi implementado.' }, 400, headers);
       }
       const semEntrega = entrandoEmValidacaoSemEntrega(data, antesDev);
       if (semEntrega.length) {
         return json({ error: 'entrega_incompleta',
                       codigos: semEntrega,
-                      detail: 'Para entregar (' + semEntrega.join(', ') + ') informe as horas ' +
-                              'de desenvolvimento e o que foi implementado. E o que o PM/PO le ' +
-                              'para validar.' }, 400, headers);
+                      detail: semEntrega.join(', ') + ' não foi entregue: faltam as horas trabalhadas ou o texto do ' +
+                              'que foi implementado. No card, use "Registrar entrega" e preencha os dois — é o que a ' +
+                              'área e o PM/PO leem para validar.' }, 400, headers);
       }
       // A ENTREGA SO COM O CODIGO NO GIT (ver TRAVA_GIT_ORG).
       preservaCamposGit(data, antesDev);
@@ -9982,9 +9984,9 @@ async function rotear(request, env, _histFila) {
       if (semHorasDev.length) {
         return json({ error: 'horas_obrigatorias',
                       codigos: semHorasDev,
-                      detail: 'Informe as horas de desenvolvimento antes de concluir: ' +
-                              semHorasDev.join(', ') + '. A hora e a unica medida de ' +
-                              'custo da base — sem ela a entrega entra no relatorio sem preco.' },
+                      detail: semHorasDev.join(', ') + ' não foi concluída: faltam as horas trabalhadas. ' +
+                              'Lance as horas no card (Editar → Horas realizadas) e conclua de novo — a hora é a ' +
+                              'única medida de custo da entrega.' },
                     400, headers);
       }
       // ANTES do historico, de proposito: assim o carimbo automatico do mes

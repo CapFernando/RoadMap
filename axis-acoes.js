@@ -215,7 +215,7 @@
     var h = Number((m || {}).horas_realizadas);
     var semHoras = !isFinite(h) || h <= 0;
     if (etapa(m) === 'em_andamento' && destino !== 'em_andamento' && semHoras) {
-      return falha('Para tirar "' + (m.codigo || m.titulo) + '" de Em andamento, lance as horas trabalhadas.', 'horas');
+      return falha('"' + (m.codigo || m.titulo) + '" não sai de Em andamento sem as horas trabalhadas. Use "Registrar entrega" no card e informe as horas e o que foi implementado.', 'horas');
     }
     if ((destino === 'validacao' || destino === 'validacao_area') && etapa(m) !== destino) {
       if (semHoras) return falha('Informe as horas trabalhadas para mandar a ' + rotulo(destino) + '.', 'horas');
