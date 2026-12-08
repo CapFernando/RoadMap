@@ -24865,6 +24865,10 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const venc = SP.vencidasParaPriorizar(d1, S1, '2026-11-02', { prazo: P }).map(m => m.codigo);
     ok(venc.join() === 'AX-1',
        'so a vencida COM dev, depois da Planning e nao entregue e puxada', venc.join());
+    const dV = { sprints: [], melhorias: [{ id: 'v', codigo: 'AX-V', dev: 'Ana', status_planejamento: 'em_andamento',
+      entrega: '2026-10-20' }] };
+    ok(SP.vencidasParaPriorizar(dV, S1, '2026-11-02', { prazo: P }).length === 0,
+       'a vencida fora de sprint (backlog) nao e puxada: so entra quando o PM/PO aloca');
     ok(!venc.includes('AX-6'),
        'a que esta numa sprint POSTERIOR fica onde esta — alguem a empurrou de proposito');
     const ini = SP.iniciar(d1, S1, 'Fernando', '2026-11-02', { prazo: P });
@@ -24893,13 +24897,15 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
         sprint_po: S2, sprint_po_historico: [{ sprint: S2 }] },
     ] };
     const iniP = SP.iniciar(dP, S1, 'Fernando', '2026-11-02');
-    ok(iniP.pausadas.join() === 'AX-P1,AX-P2',
-       'na virada, a pausada nao entregue transborda para a sprint — com ou sem dev, em qualquer etapa',
+    ok(iniP.pausadas.join() === 'AX-P2',
+       'na virada, a pausada nao entregue que JA ESTAVA numa sprint transborda — em qualquer etapa',
        iniP.pausadas.join());
+    ok(!iniP.pausadas.includes('AX-P1') && dP.melhorias[0].sprint_po === undefined,
+       'a pausada do backlog (sem sprint) nao entra: so o PM/PO aloca — tirada da sprint, fica fora');
     ok(!iniP.pausadas.includes('AX-P3') && !iniP.pausadas.includes('AX-P4'),
        'a ja entregue nao entra, e a que esta numa sprint posterior fica onde esta');
-    ok(dP.melhorias[1].sprint_po_historico.length === 2 && dP.melhorias[0].prioridade === 'baixa' &&
-       !!dP.melhorias[0].pausado_em,
+    ok(dP.melhorias[1].sprint_po_historico.length === 2 && dP.melhorias[1].prioridade === undefined &&
+       !!dP.melhorias[1].pausado_em,
        'entra pela repassar (historico e pulo), sem mudar prioridade nem tirar a pausa');
     ok(/SPRINTPO\.pausadasParaTransbordar\(state, r, optsIni\)/.test(ADMIN) &&
        /estaPausado\(m\)\)\s*\.forEach\(m => \{ _fechDecisoes\[m\.id\] = \{ destino: _seg,/.test(ADMIN),
