@@ -27432,6 +27432,24 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
           await LD({}, tirado);
           ok(tirado.desenvolvedores.join() === 'Ana', 'limpaDevs: a remocao gravada continua vencendo a inclusao');
         })().catch((e) => ok(false, 'limpaDevs: inclusao gravada', e.message)));
+        // Conta com e-mail de uma palavra ("guilherme@") que escolheu o proprio nome completo.
+        const fNE = corpo(W, 'function nomeDemandasDoEmail(email, nomeDigitado) {');
+        const LDb = new Function([fNE, 'const contasMigrar = async () => {};', fDD, fLD, 'return limpaDevs;'].join(String.fromCharCode(10)))();
+        pendentes.push((async () => {
+          const updates = [];
+          const conta = { id: 7, nome: 'Guilherme Alves Barra', email: 'guilherme@audaxcapitalsa.com.br', nome_demandas: 'Guilherme Alves Barra' };
+          const db = { prepare: (sql) => ({ all: async () => ({ results: [conta] }), bind: () => ({ run: async () => { updates.push(sql); } }) }) };
+          const d = { desenvolvedores: ['Ana', 'Guilherme Alves Barra'], devs_removidos: [], melhorias: [{ dev: 'Ana', status_planejamento: 'planejado' }] };
+          await LDb({ POKER_DB: db }, d);
+          ok(d.desenvolvedores.join() === 'Ana,Guilherme Alves Barra' && !updates.some((s) => /nome_demandas = NULL/.test(s)),
+             'limpaDevs: o nome da conta escolhido como nome nas demandas nao e apagado nem sai da lista de devs, mesmo sem demanda',
+             JSON.stringify([d.desenvolvedores, updates]));
+        })().catch((e) => ok(false, 'limpaDevs: nome da conta', e.message)));
+      }
+      {
+        const CFG = fs.readFileSync(__dirname + '/axis-tela-configuracoes.js', 'utf8');
+        ok(/\(criar — da conta\)/.test(CFG) && /\(criar — da conta\)/.test(ADMIN),
+           'o seletor "nome que aparece nas demandas" oferece o nome completo da conta (app e admin)');
       }
     }
 

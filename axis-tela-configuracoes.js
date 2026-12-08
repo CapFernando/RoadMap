@@ -718,6 +718,10 @@
     decl.forEach(function (d) { if (!nomes.some(function (n) { return semAcento(n) === semAcento(d); })) ops.push({ v: d, r: d + ' (fora da base)' }); });
     var sug = txt(u.nome_sugerido);
     if (sug && !ops.some(function (o) { return semAcento(o.v) === semAcento(sug); })) ops.push({ v: sug, r: sug + ' (criar — do e-mail)' });
+    // O nome completo da conta tambem entra (08/12/2026): e-mail de uma palavra
+    // so ("guilherme@") deriva "Guilherme", e o dev novo nao achava o proprio nome.
+    var daConta = txt(u.nome);
+    if (daConta && !ops.some(function (o) { return semAcento(o.v) === semAcento(daConta); })) ops.push({ v: daConta, r: daConta + ' (criar — da conta)' });
     return '<option value="">— pelo nome da conta —</option>' + ops.map(function (o) {
       return '<option value="' + esc(o.v) + '"' + (decl.some(function (d) { return semAcento(d) === semAcento(o.v); }) ? ' selected' : '') + '>' +
         esc(o.r + '  (' + qtdPorNome(o.v, D) + ')') + '</option>';

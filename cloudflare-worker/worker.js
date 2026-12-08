@@ -954,7 +954,14 @@ async function limpaDevs(env, data) {
         const uteis = decl.filter(temDemanda);
         uteis.forEach(x => declaradosVivos.add(norm(x)));
         const igualAoDerivado = can && decl.length === 1 && norm(decl[0]) === norm(can);
-        if (decl.length && !uteis.length && !igualAoDerivado) {
+        // O NOME DA CONTA TAMBEM E ESCOLHA DELIBERADA (08/12/2026). Conta com
+        // e-mail de uma palavra so ("guilherme@") deriva "Guilherme", que nao
+        // distingue ninguem; o dev novo escolhe o proprio nome completo
+        // ("Guilherme Alves Barra") e ainda nao tem demanda. Sem isto o campo era
+        // apagado e o nome saia da lista de devs na gravacao seguinte.
+        const igualAoDaConta = decl.length === 1 && norm(decl[0]) === norm(u.nome);
+        if (igualAoDaConta) declaradosVivos.add(norm(decl[0]));
+        if (decl.length && !uteis.length && !igualAoDerivado && !igualAoDaConta) {
           try {
             await env.POKER_DB.prepare('UPDATE usuario SET nome_demandas = NULL WHERE id = ?')
               .bind(u.id).run();
