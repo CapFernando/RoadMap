@@ -833,8 +833,9 @@
       var e = etapaDe ? etapaDe(m) : txt(m.status_planejamento);
       if (ETAPAS_VENCIVEIS.indexOf(e) < 0) return false;
       if (!P.estaAtrasada(m, e, dia)) return false;
+      // Só quem JÁ ESTAVA numa sprint: a do backlog não foi alocada pelo PM/PO.
       var s = doPO(m);
-      return !s || s === r || chaveOrdem(s) < chaveOrdem(r);
+      return !!s && (s === r || chaveOrdem(s) < chaveOrdem(r));
     });
   }
 
@@ -847,7 +848,15 @@
    * validação, nem concluída, nem negada —, em qualquer etapa, com ou sem dev.
    * Não muda a prioridade (isso é das vencidas) nem tira a pausa: ela entra na
    * sprint para não sumir do compromisso da semana enquanto espera o terceiro.
-   * Mesma regra das vencidas para sprint POSTERIOR: fica onde está.         */
+   * Mesma regra das vencidas para sprint POSTERIOR: fica onde está.
+   *
+   * SÓ TRANSBORDA O QUE JÁ ESTAVA NUMA SPRINT (08/12/2026). "Só pode entrar
+   * quando o time de produto aloca." A pausada sem sprint está no backlog —
+   * ou nunca foi alocada, ou o PM/PO a TIROU da sprint de propósito — e puxá-la
+   * na virada desfazia essa decisão: AX-019, AX-469, AX-748, AX-879 e AX-1114
+   * foram tiradas da S1-12 em 04/12 e voltaram sozinhas no início da S2-12.
+   * A mesma porta valia para as vencidas (AX-701 e AX-736 entraram assim na
+   * S1-12), e fechou junto.                                                 */
   var ETAPAS_ENTREGUES = ['concluido', 'negada', 'validacao', 'validacao_area'];
 
   function pausadasParaTransbordar(dados, rotulo, opts) {
@@ -857,8 +866,10 @@
       if (!m || m.oculto || m.mesclado_em || !txt(m.pausado_em) || !contaNaSprint(m, r)) return false;
       var e = etapaDe ? etapaDe(m) : txt(m.status_planejamento);
       if (ETAPAS_ENTREGUES.indexOf(e) >= 0) return false;
+      // Só quem JÁ ESTAVA numa sprint anterior. Pausada no backlog (nunca
+      // alocada, ou tirada da sprint pelo PM/PO) fica no backlog.
       var s = doPO(m);
-      return s !== r && (!s || chaveOrdem(s) < chaveOrdem(r));
+      return !!s && s !== r && chaveOrdem(s) < chaveOrdem(r);
     });
   }
 
