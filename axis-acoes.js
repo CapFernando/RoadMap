@@ -84,6 +84,11 @@
   function etapa(m) { return txt((m || {}).status_planejamento); }
   /** admin e analista tem a caneta do PM/PO para etapa; o dev, so a dele. */
   function ehDev(c) { return txt((c || {}).papel) === 'dev'; }
+  /* PO/PMO (08/12/2026): "Liberar a função de criação de subtarefas" e "Liberar a
+     criação de tarefas atreladas" no perfil de PO/PMO — o PM/PO (`admin`) e o
+     analista de requisitos, que tem a caneta do PM/PO. O servidor ja aceitava as
+     duas gravacoes dos dois papeis; a trava era so desta tela. */
+  function ehPO(c) { var p = txt((c || {}).papel); return p === 'admin' || p === 'analista'; }
 
   /* SALES OPS SEM TRAVAS, POR ENQUANTO (10/11/2026) — espelho do `salesOpsLivre`
      do dev.html e do `salesOpsForaDasTravas` do Worker: "Rikelme deveria
@@ -1004,7 +1009,7 @@
 
   /** SALVAR AS SUBTAREFAS. `a` = { lista } (a lista em edicao). */
   function subtarefas(m, a, c) {
-    if (!ehDev(c)) return falha('As subtarefas são do dev: é ele quem quebra a demanda em passos.');
+    if (!ehDev(c) && !ehPO(c)) return falha('As subtarefas são do dev e do PM/PO.');
     var l = soLeitura(m, c);
     if (l) return l;
     if (['validacao', 'concluido', 'negada'].indexOf(etapa(m)) >= 0) return falha('Esta demanda está com o PM/PO e não pode ser alterada aqui.');
@@ -1093,7 +1098,7 @@
      dependencia, titulo, dev, entrega, descricao, id }. */
   function vincular(m, a, c) {
     a = a || {};
-    if (!ehDev(c)) return falha('Vincular por aqui é o gesto do painel do dev; o PM/PO vincula no editor.');
+    if (!ehDev(c) && !ehPO(c)) return falha('Vincular é do dev e do PM/PO.');
     if (etapa(m) === 'concluido') return falha('Concluída não recebe vínculo novo: o total dela já entrou no relatório.');
     var titulo = txt(a.titulo);
     if (!titulo) return falha('Informe o que está aguardando.', 'titulo');
