@@ -26956,6 +26956,17 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       }
       ok(div.length === 0, 'salvar as subtarefas: a demanda fica igual a do modal do dev.html, e o patch do app so leva `subtarefas`', div.join(' | '));
     })());
+    {
+      const subPO = (papel) => AC.REGRAS.subtarefas({ id: 's', status_planejamento: 'em_andamento', dev: 'Bia' },
+        { lista: [{ titulo: 'Passo' }] }, Object.assign(ctx(base([])), { papel }));
+      const vinPO = (papel) => AC.REGRAS.vincular({ id: 'p', codigo: 'AX-1', titulo: 'Pai', status_planejamento: 'planejado', tema_id: 't' },
+        { tipo: 'parte', titulo: 'Parte nova', dev: 'Bia', id: 'NOVO' }, Object.assign(ctx(base([])), { papel }));
+      ok(subPO('admin').ok && subPO('analista').ok && !subPO('consulta').ok,
+         'PO/PMO: o PM/PO e o analista salvam subtarefas em qualquer demanda; consulta nao');
+      const vA = vinPO('admin');
+      ok(vA.ok && vA.novo.parent_id === 'p' && vA.novo.dev === 'Bia' && !vA.novo.sprint_po && vinPO('analista').ok && !vinPO('consulta').ok,
+         'PO/PMO: o PM/PO e o analista criam a task vinculada, que nasce fora da sprint; consulta nao');
+    }
     ok(!AC.REGRAS.subtarefas({ id: 's', status_planejamento: 'validacao', dev: EU }, { lista: [] }, ctx(base([]))).ok &&
        !AC.REGRAS.subtarefas({ id: 's', status_planejamento: 'em_andamento', dev: 'Bia' }, { lista: [] }, ctx(base([]))).ok &&
        AC.REGRAS.subtarefas({ id: 's', status_planejamento: 'planejado', dev: '' }, { lista: [] }, ctx(base([]))).ok,
