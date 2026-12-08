@@ -521,8 +521,9 @@
   function vinculosDe(m, lista, VI) {
     if (!VI || !m) return null;
     var abertas = VI.abertos(lista, m.id).length;
+    var ep = !!(VI.ehEpico && VI.ehEpico(m));
     return { pai: m.parent_id ? VI.paiDe(lista, m) : null, filhas: VI.filhosDe(lista, m.id), abertas: abertas,
-             frase: VI.frase(lista, m), bloqueado: abertas > 0 };
+             frase: ep ? VI.fraseEpico(lista, m) : VI.frase(lista, m), epico: ep, bloqueado: abertas > 0 };
   }
   /* Cada linha abre a demanda na gaveta (`data-qd-ver`, como a `dep-click` do
      dev.html abre em leitura); "+ Vincular" e o gesto `vincular` (so o dev,
@@ -546,7 +547,9 @@
         (trava ? 'Dependência — trava o avanço deste card até ser concluída' : 'Vinculada — pertence a este card, não trava nada') +
         ' · ' + (f.dev || 'sem dev') + ' · ' + (f.entrega ? H.dm(f.entrega) : 'sem data') + '. Clique para abrir.'));
     });
-    if (v && v.frase) L.push('<span class="qd-peso" title="Soma dos pontos desta demanda e de tudo que depende dela. É leitura: cada vínculo segue contando o próprio ponto nos relatórios.">' +
+    if (v && v.frase) L.push('<span class="qd-peso" title="' + (v.epico
+      ? 'Épico: pontos e horas são a soma das subtasks, cada uma contada na sprint dela. O épico não tem pontos nem horas próprios.'
+      : 'Soma dos pontos desta demanda e de tudo que depende dela. É leitura: cada vínculo segue contando o próprio ponto nos relatórios.') + '">' +
       H.ico('calc') + ' ' + H.esc(v.frase) + '</span>');
     if (v && v.bloqueado) L.push('<span class="qd-bloq">' + H.ico('lock') + ' Avanço bloqueado — aguardando dependência</span>');
     if (vincular) L.push(vincular);
@@ -730,6 +733,10 @@
     var arrasta = !!(AC && AC.arrastavel && cx && AC.arrastavel(m, cx));
     var tipo = H.TIPOS[m.tipo];
     var pts = H.pontosDe(m);
+    /* EPICO (08/12/2026): a tag ao lado do codigo e, no lugar dos pontos, a
+       soma das subtasks (`VINCULO.somaEpico`). Sem sprint propria no card. */
+    var epico = !!(window.VINCULO && VINCULO.ehEpico && VINCULO.ehEpico(m));
+    var somaEp = epico ? VINCULO.somaEpico((AX.APP.D || {}).melhorias || [], m) : null;
     var proj = m.projeto_id ? H.projeto(m.projeto_id) : null;
     var sp = window.SPRINTPO ? SPRINTPO.doPO(m) : '';
     var devs = H.devsDe(m);
@@ -756,7 +763,7 @@
        chip e o botao "Sprint…" (repassar, mover ou tirar); para os outros, so
        o rotulo. */
     var dono = !!(AC && AC.GESTOS && AC.GESTOS.sprint && H.donoDaSprint && H.donoDaSprint());
-    var spCel = dono
+    var spCel = epico ? '' : dono
       ? AC.botao('sprint', m, sp ? SPRINTPO.rotuloCurto(sp) : 'Sprint…', 'qd-spb', { titulo: sp ? 'Sprint ' + sp + ' — clique para mover para outra sprint ou tirar da sprint' : 'Fora da sprint — clique para repassar para uma sprint' })
       : sp ? '<span class="qd-mini mono" title="' + attr(sp) + '">' + H.esc(SPRINTPO.rotuloCurto(sp)) + '</span>' : '';
     var lista = (AX.APP.D || {}).melhorias || [];
@@ -767,7 +774,8 @@
       ' title="' + attr((m.codigo || '') + ' · prioridade ' + prio + (meu ? ' · é seu' : '') + (arrasta ? ' · arraste para mover' : '')) + '">' +
       (grill ? '<span class="qd-grill" title="O PM/PO pediu seu parecer antes de esta demanda entrar no planejamento. Abra e responda.">' + H.ico('flame') + ' Grill — dê seu parecer</span>' : '') +
       (marca ? '<span class="qd-dono">' + marca + '</span>' : '') +
-      '<span class="qd-top"><span class="qd-cod">' + H.esc(m.codigo || (m._salvando ? 'salvando…' : '—')) + '</span>' + estrela +
+      '<span class="qd-top"><span class="qd-cod">' + H.esc(m.codigo || (m._salvando ? 'salvando…' : '—')) + '</span>' +
+      (epico ? H.chip('Épico', 'pu', 'Épico: agrupa as subtasks. Pontos e horas são a soma delas, e o épico não conta em sprint.') : '') + estrela +
       (tipo ? H.chip(H.esc(tipo.rotulo), 'bk') : '') + '</span>' +
       '<span class="qd-tit">' + H.esc(m.titulo || '(sem título)') + '</span>' +
       (m.tema_id ? '<span class="qd-sys">' + H.esc(H.caminho(m.tema_id)) + '</span>' : '<span class="qd-sys" style="color:var(--tx4)">sem sistema</span>') +
@@ -786,7 +794,8 @@
       '</span>' +
       htmlVinculos(m, vinculosDe(m, lista, window.VINCULO), vincular) +
       '<span class="qd-pe">' +
-      (pts ? '<span class="qd-pts" title="' + (votado ? 'Planning Poker · média ' + attr(m.poker_media) : 'Pontos por estimativa, sem votação no Poker') + '">' + pts + ' pts</span>'
+      (epico ? '<span class="qd-pts' + (somaEp.pontos === null ? ' sem' : '') + '" title="Soma das ' + somaEp.n + ' subtasks' + (somaEp.horas !== null ? ' · ' + attr(String(somaEp.horas).replace('.', ',')) + ' h' : '') + '">Σ ' + (somaEp.pontos === null ? '—' : somaEp.pontos) + ' pts</span>' :
+       pts ? '<span class="qd-pts" title="' + (votado ? 'Planning Poker · média ' + attr(m.poker_media) : 'Pontos por estimativa, sem votação no Poker') + '">' + pts + ' pts</span>'
            : '<span class="qd-pts sem" title="Sem pontos do Poker">— pts</span>') +
       (nAnx ? '<span class="qd-mini" title="' + H.plural(nAnx, 'anexo', 'anexos') + '">' + H.ico('clip') + ' ' + nAnx + '</span>' : '') +
       // O chip do projeto abre o projeto (`pjAbrirDoCard`, admin.html e dev.html).

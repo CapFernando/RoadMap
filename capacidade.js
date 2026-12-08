@@ -155,8 +155,11 @@
   }
 
   /** Alocada e sem pontuação nenhuma: não soma zero em silêncio. */
+  /* O ÉPICO NÃO TEM PONTOS PRÓPRIOS (08/12/2026): o tamanho dele é a soma das
+     subtasks (`VINCULO.somaEpico`), e cobrar pontuação dele seria pedir o que
+     a regra proíbe. */
   function semPontuacao(m) {
-    return viva(m) && ETAPAS_ALOCADA.includes(etapaDe(m)) &&
+    return viva(m) && !(m && m.epico === true) && ETAPAS_ALOCADA.includes(etapaDe(m)) &&
            !num(m.poker_pontos) && !num(m.pontos_planejados);
   }
 

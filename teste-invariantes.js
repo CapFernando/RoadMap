@@ -31373,6 +31373,120 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        'entrega com git: o card do AXIS mostra a prova, a pendencia e a justificativa, com os botoes do dev e do produto');
   }
 
+  /* ═══ EPICO (08/12/2026) ══════════════════════════════════════════════════
+     "Converter uma task principal em Epico, mantendo o vinculo com suas
+     subtasks": tag ao lado do codigo; pontos e horas = soma das subtasks; o
+     epico nao conta em sprint nenhuma; encerra sem sprint propria, desde que
+     toda subtask esteja numa sprint. */
+  {
+    const VIe = require('./vinculo.js'), SPe = require('./sprint.js'), CAe = require('./capacidade.js');
+    const ACe = require('./axis-acoes.js');
+    const ep = (extra) => Object.assign({ id: 'E', codigo: 'AX-E', epico: true, status_planejamento: 'planejado', tipo: 'evolucao' }, extra || {});
+    const sub = (id, extra) => Object.assign({ id: id, codigo: 'AX-' + id, parent_id: 'E', status_planejamento: 'em_andamento', tipo: 'evolucao', dev: 'Ana' }, extra || {});
+    const L1 = [ep({ poker_pontos: 13, horas_realizadas: 40 }),
+                sub('1', { poker_pontos: 3, horas_realizadas: 5, sprint_po: 'S1-12-2026' }),
+                sub('2', { poker_pontos: 5, horas_realizadas: 2.5, sprint_po: 'S2-12-2026' }),
+                sub('3', { poker_pontos: 8, status_planejamento: 'negada' }),
+                sub('4', { epico: true, poker_pontos: 21 }),
+                sub('5', { parent_id: '4', poker_pontos: 2, sprint_po: 'S2-12-2026' })];
+    const s1 = VIe.somaEpico(L1, L1[0]);
+    ok(s1.n === 3 && s1.pontos === 10 && s1.horas === 7.5 && s1.sem_sprint.length === 0,
+       'epico: pontos e horas sao a soma das subtasks (netas inclusive), sem os proprios, sem negada e sem epico aninhado',
+       JSON.stringify(s1));
+    ok(VIe.pontoDe(L1[0]) === null && VIe.pontos(L1, L1[0]).proprios === null,
+       'epico: o ponto proprio nao entra em total nenhum da arvore');
+    ok(!VIe.encerraEpico([ep()], ep()).ok &&
+       !VIe.encerraEpico([ep(), sub('1', { sprint_po: 'S1-12-2026' }), sub('2')], ep()).ok &&
+       VIe.encerraEpico(L1, L1[0]).ok &&
+       VIe.encerraEpico([ep(), sub('1', { sprint_po: 'S1-12-2026' }), sub('2', { status_planejamento: 'negada' })], ep()).ok &&
+       VIe.encerraEpico([ep(), sub('1', { tema_id: 'mvvalh3cantyz' })], ep(), SPe).ok,
+       'epico: encerra so com subtask, e toda subtask (fora negada) numa sprint — AudaxAuto vale como sprint');
+    ok(SPe.livreDeSprint(ep()) && !SPe.contaNaSprint(ep({ sprint_po: 'S1-11-2026' }), 'S1-11-2026') &&
+       !SPe.travaDeAlocacao(ep({ entregue_em: '2026-12-03' }), 'planejado', 'concluido', '2026-12-08').trava &&
+       !SPe.travaDeAlocacao(ep(), 'planning', 'em_andamento', '2026-12-08').trava,
+       'epico: move e encerra sem sprint, e nao conta em sprint nenhuma (nem nas anteriores)');
+    {
+      const D = { melhorias: [ep({ sprint_po: 'S1-12-2026', status_planejamento: 'em_andamento', dev: 'Ana' }),
+                              sub('1', { sprint_po: 'S1-12-2026', poker_pontos: 3 })], sprints: [], feriados: [] };
+      const na = SPe.demandasDaSprint(D, 'S1-12-2026').map(m => m.codigo).join();
+      ok(na === 'AX-1', 'epico: a sprint conta a subtask e nao o epico, mesmo com o carimbo antigo', na);
+    }
+    ok(!CAe.semPontuacao(ep()) && CAe.semPontuacao(sub('9', { status_planejamento: 'planejado' })),
+       'epico: nao cobra pontuacao do epico (a subtask continua cobrada)');
+
+    // As regras do app.
+    const R = { SPRINTPO: SPe, VINCULO: VIe, HOMOLOGACAO: require('./homologacao.js'), PAUSA: require('./pausa.js') };
+    const cx = (papel, lista, extra) => Object.assign({ papel: papel, quem: 'Fernando', hoje: '2026-12-08', agora: '2026-12-08T12:00:00.000Z',
+      lista: lista, D: { melhorias: lista, sprints: [] }, dono: true, R: R }, extra || {});
+    const task = { id: 'T', codigo: 'AX-T', status_planejamento: 'planejado', tipo: 'evolucao', poker_pontos: 5, pontos_planejados: 5, horas_realizadas: 3, dev: 'Ana' };
+    const filhaT = { id: 'F', codigo: 'AX-F', parent_id: 'T', status_planejamento: 'planejado', tipo: 'evolucao' };
+    const rDev = ACe.REGRAS.epico(task, {}, cx('dev', [task, filhaT]));
+    const rSem = ACe.REGRAS.epico(task, {}, cx('admin', [task]));
+    const rFil = ACe.REGRAS.epico(filhaT, {}, cx('admin', [task, filhaT]));
+    const rOk = ACe.REGRAS.epico(task, {}, cx('analista', [task, filhaT]));
+    ok(!rDev.ok && !rSem.ok && !rFil.ok && rOk.ok && rOk.patch.epico === true &&
+       rOk.patch.poker_pontos === null && rOk.patch.pontos_planejados === null && rOk.patch.horas_realizadas === null,
+       'epico: so o PM/PO converte, so a task principal (com subtask), e os pontos e horas proprios saem',
+       [rDev.erro, rSem.erro, rFil.erro, JSON.stringify(rOk.patch)].join(' | '));
+    const desf = ACe.REGRAS.epico(ep(), {}, cx('admin', [ep(), sub('1')]));
+    ok(desf.ok && 'epico' in desf.patch && desf.patch.epico === undefined, 'epico: o PM/PO desfaz, e a marca sai da demanda');
+    const L2 = [ep({ status_planejamento: 'em_andamento' }), sub('1', { sprint_po: 'S1-12-2026' }), sub('2')];
+    const mSem = ACe.REGRAS.mover(L2[0], { destino: 'concluido' }, cx('admin', L2));
+    const L3 = [ep({ status_planejamento: 'em_andamento' }), sub('1', { sprint_po: 'S1-12-2026' }), sub('2', { sprint_po: 'S2-12-2026' })];
+    const mOk = ACe.REGRAS.mover(L3[0], { destino: 'concluido' }, cx('admin', L3, { dono: false }));
+    const mDev = ACe.REGRAS.mover(L3[0], { destino: 'validacao' }, cx('dev', L3, { quem: 'Ana' }));
+    ok(!mSem.ok && /AX-2/.test(mSem.erro) && mOk.ok && mOk.patch.concluido_em === '2026-12-08' &&
+       !mOk.patch.concluido_sem_sprint && !('entregue_em' in mOk.patch) && !mDev.ok,
+       'epico: encerra sem sprint, sem dev e sem horas, so com as subtasks nas sprints; o dev nao move o epico',
+       [mSem.erro, JSON.stringify(mOk.patch), mDev.erro].join(' | '));
+    const sp = ACe.REGRAS.sprint(ep(), { sprint: 'S2-12-2026' }, cx('admin', [ep()]));
+    const en = ACe.REGRAS.entregar(ep({ status_planejamento: 'em_andamento' }), { destino: 'validacao', horas: 2 }, cx('admin', [ep()]));
+    ok(!sp.ok && !en.ok, 'epico: nao entra em sprint e nao e entregue — isso e das subtasks');
+
+    // O Worker: a mesma regra de encerrar, e as ligacoes.
+    const pega = (a) => { const c = corpo(W, a); if (!c) throw new Error('nao achei no worker: ' + a); return c; };
+    try {
+      const mT = W.match(/const TEMAS_SEM_SPRINT = (\[[^\]]*\]);/), mP = W.match(/const PROJETOS_SEM_SPRINT = (\[[^\]]*\]);/);
+      const WE = new Function([
+        'const TEMAS_SEM_SPRINT = ' + mT[1] + ';', 'const PROJETOS_SEM_SPRINT = ' + mP[1] + ';',
+        'const vinVivo = (m) => !!m && !m.oculto && !m.mesclado_em;',
+        pega('const vinFilhos = (lista, id) => {'), pega('const vinArvore = (lista, id) => {'),
+        'const vinEhEpico = (m) => !!m && m.epico === true;',
+        pega('const vinNegada = (m) => {'), pega('const vinEncerraEpico = (lista, m) => {'),
+        pega('function epicoEncerrandoSemSprint(recebido, servidor) {'), pega('function travaEpico(recebido, servidor, papel) {'),
+        'return { vinEncerraEpico, epicoEncerrandoSemSprint, travaEpico };',
+      ].join(';\n'))();
+      const casosE = [[ep()], L2, L3, L1, [ep(), sub('1', { tema_id: 'mvvalh3cantyz' })]];
+      const divE = casosE.filter(l => WE.vinEncerraEpico(l, l[0]).ok !== VIe.encerraEpico(l, l[0], SPe).ok).length;
+      ok(divE === 0, 'epico: o Worker e o vinculo.js concordam em quando o epico pode ser encerrado', divE + ' divergencia(s)');
+      const fecha = (l) => ({ melhorias: l.map((m, i) => i ? m : Object.assign({}, m, { status_planejamento: 'concluido' })) });
+      ok(WE.epicoEncerrandoSemSprint(fecha(L2), { melhorias: L2 }).length === 1 &&
+         WE.epicoEncerrandoSemSprint(fecha(L3), { melhorias: L3 }).length === 0,
+         'epico: o servidor recusa encerrar o epico com subtask fora de sprint');
+      const vira = { melhorias: [Object.assign({}, task, { epico: true })] };
+      WE.travaEpico(vira, { melhorias: [task] }, 'dev');
+      const vira2 = { melhorias: [Object.assign({}, task, { epico: true })] };
+      WE.travaEpico(vira2, { melhorias: [task] }, 'analista');
+      ok(vira.melhorias[0].epico === undefined && vira2.melhorias[0].epico === true,
+         'epico: pelo painel do dev a marca volta ao valor do servidor; o analista converte');
+    } catch (e) { ok(false, 'epico: as funcoes do Worker', e.message); }
+    const NE = pega('function normalizaEstados(data) {');
+    ok(/if \(m\.epico === true\) \{\s*for \(const k of \['poker_pontos', 'pontos_planejados', 'horas_realizadas'\]\)/.test(NE) &&
+       /!m\.mesclado_em && m\.epico !== true\) \{\s*m\.poker_pontos = PONTOS_PADRAO;/.test(NE),
+       'epico: o servidor apaga os pontos e horas proprios do epico e nao lhe da o ponto padrao');
+    ok(/const epicoPub = epicoEncerrandoSemSprint\(data, antesPub\);/.test(W) &&
+       /travaEpico\(data, antesDev, _papelDev\);\s*const epicoDev = epicoEncerrandoSemSprint\(data, antesDev\);/.test(W) &&
+       /=== 'planning' && m\.epico !== true\)\.map\(enxuta\)/.test(W) &&
+       /if \(alvo\.epico === true\) return json\(\{ error: 'epico_sem_pontos'/.test(W) &&
+       /return !!\(m && \(m\.dados_bi === true \|\| m\.epico === true\)\);/.test(W),
+       'epico: publish e painel do dev conferem o encerramento; fora do Poker; sem trava de git');
+    const QD = fs.readFileSync('axis-tela-quadro.js', 'utf8'), IT = fs.readFileSync('axis-tela-item.js', 'utf8'), BL = fs.readFileSync('axis-tela-backlog.js', 'utf8');
+    ok(/epico \? H\.chip\('Épico', 'pu'/.test(QD) && /VINCULO\.somaEpico/.test(QD) &&
+       /data-axa-acao="epico"/.test(IT) && /VINCULO\.somaEpico\(lista\(\), m\)/.test(IT) &&
+       /H\.chip\('Épico', 'pu'/.test(BL) && /epico: async function \(m\)/.test(fs.readFileSync('axis-acoes.js', 'utf8')),
+       'epico: a tag ao lado do codigo no card, no Item e no backlog, e o botao de converter no Item');
+  }
+
   Promise.all(pendentes).then(() => {
     console.log('\n' + (falhas ? falhas + ' INVARIANTE(S) VIOLADA(S)' : 'todas as invariantes de pe'));
     process.exit(falhas ? 1 : 0);

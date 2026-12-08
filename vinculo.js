@@ -100,8 +100,25 @@
    *  zero, e zero em silêncio faria uma tarefa principal sem estimativa nenhuma
    *  aparecer como "0 pontos no total" — que se lê como "não custa nada", e não
    *  como "ninguém estimou". */
+  /* ═══ ÉPICO (08/12/2026) ══════════════════════════════════════════════
+   *
+   * "Implementar a possibilidade de converter uma task principal em Épico,
+   *  mantendo o vínculo com suas respectivas subtasks." A marca é `epico: true`
+   *  na própria demanda; o elo das subtasks continua o mesmo (`parent_id`).
+   *
+   * O ÉPICO NÃO TEM PONTOS NEM HORAS PRÓPRIOS: o tamanho dele é a soma das
+   * subtasks (`somaEpico`). Por isso `pontoDe` devolve `null` para ele — a soma
+   * da árvore fica só com as subtasks, e nenhum total conta o épico duas vezes.
+   * O servidor apaga os pontos e horas que um épico ainda carregue
+   * (`normalizaEstados`), porque o ranking, a capacidade e o deck somam
+   * `poker_pontos` demanda a demanda.
+   *
+   * O ÉPICO NÃO CONTA EM SPRINT NENHUMA (`SPRINTPO.contaNaSprint`) e encerra sem
+   * sprint própria — desde que cada subtask esteja numa sprint (`encerraEpico`). */
+  function ehEpico(m) { return !!m && m.epico === true; }
+
   function pontoDe(m) {
-    if (!viva(m)) return null;
+    if (!viva(m) || ehEpico(m)) return null;
     var v = (m || {}).poker_pontos;
     if (v === null || v === undefined || String(v).trim() === '') return null;
     var n = Number(v);
@@ -317,6 +334,76 @@
     return filhosDe(lista, id).filter(function (f) { return !concluida(f); });
   }
 
+  /* AS HORAS DE UMA SUBTASK: `horas_realizadas`, com a mesma distinção entre
+     "não lancei" (`null`) e "lancei zero". O épico não tem horas próprias. */
+  function horasDe(m) {
+    if (!viva(m) || ehEpico(m)) return null;
+    var v = (m || {}).horas_realizadas;
+    if (v === null || v === undefined || String(v).trim() === '') return null;
+    var n = Number(v);
+    return (Number.isFinite(n) && n >= 0) ? n : null;
+  }
+
+  /* AS SUBTASKS QUE CONTAM NO ÉPICO: a árvore inteira abaixo dele, sem as
+     negadas (nunca vão ser feitas) e sem épicos aninhados (que não têm tamanho
+     próprio; as subtasks deles já estão na árvore). */
+  function subtasksDoEpico(lista, m) {
+    return arvoreDe(lista, idDe(m)).filter(function (f) { return !negada(f) && !ehEpico(f); });
+  }
+
+  /* A sprint da subtask: o carimbo do PM/PO, ou a regra que a dispensa de
+     sprint (AudaxAuto), que vem do `sprint.js` — passado por quem chama (no
+     Node, o `require`) ou o global da página. */
+  function temSprint(f, SPx) {
+    if (String((f || {}).sprint_po || '').trim()) return true;
+    var SP = SPx || raiz.SPRINTPO;
+    return !!(SP && SP.livreDeSprint && !ehEpico(f) && SP.livreDeSprint(f));
+  }
+
+  /** O TAMANHO DO ÉPICO: pontos e horas somados das subtasks, cada uma com a
+   *  sua configuração. `null` enquanto nenhuma subtask tiver o valor. */
+  function somaEpico(lista, m, SP) {
+    var subs = subtasksDoEpico(lista, m);
+    var pts = subs.map(pontoDe).filter(function (p) { return p !== null; });
+    var hrs = subs.map(horasDe).filter(function (h) { return h !== null; });
+    var soma = function (l) { return l.length ? l.reduce(function (t, x) { return t + x; }, 0) : null; };
+    return {
+      n: subs.length,
+      pontos: soma(pts),
+      horas: soma(hrs),
+      sem_pontuacao: subs.length - pts.length,
+      sem_horas: subs.length - hrs.length,
+      sem_sprint: subs.filter(function (f) { return !temSprint(f, SP); }),
+    };
+  }
+
+  /** O ÉPICO PODE SER ENCERRADO? Sem sprint própria, sim — mas só com subtasks,
+   *  e com toda subtask numa sprint, que é onde ela é contabilizada. */
+  function encerraEpico(lista, m, SP) {
+    var s = somaEpico(lista, m, SP);
+    if (!s.n) return { ok: false, motivo: 'O épico não tem subtasks: vincule ao menos uma antes de encerrar.' };
+    if (s.sem_sprint.length) {
+      var cods = s.sem_sprint.map(function (f) { return f.codigo || f.titulo || f.id; });
+      return { ok: false, sem_sprint: cods,
+               motivo: 'Para encerrar o épico, toda subtask precisa estar numa sprint. Sem sprint: ' +
+                       cods.slice(0, 8).join(', ') + (cods.length > 8 ? ' e mais ' + (cods.length - 8) : '') + '.' };
+    }
+    return { ok: true, motivo: '' };
+  }
+
+  /** A frase do tamanho do épico, para o card e para o Item. */
+  function fraseEpico(lista, m) {
+    var s = somaEpico(lista, m);
+    if (!s.n) return 'Épico sem subtasks';
+    var fmt = function (n) { return String(Math.round(n * 10) / 10).replace('.', ','); };
+    var out = s.n + (s.n === 1 ? ' subtask' : ' subtasks');
+    out += ' · ' + (s.pontos === null ? 'sem pontos' : fmt(s.pontos) + ' pts');
+    out += ' · ' + (s.horas === null ? 'sem horas' : fmt(s.horas) + ' h');
+    if (s.sem_pontuacao && s.pontos !== null) out += ' · ' + s.sem_pontuacao + ' sem pontuação';
+    if (s.sem_sprint.length) out += ' · ' + s.sem_sprint.length + ' sem sprint';
+    return out;
+  }
+
   raiz.VINCULO = {
     MAX_NIVEIS: MAX_NIVEIS,
     DEPENDENCIA: DEPENDENCIA,
@@ -335,6 +422,12 @@
     pontos: pontos,
     frase: frase,
     abertos: abertos,
+    ehEpico: ehEpico,
+    horasDe: horasDe,
+    subtasksDoEpico: subtasksDoEpico,
+    somaEpico: somaEpico,
+    encerraEpico: encerraEpico,
+    fraseEpico: fraseEpico,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = raiz.VINCULO;

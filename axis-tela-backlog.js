@@ -298,8 +298,14 @@
       if (pai) c.push(H.chip(H.ico('link') + ' Dep. de ' + H.esc(pai.codigo || ''), 'pu', (pai.codigo ? pai.codigo + ' · ' : '') + (pai.titulo || '')));
       var n = VI.abertos(lista, m.id).length;
       if (n) c.push(H.chip(H.ico('hourglass') + ' ' + n + ' dep. aberta' + (n > 1 ? 's' : ''), 'dg'));
-      var fr = VI.frase(lista, m);
-      if (fr) c.push(H.chip(H.ico('calc') + ' ' + H.esc(fr), 'bk', 'Soma dos pontos desta demanda e de tudo que depende dela. É leitura, não é campo.'));
+      /* EPICO (08/12/2026): a tag e a soma das subtasks no lugar da arvore. */
+      if (VI.ehEpico && VI.ehEpico(m)) {
+        c.push(H.chip('Épico', 'pu', 'Épico: pontos e horas são a soma das subtasks; não conta em sprint.'));
+        c.push(H.chip(H.ico('calc') + ' ' + H.esc(VI.fraseEpico(lista, m)), 'bk', 'Soma das subtasks do épico, cada uma contada na sprint dela.'));
+      } else {
+        var fr = VI.frase(lista, m);
+        if (fr) c.push(H.chip(H.ico('calc') + ' ' + H.esc(fr), 'bk', 'Soma dos pontos desta demanda e de tudo que depende dela. É leitura, não é campo.'));
+      }
     }
     return c.join('');
   }

@@ -528,10 +528,14 @@
     /* O CODIGO SE COPIA (`copiarCodigo`, admin.html): um clique copia o
        codigo; com Shift ou Alt, o link do item. */
     partes.push(m.codigo ? '<button type="button" class="it-cod mono" data-it-copia="' + H.esc(m.codigo) + '" title="Copiar o código (Shift ou Alt: o link)">' +
-      H.esc(m.codigo) + ' ' + H.ico('clipboard', 'style="font-size:12px;color:var(--tx4)"') + '</button>'
+      H.esc(m.codigo) + ' ' + H.ico('clipboard', 'style="font-size:12px;color:var(--tx4)"') + '</button>' +
+      (ehEpico(m) ? ' ' + H.chip('Épico', 'pu', 'Épico: pontos e horas são a soma das subtasks; não conta em sprint.') : '')
       : '<span class="mono" style="color:var(--tx2)">—</span>');
     return '<nav aria-label="Caminho" class="it-trilha">' + partes.join('<span aria-hidden="true">›</span>') + '</nav>';
   }
+
+  /* EPICO (08/12/2026): a marca e a soma moram no `vinculo.js`. */
+  function ehEpico(m) { return !!(window.VINCULO && VINCULO.ehEpico && VINCULO.ehEpico(m)); }
 
   function chipsTopo(m) {
     var c = [];
@@ -563,6 +567,16 @@
         (m.destaque ? 'Destaque da apresentação. Clique para tirar.' : 'Marcar como destaque da apresentação') + '">' +
         H.chip(H.ico('star') + ' ' + (m.destaque ? 'Destaque' : 'Marcar destaque'), m.destaque ? 'ac' : 'bk') + '</button>');
     } else if (m.destaque) c.push(H.chip(H.ico('star') + ' Destaque', 'ac'));
+    /* CONVERTER EM EPICO (08/12/2026): para o PM/PO, o botao que converte (ou
+       desfaz); a regra `epico` decide se a task pode virar epico. */
+    if (AC && AC.REGRAS.epico && AC.GESTOS && AC.GESTOS.epico) {
+      var rEp = AC.REGRAS.epico(m, {}, AC.contexto());
+      if (rEp.ok || ehEpico(m)) {
+        c.push('<button type="button" class="it-dest" data-axa-acao="epico" data-axa-id="' + H.esc(m.id) + '" aria-pressed="' + ehEpico(m) + '"' +
+          (rEp.ok ? '' : ' disabled') + ' title="' + H.esc(rEp.ok ? (ehEpico(m) ? 'Épico. Clique para voltar a ser uma task comum.' : 'Converter esta task principal em épico') : rEp.erro) + '">' +
+          H.chip(ehEpico(m) ? 'Desfazer épico' : 'Converter em épico', ehEpico(m) ? 'pu' : 'bk') + '</button>');
+      }
+    }
     c.push(H.chipsReq(m));
     return c.join('');
   }
@@ -658,6 +672,18 @@
     var pts = H.pontosDe(m);
     var votado = m.poker_media != null && m.poker_media !== '';
     var fr = window.VINCULO ? VINCULO.frase(lista(), m) : '';
+    var somaEp = ehEpico(m) ? VINCULO.somaEpico(lista(), m) : null;
+    if (somaEp) {
+      var num = function (n) { return String(n).replace('.', ','); };
+      row('Pontos', (somaEp.pontos === null ? '<span class="dim">sem pontos</span>' : '<span class="mono">Σ ' + num(somaEp.pontos) + '</span>') +
+        ' <span class="dim mono">· soma de ' + H.plural(somaEp.n, 'subtask', 'subtasks') + (somaEp.sem_pontuacao ? ', ' + somaEp.sem_pontuacao + ' sem pontuação' : '') + '</span>');
+      row('Horas', (somaEp.horas === null ? '<span class="dim">sem horas</span>' : '<span class="mono">Σ ' + num(somaEp.horas) + 'h</span>') +
+        ' <span class="dim mono">· das subtasks</span>');
+      var enc = VINCULO.encerraEpico(lista(), m);
+      row('Sprint', '<span class="dim" style="font-size:12.5px">O épico não conta em sprint: cada subtask conta na sua.' +
+        (enc.ok ? '' : '<br><span style="color:var(--wn-t)">' + H.esc(enc.motivo) + '</span>') + '</span>');
+      fr = '';
+    } else
     row('Pontos', pts
       ? '<span class="mono">' + pts + '</span> <span class="dim mono">· ' + (votado ? 'Poker média ' + H.esc(m.poker_media) : 'estimativa, sem Poker') + '</span>'
       : '<span class="dim">sem pontos</span>' + (fr ? '' : ''));
@@ -675,7 +701,7 @@
       row('Urgência', REQUISITOS.rotuloUrgencia(m.urgencia) ? H.esc(REQUISITOS.rotuloUrgencia(m.urgencia)) : '<span class="dim">não informada</span>');
     }
     var sp = window.SPRINTPO ? SPRINTPO.doPO(m) : '';
-    row('Sprint', (sp ? '<span title="' + H.esc(sp) + '">' + H.esc(SPRINTPO.rotuloCurto(sp)) + '</span>' +
+    if (!somaEp) row('Sprint', (sp ? '<span title="' + H.esc(sp) + '">' + H.esc(SPRINTPO.rotuloCurto(sp)) + '</span>' +
       (SPRINTPO.entrouAtrasada(m) ? ' <span class="dim">· veio de ' + H.esc(SPRINTPO.rotuloCurto(SPRINTPO.sprintDeOrigem(m) || '')) + '</span>' : '')
       : '<span class="dim">fora de sprint</span>') +
       // O dono da sprint repassa, move ou tira daqui (`sprintEscolher`, admin.html), como no chip do card.
@@ -697,7 +723,7 @@
     }
     var horas = Number(m.horas_realizadas);
     var hSub = window.SUBTAREFA ? SUBTAREFA.horasTotal(SUBTAREFA.lista(m)) : null;
-    if (horas > 0 || hSub != null) row('Horas', '<span class="mono">' + (horas > 0 ? horas : hSub) + 'h</span>');
+    if (!somaEp && (horas > 0 || hSub != null)) row('Horas', '<span class="mono">' + (horas > 0 ? horas : hSub) + 'h</span>');
     if (m.criado_em) row('Criada em', H.esc(H.dma(m.criado_em)));
     if (m.concluido_em) row('Concluída em', H.esc(H.dma(m.concluido_em)));
     return '<section class="it-sec it-props">' + L.join('') + '</section>';
