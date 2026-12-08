@@ -5161,6 +5161,68 @@ async function dashSituacao(db) {
   return { pendentes: Number((r && r.pendentes) || 0), mais_antigo: (r && r.mais_antigo) || '', ultima_consulta: ultima };
 }
 
+/* ═══ A ESTEIRA DO PRODUCT-GATE, DISPARADA PELO KANBAN (08/12/2026) ═══════
+ *
+ * "Deveria ter sido automatico ao cair na esteira (product-gate)." A esteira
+ * (repositorio product-gate, ADR 0005) so rodava pelo agendamento do GitHub
+ * Actions, de 15 em 15 minutos — e o GitHub nao cumpre esse agendamento: de
+ * 04/12 a 08/12 foram tres rodadas, nenhuma no dia 08. AX-1772 e AX-1773
+ * entraram em Em aprovacao de requisitos e ficaram sem documento.
+ *
+ * AGORA QUEM AVISA E O KANBAN. A gravacao que poe demanda em Em aprovacao de
+ * requisitos, Validacao da area ou Validacao PM/PO manda um
+ * `repository_dispatch` do tipo `product-gate` (o workflow ja o aceita), depois
+ * da resposta e so se a rota terminou bem — como o aviso ao dash. O agendamento
+ * do GitHub continua como reserva.
+ *
+ * VAI SEMPRE A RODADA INTEIRA (`acao: esteira`), e nao o codigo. O workflow tem
+ * `concurrency` sem cancelar a que roda: com varios disparos seguidos, o GitHub
+ * guarda so o ultimo pendente. Disparo por codigo perderia os do meio; a rodada
+ * inteira pega todos, e cada card e analisado uma vez por entrada na etapa.
+ *
+ * LIGADO POR `ESTEIRA_DISPARO=1` ([vars]). O token e `ESTEIRA_TOKEN` (secret,
+ * com permissao de Contents: write no product-gate) e, sem ele, o `GH_TOKEN`.
+ * Falha no disparo nao volta para a tela: a base ja foi gravada, e o
+ * agendamento cobre. O repositorio vem de `ESTEIRA_REPO`. */
+const ESTEIRA_ETAPAS = ['levantar_req', 'validacao_area', 'validacao'];
+const ESTEIRA_REPO_PADRAO = 'CapFernando/product-gate';
+
+function esteiraToken(env) {
+  return String((env && (env.ESTEIRA_TOKEN || env.GH_TOKEN)) || '').trim();
+}
+
+function esteiraLigada(env) {
+  return !!env && String(env.ESTEIRA_DISPARO || '').trim() === '1' && !!esteiraToken(env);
+}
+
+/** Da fila do historico desta gravacao, os codigos que ENTRARAM nas etapas da esteira. */
+function esteiraCodigos(fila) {
+  const out = [];
+  (fila || []).forEach(x => {
+    const e = x && x.entrada;
+    if (!x || !e || !Array.isArray(e.mudancas)) return;
+    const m = e.mudancas.find(c => c && c.campo === 'status_planejamento' && ESTEIRA_ETAPAS.indexOf(String(c.para)) >= 0);
+    if (!m) return;
+    const cod = String((x.resumo && x.resumo.codigo) || x.id || '');
+    if (cod && out.indexOf(cod) < 0) out.push(cod);
+  });
+  return out;
+}
+
+/** Manda a rodada da esteira. Devolve o status HTTP (204 e o certo). */
+async function esteiraDispara(env, codigos, fetchFn) {
+  const repo = String((env && env.ESTEIRA_REPO) || ESTEIRA_REPO_PADRAO).trim();
+  const r = await (fetchFn || fetch)('https://api.github.com/repos/' + repo + '/dispatches', {
+    method: 'POST',
+    headers: { Authorization: 'token ' + esteiraToken(env), Accept: 'application/vnd.github+json',
+               'Content-Type': 'application/json', 'User-Agent': 'audax-roadmap-worker' },
+    body: JSON.stringify({ event_type: 'product-gate',
+                           client_payload: { acao: 'esteira', origem: 'kanban', codigos: codigos.slice(0, 50) } }),
+  });
+  if (r.status !== 204) throw new Error('GitHub respondeu ' + r.status);
+  return r.status;
+}
+
 export default {
   /* A FILA DO HISTORICO E POR REQUISICAO. As rotas recolhem as entradas novas
      ao gravar (`textoDaBase`); elas so vao para o D1 se a rota terminou bem —
@@ -5182,6 +5244,17 @@ export default {
         const tarefa = dashEnfileira(env, eventos)
           .then(r => console.log(JSON.stringify({ acao: 'dash-fila', ok: true, ms: Date.now() - t0, enfileirados: r.enfileirados })))
           .catch(e => console.log(JSON.stringify({ acao: 'dash-fila', ok: false, ms: Date.now() - t0, eventos: eventos.length, motivo: String((e && e.message) || e) })));
+        if (ctx && ctx.waitUntil) ctx.waitUntil(tarefa); else await tarefa;
+      }
+    }
+    /* A ESTEIRA DO PRODUCT-GATE: mesma condicao do aviso ao dash. */
+    if (_histFila.length && esteiraLigada(env) && resp && resp.status >= 200 && resp.status < 300) {
+      const codigos = esteiraCodigos(_histFila);
+      if (codigos.length) {
+        const t0 = Date.now();
+        const tarefa = esteiraDispara(env, codigos)
+          .then(st => console.log(JSON.stringify({ acao: 'esteira-disparo', ok: true, ms: Date.now() - t0, status: st, codigos })))
+          .catch(e => console.log(JSON.stringify({ acao: 'esteira-disparo', ok: false, ms: Date.now() - t0, codigos, motivo: String((e && e.message) || e) })));
         if (ctx && ctx.waitUntil) ctx.waitUntil(tarefa); else await tarefa;
       }
     }

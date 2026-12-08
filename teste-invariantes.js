@@ -31040,6 +31040,46 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        'espelho: Sincronizar (admin) e a comparacao leem o D1 de verdade');
   }
 
+  /* ═══ A ESTEIRA DO PRODUCT-GATE, DISPARADA PELO KANBAN ══════════════════ */
+  {
+    const ini = W.indexOf('/* ═══ A ESTEIRA DO PRODUCT-GATE, DISPARADA PELO KANBAN');
+    const fim = W.indexOf('export default {');
+    ok(ini > 0 && fim > ini, 'esteira: o bloco existe antes do export');
+    const E = new Function(W.slice(ini, fim) + '\nreturn { esteiraLigada, esteiraCodigos, esteiraDispara };')();
+    const ent = (para, de) => ({ em: '2026-12-08T13:47:48.188Z', quem: 'Ana', mudancas: [{ campo: 'status_planejamento', de, para }] });
+    const fila = [
+      { id: 'a', entrada: ent('levantar_req', 'backlog'), resumo: { codigo: 'AX-1772' } },
+      { id: 'b', entrada: ent('planning', 'levantar_req'), resumo: { codigo: 'AX-1' } },
+      { id: 'c', entrada: ent('validacao_area', 'em_andamento'), resumo: { codigo: 'AX-2' } },
+      { id: 'd', entrada: ent('validacao', 'validacao_area'), resumo: { codigo: 'AX-3' } },
+      { id: 'e', entrada: { em: 'x', quem: 'Ana', mudancas: [{ campo: 'dev', de: '', para: 'Bia' }] }, resumo: { codigo: 'AX-4' } },
+      { id: 'f', entrada: ent('levantar_req', 'planning'), resumo: { codigo: 'AX-1772' } },
+    ];
+    ok(E.esteiraCodigos(fila).join() === 'AX-1772,AX-2,AX-3',
+       'esteira: so entradas em aprovacao de requisitos, validacao da area e validacao PM/PO disparam (sem repetir)', E.esteiraCodigos(fila).join());
+    ok(E.esteiraLigada({ ESTEIRA_DISPARO: '1', GH_TOKEN: 't' }) && E.esteiraLigada({ ESTEIRA_DISPARO: '1', ESTEIRA_TOKEN: 't' }) &&
+       !E.esteiraLigada({ ESTEIRA_DISPARO: '', GH_TOKEN: 't' }) && !E.esteiraLigada({ ESTEIRA_DISPARO: '1' }),
+       'esteira: so liga com ESTEIRA_DISPARO=1 e um token');
+    pendentes.push((async () => {
+      let pedido = null;
+      const st = await E.esteiraDispara({ ESTEIRA_TOKEN: 'tk', GH_TOKEN: 'outro' }, ['AX-1772'],
+        async (url, o) => { pedido = { url, o }; return { status: 204 }; });
+      const corpoP = JSON.parse(pedido.o.body);
+      ok(st === 204 && pedido.url === 'https://api.github.com/repos/CapFernando/product-gate/dispatches' &&
+         pedido.o.headers.Authorization === 'token tk' && corpoP.event_type === 'product-gate' &&
+         corpoP.client_payload.acao === 'esteira' && !('codigo' in corpoP.client_payload),
+         'esteira: dispara a RODADA inteira (product-gate, acao esteira), com o ESTEIRA_TOKEN na frente do GH_TOKEN', JSON.stringify(corpoP));
+      let erro = '';
+      await E.esteiraDispara({ GH_TOKEN: 't' }, ['AX-1'], async () => ({ status: 404 })).catch(e => { erro = e.message; });
+      ok(/404/.test(erro), 'esteira: resposta diferente de 204 vira erro (vai para o log, nao para a tela)', erro);
+    })().catch((e) => ok(false, 'esteira: disparo', e.message)));
+    ok(/esteiraLigada\(env\) && resp && resp\.status >= 200 && resp\.status < 300\)[\s\S]{0,200}esteiraCodigos\(_histFila\)[\s\S]{0,200}esteiraDispara\(env, codigos\)/.test(W),
+       'esteira: so a gravacao que terminou bem dispara, depois da resposta');
+    const TOMLe = fs.readFileSync('cloudflare-worker/wrangler.toml', 'utf8');
+    ok(/ESTEIRA_DISPARO = "1"/.test(TOMLe) && !/ESTEIRA_TOKEN\s*=/.test(TOMLe),
+       'esteira: ligada no wrangler.toml, e o token fica fora dele (secret)');
+  }
+
   /* ═══ AVISO AO DASH DA SPRINT (fila no D1; o n8n consulta) ═══════════════ */
   {
     const ini = W.indexOf('/* ═══ AVISO AO DASH DA SPRINT');

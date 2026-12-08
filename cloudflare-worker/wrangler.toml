@@ -53,6 +53,12 @@ crons = ["0 9 * * *"]
 [vars]
 DATA_REPO = "RoadMap-dados"
 
+# A esteira do product-gate disparada pelo Kanban (ver `esteiraDispara` no
+# worker). O token vai como secret: `wrangler secret put ESTEIRA_TOKEN` (sem ele,
+# usa o GH_TOKEN). Desligar: apagar ESTEIRA_DISPARO.
+ESTEIRA_DISPARO = "1"
+ESTEIRA_REPO = "CapFernando/product-gate"
+
 # O repositorio de CODIGO, para o `demanda-procurar` alcancar as issues.
 #
 # Dono diferente do dos dados, de proposito: `CapFernando/RoadMap-dados` guarda a
