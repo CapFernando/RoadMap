@@ -1009,6 +1009,12 @@
     var col = H.colunaDe(m);
     var pr = m.git_prova || {}, pd = m.git_pendencia, j = m.git_justificativa;
     if (['em_andamento', 'validacao_area', 'validacao'].indexOf(col) < 0 && !pd && !j) return '';
+    /* Dados/BI nao passa pela trava (08/12/2026, `isentaTravaGit` no Worker). */
+    if (m.dados_bi === true && !pd && !j) {
+      return '<section class="it-sec" id="it-git" aria-labelledby="it-git-t">' +
+        '<h2 class="it-h2" id="it-git-t">CÓDIGO NO GIT</h2>' +
+        '<span class="note">Demanda de Dados/BI: anda sem branch e sem merge na main.</span></section>';
+    }
     var AC = window.AXIS_ACOES;
     var dono = !!(AC && AC.contexto && AC.contexto().dono);
     var leitura = ctx.papel === 'consulta';

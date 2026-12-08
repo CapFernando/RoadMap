@@ -2926,7 +2926,10 @@ function entrandoEmValidacaoSemHoras(recebido, servidor) {
  *   Concluido, sem passar pelo PM/PO o merge na main (senao seria atalho)
  *
  * TODA DEMANDA, de toda frente, Spike inclusive, e por toda porta: painel do
- * dev, API e o publish do Admin (PM/PO). A unica saida e a JUSTIFICATIVA: o dev
+ * dev, API e o publish do Admin (PM/PO). EXCETO Dados/BI (08/12/2026: "essa
+ * task esta marcada que e de dados, mesmo assim o dev nao consegue movimentar
+ * exigindo PR ou Main, nao deveria exigir"): a demanda com `dados_bi` anda sem
+ * branch e sem main, e a vencida na area sobe pela promocao normal. A unica saida e a JUSTIFICATIVA: o dev
  * escreve por que a entrega nao tem codigo (`git-justificar`) e a area de
  * produto aprova ou recusa (`git-justificativa-decidir`). Aprovada, a demanda
  * anda sem branch e sem main.
@@ -2978,6 +2981,10 @@ function codigoNoTexto(codigo, texto) {
 function justificativaAprovada(m) {
   return !!(m && m.git_justificativa && m.git_justificativa.status === 'aprovada');
 }
+/** Dados/BI nao passa pela trava (entrega de dados nao vive no git). */
+function isentaTravaGit(m) {
+  return !!(m && m.dados_bi === true);
+}
 function mainComprovada(m) {
   return !!(m && (m.em_producao || (m.git_prova && m.git_prova.main_em)));
 }
@@ -3014,6 +3021,7 @@ function travaGitExigencias(recebido, servidor) {
     else if (nova === 'validacao') precisa = 'main';
     else if (nova === 'concluido' && orig !== 'validacao') precisa = 'main';
     if (!precisa) continue;
+    if (isentaTravaGit(m) || isentaTravaGit(velha)) continue;   // Dados/BI: sem git
     const codigo = String(m.codigo || velha.codigo || '').trim().toUpperCase();
     fora.push({ m, codigo, etapa: nova, precisa });
   }
@@ -3169,6 +3177,7 @@ async function conferirGitDasVencidas(env, data, buscar) {
     if (!m || m.oculto || m.mesclado_em) continue;
     if (String(m.status_planejamento || '') !== 'validacao_area') continue;
     if (!areaVencidaGit(m, feriados, ref)) continue;
+    if (isentaTravaGit(m)) continue;                                 // Dados/BI: sobe pela promocao
     if (justificativaAprovada(m) || mainComprovada(m)) continue;     // sobe pela promocao
     if (!m.codigo) { voltaDaAreaSemMain(m, ref, data); voltaram.push(m.id); continue; }
     if (consultas >= TRAVA_GIT_POR_GRAVACAO) { segura(m); continue; }

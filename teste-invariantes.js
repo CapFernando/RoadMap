@@ -31167,9 +31167,10 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        ex({ d: { status_planejamento: 'validacao' } }) === 'AX-4:main' &&
        ex({ a: { status_planejamento: 'concluido' } }) === 'AX-1:main',
        'entrega com git: a area pede a branch; o PM/PO (e concluir sem passar por ele) pede a main');
-    ok(ex({ b: { status_planejamento: 'validacao' }, c: { status_planejamento: 'validacao' } }) === 'AX-2:main,AX-3:main' &&
+    ok(ex({ b: { status_planejamento: 'validacao' }, c: { status_planejamento: 'validacao' } }) === 'AX-2:main' &&
+       ex({ c: { status_planejamento: 'validacao_area' } }) === '' &&
        ex({ e: { status_planejamento: 'concluido' } }) === '' && ex({ a: { status_planejamento: 'planejado' } }) === '' && ex({}) === '',
-       'entrega com git: trava tudo — Spike e Dados/BI tambem; aprovar o que ja esta com o PM/PO passa');
+       'entrega com git: trava Spike e Sales Ops, mas Dados/BI anda sem git (08/12/2026); aprovar o que ja esta com o PM/PO passa');
 
     // As telas nao forjam prova, pendencia nem justificativa.
     const forja = mov({ a: { git_justificativa: { status: 'aprovada', texto: 'inventada' }, git_prova: { main_em: '2026-12-01' } } });
@@ -31240,6 +31241,11 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       base = { feriados: [], sprints: [], melhorias: [vencida({ validacao_area_em: '2026-12-11' })] };
       await G.conferirGitDasVencidas(env, base, async () => { throw new Error('nao devia chamar'); });
       ok(base.melhorias[0].status_planejamento === 'validacao_area', 'entrega com git: dentro dos cinco dias a area nao e tocada');
+      base = { feriados: [], sprints: [], melhorias: [vencida({ dados_bi: true })] };
+      await G.conferirGitDasVencidas(env, base, async () => { throw new Error('nao devia chamar'); });
+      G.promoveAreaVencida(base, '2026-12-14');
+      ok(base.melhorias[0].status_planejamento === 'validacao' && !base.melhorias[0].git_pendencia,
+         'entrega com git: Dados/BI vencida na area sobe para o PM/PO sem consultar o git (08/12/2026)');
       base = { feriados: [], sprints: [], melhorias: [vencida()] };
       ok(await G.conferirGitDasVencidas({}, base) === null, 'entrega com git: sem o secret, a promocao segue como antes');
     })().catch((e) => ok(false, 'entrega com git: comportamento', e.message)));
