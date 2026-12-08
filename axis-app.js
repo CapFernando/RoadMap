@@ -442,7 +442,9 @@
         }
         // Recusa de regra: repetir nao resolve. Sai da fila, a tela volta ao servidor e a pessoa e avisada.
         if (i >= 0) { l.splice(i, 1); filaSalvar(l); }
-        toast('Uma alteração não pôde ser salva: ' + ((r && r.erro) || 'recusada pelo servidor') + '.', 'erro');
+        /* As recusas de horas e de entrega ja dizem o que fazer e onde: vao inteiras. */
+        var HORAS = { horas_obrigatorias: 1, horas_realizadas: 1, entrega_incompleta: 1 };
+        toast(r && HORAS[r.codigo] && r.erro ? r.erro : 'Uma alteração não pôde ser salva: ' + ((r && r.erro) || 'recusada pelo servidor') + '.', 'erro');
         try { await carregar(); desenhar(true); } catch (_) {}
       }
     } finally {

@@ -1008,6 +1008,14 @@
   function gitSec(m, ctx) {
     var col = H.colunaDe(m);
     var pr = m.git_prova || {}, pd = m.git_pendencia, j = m.git_justificativa;
+    /* Dados/BI nao passa pela trava (08/12/2026, `isentaTravaGit` no Worker):
+       nem branch, nem main, nem justificativa — so o aviso. */
+    if (m.dados_bi === true) {
+      if (['em_andamento', 'validacao_area', 'validacao'].indexOf(col) < 0) return '';
+      return '<section class="it-sec" id="it-git" aria-labelledby="it-git-t">' +
+        '<h2 class="it-h2" id="it-git-t">CÓDIGO NO GIT</h2>' +
+        '<span class="note">Demanda de Dados/BI: anda sem branch, sem merge na main e sem justificativa.</span></section>';
+    }
     if (['em_andamento', 'validacao_area', 'validacao'].indexOf(col) < 0 && !pd && !j) return '';
     var AC = window.AXIS_ACOES;
     var dono = !!(AC && AC.contexto && AC.contexto().dono);

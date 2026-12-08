@@ -2926,7 +2926,10 @@ function entrandoEmValidacaoSemHoras(recebido, servidor) {
  *   Concluido, sem passar pelo PM/PO o merge na main (senao seria atalho)
  *
  * TODA DEMANDA, de toda frente, Spike inclusive, e por toda porta: painel do
- * dev, API e o publish do Admin (PM/PO). A unica saida e a JUSTIFICATIVA: o dev
+ * dev, API e o publish do Admin (PM/PO). EXCETO Dados/BI (08/12/2026: "essa
+ * task esta marcada que e de dados, mesmo assim o dev nao consegue movimentar
+ * exigindo PR ou Main, nao deveria exigir"): a demanda com `dados_bi` anda sem
+ * branch e sem main, e a vencida na area sobe pela promocao normal. A unica saida e a JUSTIFICATIVA: o dev
  * escreve por que a entrega nao tem codigo (`git-justificar`) e a area de
  * produto aprova ou recusa (`git-justificativa-decidir`). Aprovada, a demanda
  * anda sem branch e sem main.
@@ -2978,6 +2981,10 @@ function codigoNoTexto(codigo, texto) {
 function justificativaAprovada(m) {
   return !!(m && m.git_justificativa && m.git_justificativa.status === 'aprovada');
 }
+/** Dados/BI nao passa pela trava (entrega de dados nao vive no git). */
+function isentaTravaGit(m) {
+  return !!(m && m.dados_bi === true);
+}
 function mainComprovada(m) {
   return !!(m && (m.em_producao || (m.git_prova && m.git_prova.main_em)));
 }
@@ -2994,6 +3001,8 @@ function preservaCamposGit(recebido, servidor) {
       if (v && v[c] !== undefined) m[c] = JSON.parse(JSON.stringify(v[c]));
       else delete m[c];
     }
+    // Dados/BI nao deve nada ao git: pendencia antiga nao fica pendurada no card.
+    if (isentaTravaGit(m)) delete m.git_pendencia;
   }
 }
 
@@ -3014,6 +3023,7 @@ function travaGitExigencias(recebido, servidor) {
     else if (nova === 'validacao') precisa = 'main';
     else if (nova === 'concluido' && orig !== 'validacao') precisa = 'main';
     if (!precisa) continue;
+    if (isentaTravaGit(m) || isentaTravaGit(velha)) continue;   // Dados/BI: sem git
     const codigo = String(m.codigo || velha.codigo || '').trim().toUpperCase();
     fora.push({ m, codigo, etapa: nova, precisa });
   }
@@ -3169,6 +3179,7 @@ async function conferirGitDasVencidas(env, data, buscar) {
     if (!m || m.oculto || m.mesclado_em) continue;
     if (String(m.status_planejamento || '') !== 'validacao_area') continue;
     if (!areaVencidaGit(m, feriados, ref)) continue;
+    if (isentaTravaGit(m)) continue;                                 // Dados/BI: sobe pela promocao
     if (justificativaAprovada(m) || mainComprovada(m)) continue;     // sobe pela promocao
     if (!m.codigo) { voltaDaAreaSemMain(m, ref, data); voltaram.push(m.id); continue; }
     if (consultas >= TRAVA_GIT_POR_GRAVACAO) { segura(m); continue; }
@@ -9598,15 +9609,15 @@ async function rotear(request, env, _histFila) {
       if (semHorasValPub.length) {
         return json({ error: 'horas_obrigatorias',
                       codigos: semHorasValPub,
-                      detail: 'Informe as horas de desenvolvimento antes de mandar para a validacao: ' +
-                              semHorasValPub.join(', ') + '.' }, 400, headers);
+                      detail: semHorasValPub.join(', ') + ' não foi para a validação: faltam as horas trabalhadas. ' +
+                              'No card, use "Registrar entrega" e informe as horas e o que foi implementado.' }, 400, headers);
       }
       if (semHorasPub.length) {
         return json({ error: 'horas_obrigatorias',
                       codigos: semHorasPub,
-                      detail: 'Informe as horas de desenvolvimento antes de concluir: ' +
-                              semHorasPub.join(', ') + '. A hora e a unica medida de ' +
-                              'custo da base — sem ela a entrega entra no relatorio sem preco.' },
+                      detail: semHorasPub.join(', ') + ' não foi concluída: faltam as horas trabalhadas. ' +
+                              'Lance as horas no card (Editar → Horas realizadas) e conclua de novo — a hora é a ' +
+                              'única medida de custo da entrega.' },
                     400, headers);
       }
       // ANTES do historico, de proposito: assim o carimbo automatico do mes
@@ -9818,16 +9829,16 @@ async function rotear(request, env, _histFila) {
       if (semHorasSaida.length) {
         return json({ error: 'horas_obrigatorias',
                       codigos: semHorasSaida,
-                      detail: 'Para tirar de Em andamento (' + semHorasSaida.join(', ') + ') ' +
-                              'lance as horas trabalhadas.' }, 400, headers);
+                      detail: semHorasSaida.join(', ') + ' não saiu de Em andamento: faltam as horas trabalhadas. ' +
+                              'No card, use "Registrar entrega" e informe as horas e o que foi implementado.' }, 400, headers);
       }
       const semEntrega = entrandoEmValidacaoSemEntrega(data, antesDev);
       if (semEntrega.length) {
         return json({ error: 'entrega_incompleta',
                       codigos: semEntrega,
-                      detail: 'Para entregar (' + semEntrega.join(', ') + ') informe as horas ' +
-                              'de desenvolvimento e o que foi implementado. E o que o PM/PO le ' +
-                              'para validar.' }, 400, headers);
+                      detail: semEntrega.join(', ') + ' não foi entregue: faltam as horas trabalhadas ou o texto do ' +
+                              'que foi implementado. No card, use "Registrar entrega" e preencha os dois — é o que a ' +
+                              'área e o PM/PO leem para validar.' }, 400, headers);
       }
       // A ENTREGA SO COM O CODIGO NO GIT (ver TRAVA_GIT_ORG).
       preservaCamposGit(data, antesDev);
@@ -9973,9 +9984,9 @@ async function rotear(request, env, _histFila) {
       if (semHorasDev.length) {
         return json({ error: 'horas_obrigatorias',
                       codigos: semHorasDev,
-                      detail: 'Informe as horas de desenvolvimento antes de concluir: ' +
-                              semHorasDev.join(', ') + '. A hora e a unica medida de ' +
-                              'custo da base — sem ela a entrega entra no relatorio sem preco.' },
+                      detail: semHorasDev.join(', ') + ' não foi concluída: faltam as horas trabalhadas. ' +
+                              'Lance as horas no card (Editar → Horas realizadas) e conclua de novo — a hora é a ' +
+                              'única medida de custo da entrega.' },
                     400, headers);
       }
       // ANTES do historico, de proposito: assim o carimbo automatico do mes
