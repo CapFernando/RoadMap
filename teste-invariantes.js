@@ -27411,6 +27411,46 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       const inc = CF.devIncluir({ desenvolvedores: ['Ana'], devs_removidos: ['Bia', 'Cairo'] }, 'Bia');
       ok(inc.ok && inc.raiz.desenvolvedores.join() === 'Ana,Bia' && inc.raiz.devs_removidos.join() === 'Cairo' && !CF.devIncluir({ desenvolvedores: ['Ana'], devs_removidos: [] }, 'Ana').ok,
          'reincluir quem saiu tira o nome de devs_removidos (senao o limpaDevs do Worker o tiraria de novo); repetido e recusado como no addDev');
+      const incN = CF.devIncluir({ desenvolvedores: ['Ana'], devs_removidos: [], devs_incluidos: ['Zeca'] }, 'Guilherme Alves Barra');
+      ok(incN.ok && incN.raiz.devs_incluidos.join() === 'Zeca,Guilherme Alves Barra',
+         'incluir dev grava a decisao em devs_incluidos — sem conta e sem demanda, o nome nao some na gravacao');
+      const tirN = CF.devTirar({ desenvolvedores: ['Ana', 'Guilherme Alves Barra'], devs_removidos: [], devs_incluidos: ['Guilherme Alves Barra'], melhorias: [] }, 'Guilherme Alves Barra');
+      ok(tirN.ok && tirN.raiz.devs_incluidos.length === 0 && tirN.raiz.devs_removidos.join() === 'Guilherme Alves Barra',
+         'tirar da lista desfaz a inclusao gravada e vira devs_removidos');
+      {
+        const fDD = corpo(W, 'function devsDasDemandas(data, soAbertas) {');
+        const fLD = corpo(W, 'async function limpaDevs(env, data) {');
+        const LD = new Function([fDD, fLD, 'return limpaDevs;'].join(String.fromCharCode(10)))();
+        pendentes.push((async () => {
+          const semInc = { desenvolvedores: ['Ana', 'Guilherme Alves Barra'], devs_removidos: [], melhorias: [{ dev: 'Ana', status_planejamento: 'planejado' }] };
+          const comInc = Object.assign(JSON.parse(JSON.stringify(semInc)), { devs_incluidos: ['Guilherme Alves Barra'] });
+          await LD({}, semInc); await LD({}, comInc);
+          ok(semInc.desenvolvedores.join() === 'Ana' && comInc.desenvolvedores.join() === 'Ana,Guilherme Alves Barra',
+             'limpaDevs: sem conta e sem demanda o nome sai, a menos que a inclusao esteja gravada em devs_incluidos',
+             JSON.stringify([semInc.desenvolvedores, comInc.desenvolvedores]));
+          const tirado = { desenvolvedores: ['Ana', 'Zeca'], devs_removidos: ['Zeca'], devs_incluidos: ['Zeca'], melhorias: [{ dev: 'Ana', status_planejamento: 'planejado' }] };
+          await LD({}, tirado);
+          ok(tirado.desenvolvedores.join() === 'Ana', 'limpaDevs: a remocao gravada continua vencendo a inclusao');
+        })().catch((e) => ok(false, 'limpaDevs: inclusao gravada', e.message)));
+        // Conta com e-mail de uma palavra ("guilherme@") que escolheu o proprio nome completo.
+        const fNE = corpo(W, 'function nomeDemandasDoEmail(email, nomeDigitado) {');
+        const LDb = new Function([fNE, 'const contasMigrar = async () => {};', fDD, fLD, 'return limpaDevs;'].join(String.fromCharCode(10)))();
+        pendentes.push((async () => {
+          const updates = [];
+          const conta = { id: 7, nome: 'Guilherme Alves Barra', email: 'guilherme@audaxcapitalsa.com.br', nome_demandas: 'Guilherme Alves Barra' };
+          const db = { prepare: (sql) => ({ all: async () => ({ results: [conta] }), bind: () => ({ run: async () => { updates.push(sql); } }) }) };
+          const d = { desenvolvedores: ['Ana', 'Guilherme Alves Barra'], devs_removidos: [], melhorias: [{ dev: 'Ana', status_planejamento: 'planejado' }] };
+          await LDb({ POKER_DB: db }, d);
+          ok(d.desenvolvedores.join() === 'Ana,Guilherme Alves Barra' && !updates.some((s) => /nome_demandas = NULL/.test(s)),
+             'limpaDevs: o nome da conta escolhido como nome nas demandas nao e apagado nem sai da lista de devs, mesmo sem demanda',
+             JSON.stringify([d.desenvolvedores, updates]));
+        })().catch((e) => ok(false, 'limpaDevs: nome da conta', e.message)));
+      }
+      {
+        const CFG = fs.readFileSync(__dirname + '/axis-tela-configuracoes.js', 'utf8');
+        ok(/\(criar — da conta\)/.test(CFG) && /\(criar — da conta\)/.test(ADMIN),
+           'o seletor "nome que aparece nas demandas" oferece o nome completo da conta (app e admin)');
+      }
     }
 
     // ── Perfil do dev (uSetPerfil) e a conta nova (uCriar) ───────────────
