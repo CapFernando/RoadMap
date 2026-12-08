@@ -122,8 +122,13 @@
     if (rem.indexOf(de) < 0) rem.push(de);
     var perf = JSON.parse(JSON.stringify((D && D.devs_perfil) || {}));
     if (perf[de]) { if (!perf[para]) perf[para] = perf[de]; delete perf[de]; }
-    return { ok: true, patch: patch, abertas: abertas, fechadas: fechadas,
-             raiz: { desenvolvedores: devs, devs_removidos: rem, devs_perfil: perf } };
+    var raizJ = { desenvolvedores: devs, devs_removidos: rem, devs_perfil: perf };
+    // A inclusao gravada passa para o nome que fica.
+    var incJ = (D && D.devs_incluidos) || [];
+    if (incJ.indexOf(de) >= 0) {
+      raizJ.devs_incluidos = incJ.filter(function (x) { return x !== de && x !== para; }).concat([para]);
+    }
+    return { ok: true, patch: patch, abertas: abertas, fechadas: fechadas, raiz: raizJ };
   }
 
   /* TIRAR DA LISTA DE DEVS — COPIA de `removeDev` (gantt.html), sem o caso do
@@ -140,7 +145,12 @@
     var devs = ((D && D.desenvolvedores) || []).filter(function (d) { return d !== nome; });
     var rem = ((D && D.devs_removidos) || []).slice();
     if (rem.indexOf(nome) < 0) rem.push(nome);
-    return { ok: true, raiz: { desenvolvedores: devs, devs_removidos: rem } };
+    var raizT = { desenvolvedores: devs, devs_removidos: rem };
+    // Quem sai deixa de ser inclusao gravada.
+    if (((D && D.devs_incluidos) || []).length) {
+      raizT.devs_incluidos = D.devs_incluidos.filter(function (x) { return semAcento(x) !== semAcento(nome); });
+    }
+    return { ok: true, raiz: raizT };
   }
 
   /* INCLUIR NA LISTA DE DEVS — `addDev` (gantt.html): o nome repetido e
@@ -153,7 +163,10 @@
     var rem = ((D && D.devs_removidos) || []).filter(function (x) { return semAcento(x) !== semAcento(n); });
     if (devs.indexOf(n) >= 0 && rem.length === ((D && D.devs_removidos) || []).length) return falha('Dev já existe.', 'nome');
     if (devs.indexOf(n) < 0) devs.push(n);
-    return { ok: true, raiz: { desenvolvedores: devs, devs_removidos: rem } };
+    /* A inclusao fica gravada (`devs_incluidos`): sem conta e sem demanda, a
+       limpeza do Worker (`limpaDevs`) tirava o nome na mesma gravacao. */
+    var inc = ((D && D.devs_incluidos) || []).filter(function (x) { return semAcento(x) !== semAcento(n); }).concat([n]);
+    return { ok: true, raiz: { desenvolvedores: devs, devs_removidos: rem, devs_incluidos: inc } };
   }
 
   /* A CONTA QUE DESENVOLVE ENTRA NA LISTA — `uAprovar` e `uNomeDemandas`

@@ -972,7 +972,12 @@ async function limpaDevs(env, data) {
   // removido volta sozinho se receber demanda ABERTA: a decisao vale enquanto
   // ninguem contrariar na pratica.
   const removidos = new Set((data.devs_removidos || []).map(norm));
-  const fica = n => (temDemanda(n) || canonicos.has(norm(n)) || declaradosVivos.has(norm(n))) &&
+  /* QUEM ENTROU POR DECISAO TAMBEM FICA (08/12/2026). "Houve erro na inclusao
+     de um novo dev. Guilherme Alves Barra": sem conta e sem demanda, o nome
+     incluido pelo "Incluir dev" saia na propria gravacao. Incluir e decisao do
+     PM/PO como remover, e fica gravada do mesmo jeito, em `devs_incluidos`. */
+  const incluidos = new Set((Array.isArray(data.devs_incluidos) ? data.devs_incluidos : []).map(norm));
+  const fica = n => (temDemanda(n) || canonicos.has(norm(n)) || declaradosVivos.has(norm(n)) || incluidos.has(norm(n))) &&
                     (!removidos.has(norm(n)) || temAberta(n));
   const antes = data.desenvolvedores.slice();
   data.desenvolvedores = antes.filter(fica);

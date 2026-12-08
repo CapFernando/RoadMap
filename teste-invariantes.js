@@ -27411,6 +27411,28 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       const inc = CF.devIncluir({ desenvolvedores: ['Ana'], devs_removidos: ['Bia', 'Cairo'] }, 'Bia');
       ok(inc.ok && inc.raiz.desenvolvedores.join() === 'Ana,Bia' && inc.raiz.devs_removidos.join() === 'Cairo' && !CF.devIncluir({ desenvolvedores: ['Ana'], devs_removidos: [] }, 'Ana').ok,
          'reincluir quem saiu tira o nome de devs_removidos (senao o limpaDevs do Worker o tiraria de novo); repetido e recusado como no addDev');
+      const incN = CF.devIncluir({ desenvolvedores: ['Ana'], devs_removidos: [], devs_incluidos: ['Zeca'] }, 'Guilherme Alves Barra');
+      ok(incN.ok && incN.raiz.devs_incluidos.join() === 'Zeca,Guilherme Alves Barra',
+         'incluir dev grava a decisao em devs_incluidos — sem conta e sem demanda, o nome nao some na gravacao');
+      const tirN = CF.devTirar({ desenvolvedores: ['Ana', 'Guilherme Alves Barra'], devs_removidos: [], devs_incluidos: ['Guilherme Alves Barra'], melhorias: [] }, 'Guilherme Alves Barra');
+      ok(tirN.ok && tirN.raiz.devs_incluidos.length === 0 && tirN.raiz.devs_removidos.join() === 'Guilherme Alves Barra',
+         'tirar da lista desfaz a inclusao gravada e vira devs_removidos');
+      {
+        const fDD = corpo(W, 'function devsDasDemandas(data, soAbertas) {');
+        const fLD = corpo(W, 'async function limpaDevs(env, data) {');
+        const LD = new Function([fDD, fLD, 'return limpaDevs;'].join(String.fromCharCode(10)))();
+        pendentes.push((async () => {
+          const semInc = { desenvolvedores: ['Ana', 'Guilherme Alves Barra'], devs_removidos: [], melhorias: [{ dev: 'Ana', status_planejamento: 'planejado' }] };
+          const comInc = Object.assign(JSON.parse(JSON.stringify(semInc)), { devs_incluidos: ['Guilherme Alves Barra'] });
+          await LD({}, semInc); await LD({}, comInc);
+          ok(semInc.desenvolvedores.join() === 'Ana' && comInc.desenvolvedores.join() === 'Ana,Guilherme Alves Barra',
+             'limpaDevs: sem conta e sem demanda o nome sai, a menos que a inclusao esteja gravada em devs_incluidos',
+             JSON.stringify([semInc.desenvolvedores, comInc.desenvolvedores]));
+          const tirado = { desenvolvedores: ['Ana', 'Zeca'], devs_removidos: ['Zeca'], devs_incluidos: ['Zeca'], melhorias: [{ dev: 'Ana', status_planejamento: 'planejado' }] };
+          await LD({}, tirado);
+          ok(tirado.desenvolvedores.join() === 'Ana', 'limpaDevs: a remocao gravada continua vencendo a inclusao');
+        })().catch((e) => ok(false, 'limpaDevs: inclusao gravada', e.message)));
+      }
     }
 
     // ── Perfil do dev (uSetPerfil) e a conta nova (uCriar) ───────────────
