@@ -638,6 +638,7 @@ const HIST_CAMPOS = {
   // aparecia no card e o dia dele, em nenhum lugar.
   parent_id:           'dependencia',
   is_dependency:       'e dependencia de outra',
+  epico:               'epico',
   /* ═══ A PRIORIDADE E A SPRINT ENTRAM, e faltavam as duas ═══════════════════
    *
    * "O sistema deverá manter o histórico de alterações de sprint, prazo,
@@ -744,10 +745,71 @@ const vinBloqueia = (m) => vinTipo(m) === VIN_DEPENDENCIA;
 
 const vinVivo = (m) => !!m && !m.oculto && !m.mesclado_em;
 
+/* EPICO (08/12/2026) — copia de `VINCULO.ehEpico` / `encerraEpico` (vinculo.js).
+   O epico nao tem pontos nem horas proprios (`normalizaEstados` os apaga), nao
+   conta em sprint, e encerra sem sprint propria desde que tenha subtask e toda
+   subtask (fora as negadas e os epicos aninhados) esteja numa sprint. */
+const vinEhEpico = (m) => !!m && m.epico === true;
+const vinNegada = (m) => {
+  const e = String((m || {}).status_planejamento || '');
+  return e === 'negada' || e === 'negado' || String((m || {}).status || '') === 'negada';
+};
+const vinEncerraEpico = (lista, m) => {
+  const subs = vinArvore(lista, String((m || {}).id || '')).filter(f => !vinNegada(f) && !vinEhEpico(f));
+  if (!subs.length) return { ok: false, motivo: 'O epico nao tem subtasks: vincule ao menos uma antes de encerrar.' };
+  const semSprint = subs.filter(f => !String(f.sprint_po || '').trim() &&
+    !TEMAS_SEM_SPRINT.includes(String(f.tema_id || '').trim()) &&
+    !PROJETOS_SEM_SPRINT.includes(String(f.projeto_id || '').trim()));
+  if (semSprint.length) {
+    const cods = semSprint.map(f => f.codigo || f.titulo || f.id);
+    return { ok: false, sem_sprint: cods,
+             motivo: 'Para encerrar o epico, toda subtask precisa estar numa sprint. Sem sprint: ' + cods.slice(0, 8).join(', ') + '.' };
+  }
+  return { ok: true, motivo: '' };
+};
+
+/* ENCERRANDO UM EPICO SEM AS SUBTASKS NAS SPRINTS — a guarda do `publish` e do
+   `dev-publish`. Le a arvore pelo que chegou (as subtasks podem ter sido
+   repassadas na mesma gravacao). */
+function epicoEncerrandoSemSprint(recebido, servidor) {
+  if (!recebido || !Array.isArray(recebido.melhorias)) return [];
+  const antes = new Map();
+  for (const m of (servidor && servidor.melhorias) || []) if (m && m.id) antes.set(m.id, m);
+  const presos = [];
+  for (const m of recebido.melhorias) {
+    if (!vinEhEpico(m) || !vinVivo(m) || String(m.status_planejamento || '') !== 'concluido') continue;
+    const velha = antes.get(m.id);
+    if (velha && String(velha.status_planejamento || '') === 'concluido') continue;
+    const r = vinEncerraEpico(recebido.melhorias, m);
+    if (!r.ok) presos.push({ id: m.id, codigo: m.codigo || m.id, motivo: r.motivo, sem_sprint: r.sem_sprint || [] });
+  }
+  return presos;
+}
+
+/* QUEM CONVERTE EM EPICO E O PM/PO (admin) OU O ANALISTA. No `dev-publish`, a
+   marca de quem nao pode volta ao valor do servidor — o mesmo desenho do caso
+   de uso. */
+function travaEpico(recebido, servidor, papel) {
+  if (papel === 'admin' || papel === 'analista') return [];
+  if (!recebido || !Array.isArray(recebido.melhorias)) return [];
+  const antes = new Map();
+  for (const m of (servidor && servidor.melhorias) || []) if (m && m.id) antes.set(m.id, m);
+  const revertidos = [];
+  for (const m of recebido.melhorias) {
+    if (!m) continue;
+    const velha = antes.get(m.id);
+    const era = vinEhEpico(velha), quer = vinEhEpico(m);
+    if (era === quer) continue;
+    if (era) m.epico = true; else delete m.epico;
+    revertidos.push(m.codigo || m.id);
+  }
+  return revertidos;
+}
+
 // `null` e nao `0`: "nao pontuei" e "pontuei zero" sao respostas diferentes, e e
 // a mesma distincao que `semPontuacao` guarda nas telas.
 const vinPonto = (m) => {
-  if (!vinVivo(m)) return null;
+  if (!vinVivo(m) || m.epico === true) return null;
   const v = (m || {}).poker_pontos;
   if (v === null || v === undefined || String(v).trim() === '') return null;
   const n = Number(v);
@@ -1487,6 +1549,14 @@ function normalizaEstados(data) {
   let n = 0;
   for (const m of data.melhorias) {
     if (!m) continue;
+    /* EPICO SEM PONTOS NEM HORAS PROPRIOS (08/12/2026): o tamanho dele e a soma
+       das subtasks, lida na hora (`VINCULO.somaEpico`). Gravado aqui, contaria
+       duas vezes no ranking, na capacidade e no deck. */
+    if (m.epico === true) {
+      for (const k of ['poker_pontos', 'pontos_planejados', 'horas_realizadas']) {
+        if (m[k] !== null && m[k] !== undefined) { m[k] = null; n += 1; }
+      }
+    }
     let sp = String(m.status_planejamento || '').trim();
     if (!sp) {
       const deduzida = STATUS_PARA_SP[String(m.status || '').trim()];
@@ -1567,11 +1637,11 @@ function normalizaEstados(data) {
        efeito em relatorio nenhum, porque ela ja esta fora de todos, mas carimbar o
        que foi aposentado e como a base junta lixo que ninguem sabe explicar depois. */
     if (ETAPAS_ALOCADA.includes(sp) && !(Number(m.poker_pontos) > 0) &&
-        !m.oculto && !m.mesclado_em) {
+        !m.oculto && !m.mesclado_em && m.epico !== true) {
       m.poker_pontos = PONTOS_PADRAO;
       n += 1;
     }
-    if (ETAPAS_ALOCADA.includes(sp) && !m.poker_retroativo &&
+    if (ETAPAS_ALOCADA.includes(sp) && !m.poker_retroativo && m.epico !== true &&
         !(Number(m.pontos_planejados) > 0)) {
       const pt = Number(m.poker_pontos);
       if (Number.isFinite(pt) && pt > 0) { m.pontos_planejados = pt; n += 1; }
@@ -2550,6 +2620,7 @@ function alocacaoSemSprint(recebido, servidor, papel, hoje, produto) {
     if (TIPOS_LIVRES_DA_SPRINT.includes(String(m.tipo || '').toLowerCase())) continue;
     if (TEMAS_SEM_SPRINT.includes(String(m.tema_id || '').trim()) ||
         PROJETOS_SEM_SPRINT.includes(String(m.projeto_id || '').trim())) continue;
+    if (m.epico === true) continue;   // epico: a sprint e das subtasks (`SPRINTPO.livreDeSprint`)
     if (String(m.sprint_po || '').trim()) continue;
     presos.push({ id: m.id, codigo: m.codigo || m.id,
                   tipo: String(m.tipo || '') || '(sem classificacao)' });
@@ -2859,7 +2930,7 @@ function entrandoEmValidacaoSemEntrega(recebido, servidor) {
     /* A VALIDACAO DA AREA TAMBEM (30/10/2026): "quando o dev marcar validacao da
        area ou pm/po exigir o lancamento das horas". Na area so as horas; o
        texto continua cobrado na entrega ao PM/PO. */
-    if (!m || (etapa !== 'validacao' && etapa !== 'validacao_area')) continue;
+    if (!m || (etapa !== 'validacao' && etapa !== 'validacao_area') || m.epico === true) continue;
     const velha = antes.get(m.id);
     if (!velha) continue;                                        // demanda nova
     if (String(velha.status_planejamento || '') === etapa) continue;  // ja estava
@@ -2914,7 +2985,7 @@ function entrandoEmValidacaoSemHoras(recebido, servidor) {
   const presos = [];
   for (const m of recebido.melhorias) {
     const etapa = String((m && m.status_planejamento) || '');
-    if (!m || (etapa !== 'validacao' && etapa !== 'validacao_area')) continue;
+    if (!m || (etapa !== 'validacao' && etapa !== 'validacao_area') || m.epico === true) continue;
     const velha = antes.get(m.id);
     if (!velha || String(velha.status_planejamento || '') === etapa) continue;
     if (faltaHoras(m)) presos.push(m.codigo || m.id);
@@ -2995,7 +3066,8 @@ function justificativaAprovada(m) {
 }
 /** Dados/BI nao passa pela trava (entrega de dados nao vive no git). */
 function isentaTravaGit(m) {
-  return !!(m && m.dados_bi === true);
+  // O epico nao tem codigo proprio: o codigo e das subtasks (08/12/2026).
+  return !!(m && (m.dados_bi === true || m.epico === true));
 }
 function mainComprovada(m) {
   return !!(m && (m.em_producao || (m.git_prova && m.git_prova.main_em)));
@@ -3265,7 +3337,7 @@ function entrandoEmConcluidoSemHoras(recebido, servidor) {
   for (const m of (servidor && servidor.melhorias) || []) if (m && m.id) antes.set(m.id, m);
   const presos = [];
   for (const m of recebido.melhorias) {
-    if (!m || String(m.status_planejamento || '') !== 'concluido') continue;
+    if (!m || String(m.status_planejamento || '') !== 'concluido' || m.epico === true) continue;
     const velha = antes.get(m.id);
     // Demanda que o servidor nao conhece e import de historico ou cadastro do
     // proprio PM/PO — a autoridade que decide. Nao e o furo do fluxo.
@@ -3494,7 +3566,7 @@ function entrandoSemHomologacao(recebido, servidor) {
   for (const m of (servidor && servidor.melhorias) || []) if (m && m.id) antes.set(m.id, m);
   const presos = [];
   for (const m of recebido.melhorias) {
-    if (!m || !m.id) continue;
+    if (!m || !m.id || m.epico === true) continue;
     const velha = antes.get(m.id);
     // Demanda que o servidor nao conhece e cadastro novo — nao ha transicao
     // para policiar, e a mesma excecao das outras guardas desta rota.
@@ -3947,7 +4019,7 @@ function entrandoNoTrabalhoSemDev(recebido, servidor) {
   for (const m of (servidor && servidor.melhorias) || []) if (m && m.id) antes.set(m.id, m);
   const presos = [];
   for (const m of recebido.melhorias) {
-    if (!m || !ETAPAS.includes(String(m.status_planejamento || ''))) continue;
+    if (!m || !ETAPAS.includes(String(m.status_planejamento || '')) || m.epico === true) continue;
     if (String(m.dev || '').trim()) continue;
     const velha = antes.get(m.id);
     if (velha && String(velha.status_planejamento || '') === String(m.status_planejamento || '')) continue;
@@ -3964,7 +4036,7 @@ function entrandoEmConcluidoSemDev(recebido, servidor) {
   for (const m of (servidor && servidor.melhorias) || []) if (m && m.id) antes.set(m.id, m);
   const presos = [];
   for (const m of recebido.melhorias) {
-    if (!m || String(m.status_planejamento || '') !== 'concluido') continue;
+    if (!m || String(m.status_planejamento || '') !== 'concluido' || m.epico === true) continue;
     const velha = antes.get(m.id);
     // Igual a guarda das horas: registro que o servidor nao conhece e import ou
     // cadastro do proprio PM/PO, e nao o furo do fluxo.
@@ -5612,7 +5684,7 @@ async function rotear(request, env, _histFila) {
                       JSON.stringify(m.discovery).length < 8000) ? m.discovery : null,
         });
         const todas = data.melhorias || [];
-        const fila = todas.filter(m => (m.status_planejamento || '') === 'planning').map(enxuta);
+        const fila = todas.filter(m => (m.status_planejamento || '') === 'planning' && m.epico !== true).map(enxuta);
         // a demanda em pauta pode ter saido de Planning no meio da reuniao; sem ela
         // o titulo do card em votacao apareceria vazio
         if (ses.melhoria_id && !fila.some(m => m.id === ses.melhoria_id)) {
@@ -5849,6 +5921,7 @@ async function rotear(request, env, _histFila) {
         const data = JSON.parse(await rawRes.text());
         const alvo = (data.melhorias || []).find(x => x.id === mid);
         if (!alvo) return json({ error: 'Demanda nao encontrada' }, 404, headers);
+        if (alvo.epico === true) return json({ error: 'epico_sem_pontos', detail: 'Epico nao e pontuado: os pontos dele sao a soma das subtasks.' }, 400, headers);
         const media  = body.poker_media  === null || body.poker_media  === '' ? null : Number(body.poker_media);
         const pontos = body.poker_pontos === null || body.poker_pontos === '' ? null : parseInt(body.poker_pontos);
         if (media !== null && !isFinite(media)) return json({ error: 'media invalida' }, 400, headers);
@@ -7021,6 +7094,12 @@ async function rotear(request, env, _histFila) {
       const atual = JSON.parse(await raw2.text());
       const m = (atual.melhorias || []).find(x => x.id === alvo.id);
       if (!m) return json({ error: 'nao_encontrada' }, 404, headers);
+      /* EPICO (08/12/2026): nao e entregue, nao tem horas e nao entra em sprint —
+         tudo isso e das subtasks. */
+      if (m.epico === true && (body.action === 'demanda-entregar' || body.horas_realizadas !== undefined ||
+                            (typeof body.sprint_po === 'string' && body.sprint_po.trim()))) {
+        return json({ error: 'epico', detail: 'Epico nao e entregue, nao tem horas e nao entra em sprint: isso e das subtasks.' }, 400, headers);
+      }
 
       /* O RETRATO DA CONCLUIDA, tirado antes de qualquer setter rodar. Copia
          FUNDA de proposito: os setters mexem neste mesmo objeto, e uma copia
@@ -9579,6 +9658,11 @@ async function rotear(request, env, _histFila) {
                               semSprintPub.map(p => p.codigo).join(', ') + '). Escolha a ' +
                               'sprint no card antes de mover.' }, 403, headers);
       }
+      const epicoPub = epicoEncerrandoSemSprint(data, antesPub);
+      if (epicoPub.length) {
+        return json({ error: 'epico_sem_sprint', codigos: epicoPub.map(p => p.codigo), demandas: epicoPub,
+                      detail: epicoPub.map(p => p.codigo + ': ' + p.motivo).join(' | ') }, 400, headers);
+      }
       // A ENTREGA SO COM O CODIGO NO GIT — tambem para o PM/PO (ver TRAVA_GIT_ORG).
       preservaCamposGit(data, antesPub);
       const gitPub = recusaTravaGit(await travaGit(env, data, antesPub), headers);
@@ -9877,6 +9961,12 @@ async function rotear(request, env, _histFila) {
       const solicitantesRevertidos = travaSolicitantePreenchido(data, antesDev, _papelDev);
       const _donoDev = ehDonoDaSprint(_ident);
       const sprintsRevertidas = travaSprintDoPO(data, antesDev, _donoDev);
+      travaEpico(data, antesDev, _papelDev);
+      const epicoDev = epicoEncerrandoSemSprint(data, antesDev);
+      if (epicoDev.length) {
+        return json({ error: 'epico_sem_sprint', codigos: epicoDev.map(p => p.codigo), demandas: epicoDev,
+                      detail: epicoDev.map(p => p.codigo + ': ' + p.motivo).join(' | ') }, 400, headers);
+      }
       /* O CASO DE USO E DO PM/PO: quem envia ao usuario e registra a aprovacao.
          O painel dev nao tem tela para ele; o valor do servidor vence, para
          "aprovado" nao poder nascer de um corpo montado a mao. */

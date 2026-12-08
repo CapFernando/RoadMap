@@ -235,6 +235,7 @@
     if (ETAPAS_VALIDAS.indexOf(destino) < 0) return falha('Etapa desconhecida: ' + destino + '.');
     if (destino === etapa(m)) return falha('A demanda já está em ' + rotulo(destino) + '.');
     if (destino === 'negada') return falha('Negar pede o motivo: use "Negar".');
+    if (ehEpico(m)) return moverEpico(m, destino, c);
     if (salesOpsLivre(m, c)) {
       var pl = { status_planejamento: destino, status: STATUS_DEV[destino] || m.status };
       Object.assign(pl, marcaConclusao(m, destino, c.hoje), marcaSemSprint(m, destino, c));
@@ -284,6 +285,7 @@
   /** VALIDAR E FECHAR — o selo de quem validou (`valDecidir(true)`). */
   function validar(m, a, c) {
     if (etapa(m) !== 'validacao') return falha('Só se valida o que está em Validação PM/PO.');
+    if (ehEpico(m)) return moverEpico(m, 'concluido', c);
     if (!(Number(m.horas_realizadas) > 0)) {
       return falha('Esta entrega está sem horas de desenvolvimento. Preencha as horas antes de aprovar.', 'horas');
     }
@@ -451,6 +453,7 @@
    *  implementado na ida ao PM/PO. */
   function entregar(m, a, c) {
     a = a || {};
+    if (ehEpico(m)) return falha('O épico não é entregue: quem entrega são as subtasks.');
     var col = etapa(m);
     var destino = txt(a.destino);
     if (['em_andamento', 'validacao_area'].indexOf(col) < 0) return falha('Só se entrega o que está Em Andamento ou na Validação da área.');
@@ -585,7 +588,7 @@
       return ETAPAS_VALIDAS.filter(function (e) { return e !== atual; })
         .map(function (e) { return { v: e, r: rotulo(e), via: e === 'negada' ? 'negar' : 'mover' }; });
     }
-    if (!ehDev(c) || !m) return [];
+    if (!ehDev(c) || !m || ehEpico(m)) return [];
     if (['validacao', 'concluido', 'negada'].indexOf(atual) >= 0 || soLeitura(m, c)) return [];
     var entrega = destinosDeEntrega(m, c);
     return ETAPAS_DO_DEV.filter(function (e) {
@@ -602,6 +605,66 @@
     var tot = S ? S.horasTotal(l) : null;
     if (tot === null || tot === undefined) return { horas: (m && m.horas_realizadas) || '', somado: false, n: 0 };
     return { horas: tot, somado: true, n: l.filter(function (x) { return String((x || {}).horas || '').trim() !== ''; }).length };
+  }
+
+  /* ═══ EPICO (08/12/2026) ═══════════════════════════════════════════════
+     "Implementar a possibilidade de converter uma task principal em Epico,
+     mantendo o vinculo com suas respectivas subtasks." As regras do tamanho e
+     do encerramento sao do `vinculo.js` (`somaEpico`, `encerraEpico`); aqui se
+     decide quem converte e como o epico anda no quadro.
+
+     CONVERTER E DO PO/PMO (`ehPO`): so a task principal (com subtask
+     vinculada), fora de Concluido e Negada. O epico nao tem pontos nem horas
+     proprios ("prevalecendo exclusivamente os valores das subtasks"): o patch
+     os apaga, e o servidor repete a limpeza. Sai da sprint, se estiver numa:
+     "o Epico nao devera ser contabilizado diretamente em nenhuma Sprint". Sprint
+     fechada nao perde demanda (`SPRINTPO.retirar` recusa), e a conversao
+     tambem nao passa.
+
+     DESFAZER devolve uma task comum, sem pontos: quem pontua de novo e o Poker. */
+  function ehEpico(m) { return !!m && m.epico === true; }
+  function epico(m, a, c) {
+    if (!ehPO(c)) return falha('Converter em épico é do PM/PO.');
+    if (!m) return falha('Demanda não encontrada.');
+    var VI = mod(c, 'VINCULO');
+    if (ehEpico(m)) {
+      if (etapa(m) === 'concluido') return falha('Épico encerrado continua épico: reabra antes de desfazer.');
+      return { ok: true, patch: { epico: undefined }, msg: (m.codigo || 'A demanda') + ' voltou a ser uma task comum. A pontuação dela sai do Poker.' };
+    }
+    if (['concluido', 'negada'].indexOf(etapa(m)) >= 0) return falha('Só se converte em épico uma task em aberto.');
+    if (txt(m.parent_id) && VI) {
+      var pai = VI.paiDe(c.lista || [], m);
+      if (pai && !ehEpico(pai)) return falha('Esta task está dentro de ' + (pai.codigo || 'outra') + '. Só a task principal vira épico.');
+    }
+    var filhas = VI ? VI.filhosDe(c.lista || [], m.id) : [];
+    if (!filhas.length) return falha('Só vira épico a task principal: vincule ao menos uma subtask antes de converter.');
+    var patch = { epico: true, poker_pontos: null, pontos_planejados: null, horas_realizadas: null };
+    var SP = mod(c, 'SPRINTPO');
+    if (SP && SP.doPO(m) && c.dono) {
+      var x = copia(m);
+      var r = SP.retirar(x, c.quem, c.hoje, { dados: c.D || { melhorias: c.lista || [] } });
+      if (!r.ok) return falha('Não dá para converter: ' + r.erro, 'sprint');
+      CAMPOS_SPRINT.forEach(function (k) { if (JSON.stringify(x[k]) !== JSON.stringify(m[k])) patch[k] = x[k] === undefined ? null : x[k]; });
+    }
+    return { ok: true, patch: patch,
+             msg: (m.codigo || 'A demanda') + ' agora é épico: pontos e horas vêm das ' + filhas.length + (filhas.length === 1 ? ' subtask' : ' subtasks') + ', e ele não conta em sprint.' };
+  }
+  /* O EPICO NO QUADRO: quem move e o PM/PO, para qualquer etapa, sem sprint,
+     sem dev, sem horas e sem homologacao proprios — tudo isso e das subtasks.
+     Encerrar pede `VINCULO.encerraEpico`: subtask, e toda subtask numa sprint. */
+  function moverEpico(m, destino, c) {
+    if (!ehPO(c)) return falha('O épico é movido pelo PM/PO: o trabalho anda nas subtasks.');
+    if (destino === 'concluido') {
+      var VI = mod(c, 'VINCULO');
+      var en = VI ? VI.encerraEpico(c.lista || [], m, mod(c, 'SPRINTPO')) : { ok: true };
+      if (!en.ok) return falha(en.motivo, 'sprint');
+    }
+    var p = { status_planejamento: destino, status: STATUS_ADMIN[destino] || m.status };
+    if (destino === 'concluido') { if (!txt(m.concluido_em)) p.concluido_em = c.hoje; }
+    else if (txt(m.concluido_em)) p.concluido_em = '';
+    if (m.concluido_sem_sprint) p.concluido_sem_sprint = undefined;
+    Object.assign(p, tiraInicioDoBacklog(Object.assign({}, m, p)));
+    return { ok: true, patch: p, msg: destino === 'concluido' ? 'Épico encerrado.' : 'Movido para ' + rotulo(destino) + '.' };
   }
 
   /* O DESTAQUE DA APRESENTACAO (`destaqueAlterna`, admin.html): a estrela
@@ -914,6 +977,7 @@
   function arrastavel(m, c) {
     var papel = txt((c || {}).papel);
     if (papel === 'admin' || papel === 'analista') return !!m;
+    if (ehEpico(m)) return false;   // o epico e do PM/PO (`moverEpico`)
     if (salesOpsLivre(m, c)) return true;
     return ehDev(c) && mostraNoPainel(m, c, '');
   }
@@ -1258,6 +1322,7 @@
     if (!SP) return falha('sprint.js não carregado');
     if (!c.dono) return falha('Só a área de produto repassa demandas para a sprint.');
     var alvo = txt((a || {}).sprint);
+    if (alvo && ehEpico(m)) return falha('O épico não entra em sprint: a sprint é de cada subtask.', 'sprint');
     var x = copia(m);
     var opts = { dados: c.D || { melhorias: c.lista || [] } };
     var r = alvo ? SP.repassar(x, alvo, c.quem, c.hoje, opts) : SP.retirar(x, c.quem, c.hoje, opts);
@@ -1307,7 +1372,7 @@
     mover: mover, validar: validar, devolver: devolver, homologar: homologar, replanejar: replanejar,
     pausar: pausar, pedirPausa: pedirPausa, desistirPausa: desistirPausa, aprovarPausa: aprovarPausa,
     recusarPausa: recusarPausa, retomar: retomar, negar: negar, entregar: entregar,
-    sprint: sprint, solicitante: solicitante
+    sprint: sprint, solicitante: solicitante, epico: epico
   };
   var api = {
     REGRAS: REGRAS, gestoSemDev: gestoSemDev, marcaConclusao: marcaConclusao, destinosDeEntrega: destinosDeEntrega,
@@ -1649,6 +1714,19 @@
 
     /* A ESTRELA (`destaqueAlterna`): um clique grava, sem caixa. */
     destaque: function (m) { return aplicar('destaque', m, {}); },
+
+    /* EPICO (08/12/2026): converter (ou desfazer) pede confirmacao, porque
+       apaga os pontos e as horas proprios da task e a tira da sprint. */
+    epico: async function (m) {
+      var vira = !(m && m.epico === true);
+      var v = await caixa({ titulo: (vira ? 'Converter ' : 'Desfazer o épico ') + cod(m),
+        texto: vira
+          ? 'A task vira épico: o vínculo com as subtasks continua, pontos e horas passam a ser a soma das subtasks e o épico não conta em sprint nenhuma. Os pontos e horas próprios dela são apagados e, se estiver numa sprint, ela sai da sprint. Para encerrar, toda subtask precisa estar numa sprint.'
+          : 'Volta a ser uma task comum, sem pontos: a pontuação dela sai do Poker.',
+        campos: [], ok: vira ? 'Converter em épico' : 'Desfazer épico' });
+      if (!v) return;
+      return aplicar('epico', m, {});
+    },
 
     /* AS ASSINATURAS DO SPIKE (`spikeAssinar`, admin.html): rota propria, e
        quem assina vem da SESSAO no Worker — a tela nao manda nome. Depois,

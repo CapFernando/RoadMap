@@ -332,7 +332,18 @@
   var PROJETOS_SEM_SPRINT = ['prj-mumpeiq0-bkq6r'];   // projeto "AudaxAuto" (EP-011)
   var SEM_SPRINT_DESDE = 'S1-12-2026';
 
+  /* ÉPICO FORA DA SPRINT (08/12/2026): "O Épico não deverá ser contabilizado
+   * diretamente em nenhuma Sprint. A referência para contabilização será sempre
+   * a Sprint configurada em cada subtask" e "permitir o encerramento do Épico
+   * sem a necessidade de vinculá-lo diretamente a uma Sprint". Mesma porta do
+   * AudaxAuto para MOVER; para CONTAR, o épico sai de toda sprint, inclusive
+   * das anteriores (ele não tem pontos próprios: o que ele somaria já está nas
+   * subtasks). A condição de encerrar (toda subtask numa sprint) é do
+   * `VINCULO.encerraEpico`, cobrada nas ações e no Worker. */
+  function ehEpico(m) { return !!m && m.epico === true; }
+
   function livreDeSprint(m) {
+    if (ehEpico(m)) return true;
     return !!m && (TEMAS_SEM_SPRINT.indexOf(txt(m.tema_id)) >= 0 ||
                    PROJETOS_SEM_SPRINT.indexOf(txt(m.projeto_id)) >= 0);
   }
@@ -340,6 +351,7 @@
   /** A demanda entra na conta DESTA sprint? Só a do AudaxAuto, e só da
    *  S1-12-2026 em diante, fica de fora. */
   function contaNaSprint(m, rotulo) {
+    if (ehEpico(m)) return false;
     if (!livreDeSprint(m)) return true;
     var r = txt(rotulo);
     return !!r && chaveOrdem(r) < chaveOrdem(SEM_SPRINT_DESDE);
@@ -2220,6 +2232,7 @@
     PROJETOS_SEM_SPRINT: PROJETOS_SEM_SPRINT,
     SEM_SPRINT_DESDE: SEM_SPRINT_DESDE,
     livreDeSprint: livreDeSprint,
+    ehEpico: ehEpico,
     contaNaSprint: contaNaSprint,
     travaDeAlocacao: travaDeAlocacao,
     proximasSprints: proximasSprints,
