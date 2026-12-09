@@ -91,11 +91,12 @@
 
   /* TEMA DE DADOS LEVA A FLAG DADOS/BI — a regra de `marcaDadosBiPorTema`
      (Worker) que o admin repete na publicacao: o nome do tema decide, e a flag
-     so liga (desligando Sales Ops, que e exclusiva). Muta `obj`. */
+     so liga (desligando Sales Ops, que e exclusiva) — e respeita quem desmarcou
+     a mao (`dados_bi_desligado`). Muta `obj`. */
   var TEMA_DADOS_RE = /^\s*(BI\b|Data\s?bricks|Extra[cç][aã]o de dados|Banco de dados)/i;
   function marcaDadosBiPorTema(obj, temas) {
     var t = (temas || []).find(function (x) { return x && x.id === obj.tema_id; });
-    if (t && TEMA_DADOS_RE.test(String(t.nome || '')) && obj.dados_bi !== true) { obj.dados_bi = true; obj.sales_ops = false; }
+    if (t && TEMA_DADOS_RE.test(String(t.nome || '')) && obj.dados_bi !== true && obj.dados_bi_desligado !== true) { obj.dados_bi = true; obj.sales_ops = false; }
     return obj;
   }
   /** Backlog sai sem data de inicio (`tiraInicioDoBacklog`). Muta `obj`. */
@@ -405,7 +406,12 @@
       // Marca compara como booleano: `false` sobre campo ausente nao e mudanca (e ia no patch de toda demanda antiga).
       var marca = function (k, v) { if (!!v !== !!m[k]) poe(k, !!v); };
       ['debito_tecnico', 'spike'].forEach(function (k) { if (k in f) marca(k, f[k]); });
-      if ('dados_bi' in f) { marca('dados_bi', f.dados_bi); marca('sales_ops', !f.dados_bi && !!f.sales_ops); }
+      if ('dados_bi' in f) {
+        marca('dados_bi', f.dados_bi); marca('sales_ops', !f.dados_bi && !!f.sales_ops);
+        /* Desmarcou a mao uma demanda marcada: sem esta marca, a regra do tema
+           (`marcaDadosBiPorTema`) religava a flag na mesma gravacao. */
+        marca('dados_bi_desligado', !f.dados_bi && (m.dados_bi === true || m.dados_bi_desligado === true));
+      }
       var ex = extras(depois, m, f, c);
       if (ex) return ex;
     }

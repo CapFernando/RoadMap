@@ -25954,21 +25954,30 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
 
     // ── 8da228e: o tema de dados marca a flag Dados/BI ──────────────────
     const lAdm = (ADMIN.match(/const TEMA_DADOS_RE = .*;/) || [''])[0];
-    const lMarca = (ADMIN.match(/if \(m && temasDados\.has\(m\.tema_id\) && m\.dados_bi !== true\) \{ m\.dados_bi = true; m\.sales_ops = false; \}/) || [''])[0];
+    const lMarca = (ADMIN.match(/if \(m && temasDados\.has\(m\.tema_id\) && m\.dados_bi !== true && m\.dados_bi_desligado !== true\) \{ m\.dados_bi = true; m\.sales_ops = false; \}/) || [''])[0];
     ok(!!lAdm && !!lMarca, 'a regra de Dados/BI existe no admin para ser comparada');
     const temasD = ['BI', 'BI - Reports', 'Extração de dados', 'Banco de dados', 'Databricks - Planejamento', 'Data Bricks', 'AXCred - Jurídico', 'Cobrança', 'Biblioteca', 'AxBalance']
       .map((nome, k) => ({ id: 't' + k, nome }));
     const admDados = new Function('state', lAdm + '\nconst temasDados = new Set((state.temas || []).filter(t => t && TEMA_DADOS_RE.test(String(t.nome || ""))).map(t => t.id));\n' +
       'state.melhorias.forEach(m => { ' + lMarca + ' });\nreturn state;');
     let divD = [];
-    temasD.forEach(t => [undefined, false, true].forEach(db => [false, true].forEach(so => {
+    temasD.forEach(t => [undefined, false, true].forEach(db => [false, true].forEach(so => [undefined, true].forEach(off => {
       const m = { id: 'x', tema_id: t.id, dados_bi: db, sales_ops: so };
+      if (off) m.dados_bi_desligado = true;
       const a = admDados({ temas: temasD, melhorias: [Object.assign({}, m)] }).melhorias[0];
       const b = F.marcaDadosBiPorTema(Object.assign({}, m), temasD);
       const w = { temas: temasD, melhorias: [Object.assign({}, m)] }; WF.marcaDadosBiPorTema(w);
-      if (JSON.stringify(a) !== JSON.stringify(b) || JSON.stringify(b) !== JSON.stringify(w.melhorias[0])) divD.push(t.nome + '/' + db + '/' + so);
-    })));
-    ok(divD.length === 0, 'marcaDadosBiPorTema do app = a do admin = a do Worker, em ' + (temasD.length * 6) + ' casos', divD.slice(0, 5).join(', '));
+      if (JSON.stringify(a) !== JSON.stringify(b) || JSON.stringify(b) !== JSON.stringify(w.melhorias[0])) divD.push(t.nome + '/' + db + '/' + so + '/' + off);
+    }))));
+    ok(divD.length === 0, 'marcaDadosBiPorTema do app = a do admin = a do Worker, em ' + (temasD.length * 12) + ' casos', divD.slice(0, 5).join(', '));
+    // 09/12/2026: "nao esta sendo possivel editar uma task desmarcando a flag Dados/BI"
+    const mBIon = Object.assign({}, mAntiga, { tema_id: 't0', dados_bi: true, sales_ops: false });
+    const fBI = { titulo: 'Antes', tipo: 'evolucao', tema_id: 't0' };
+    const dBI = F.edicao(mBIon, Object.assign({}, fBI, { dados_bi: false }), ctx('admin', { D: { feriados: [], sprints_fechadas: [], temas: temasD } }));
+    const rBI = dBI.ok && F.edicao(Object.assign({}, mBIon, dBI.patch), Object.assign({}, fBI, { dados_bi: true }), ctx('admin', { D: { feriados: [], sprints_fechadas: [], temas: temasD } }));
+    ok(dBI.ok && dBI.patch && dBI.patch.dados_bi === false && dBI.patch.dados_bi_desligado === true &&
+       rBI && rBI.ok && rBI.patch && rBI.patch.dados_bi === true && rBI.patch.dados_bi_desligado === false,
+       'desmarcar Dados/BI num tema de dados vale (e grava dados_bi_desligado); marcar de novo limpa', JSON.stringify([dBI.patch, rBI && rBI.patch]));
     ok(String(F.TEMA_DADOS_RE) === String(WF.TEMA_DADOS_RE), 'a expressao do tema de dados e a mesma do Worker', String(F.TEMA_DADOS_RE));
     const cBI = ctx('admin', { D: { feriados: [], sprints_fechadas: [], temas: temasD } });
     const nBI = F.nova(Object.assign({}, fb, { tema_id: 't1', impacto: 'baixo', urgencia: 'baixa', sales_ops: true }), cBI);
