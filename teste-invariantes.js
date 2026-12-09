@@ -31395,6 +31395,20 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        rotaJ.indexOf('body.por') < 0 && rotaJ.indexOf('body.status') < 0,
        'entrega com git: o dev justifica, so a area de produto decide, e quem assina vem da sessao');
     ok(/'git-justificar':\s*\{ max: \d+/.test(W) && /'git-justificativa-decidir':\s*\{ max: \d+/.test(W), 'entrega com git: as rotas da justificativa tem freio');
+    /* 09/12/2026: aprovar/justificar mostrava `"is at X but expected Y"` quando
+       outra tela gravava a base entre a leitura e o PUT — e so passava no
+       segundo clique. A rota rele e reaplica no conflito de `sha`. */
+    const CS = new Function(corpoDeFuncao(W, 'function conflitoDeSha(status, texto) {') + '; return conflitoDeSha;')();
+    ok(CS(409, '') && CS(422, '{"message":"is at e3403934 but expected 30e0a0c5"}') &&
+       CS(500, 'data/melhorias.json does not match 30e0a0c5') &&
+       !CS(500, 'Internal error') && !CS(401, 'Bad credentials') && !CS(422, 'Invalid request'),
+       'conflito de sha: reconhece o 409 e as duas mensagens do GitHub, e so elas');
+    const iLaco = rotaJ.indexOf('for (let tentJ = 0; ; tentJ++) {'), iLe = rotaJ.indexOf("const metaJ = await gh('contents/'");
+    const iCont = rotaJ.search(/if \(conflitoDeSha\(putJ\.status, t\) && tentJ < GRAVA_TENTATIVAS - 1\) continue;/);
+    const i502 = rotaJ.indexOf("return json({ error: 'Falha ao salvar'");
+    ok(iLaco > 0 && iLe > iLaco && iCont > iLe && i502 > iCont && /const GRAVA_TENTATIVAS = [2-5];/.test(W),
+       'justificativa sem git: no conflito de sha a rota rele a base (dentro do laco) e grava de novo antes de devolver a falha',
+       [iLaco, iLe, iCont, i502].join(','));
     ok(G.TRAVA_GIT_ORG === 'audaxcapitalsa' && !/GH_ORG_TOKEN\s*[:=]\s*['"][^'"]+['"]/.test(W),
        'entrega com git: procura na organizacao da Audax, e o token vem so do secret');
     const ITEM = fs.readFileSync('axis-tela-item.js', 'utf8'), ACO = fs.readFileSync('axis-acoes.js', 'utf8');
