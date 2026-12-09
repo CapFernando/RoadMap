@@ -43,8 +43,13 @@ database_id = "03dd80b0-ea64-4042-bc23-6e7ee438b7cc"
 # com a variavel ESPELHO_D1=1 — sem ela, acorda e volta, sem custo.
 # Para ligar o espelho: `wrangler secret put ESPELHO_D1` (valor 1) ou a
 # variavel no painel do Worker. Desligar e apagar a variavel: volta na hora.
+#
+# Rodada da esteira do product-gate, de 15 em 15 minutos, das 11h as 22h45 UTC
+# (8h as 19h45 em Brasilia), de segunda a sexta. O cron do GitHub Actions nao
+# cumpria o horario. Tem de ser IGUAL ao `ESTEIRA_CRON` do worker.js: e por ele
+# que o `scheduled` separa os dois. Desligar: apagar ESTEIRA_DISPARO.
 [triggers]
-crons = ["0 9 * * *"]
+crons = ["0 9 * * *", "*/15 11-22 * * MON-FRI"]
 
 # Repositorio DO DADO. O repo do site e publico (GitHub Pages) e servia
 # data/melhorias.json como arquivo estatico: qualquer pessoa com a URL lia a base

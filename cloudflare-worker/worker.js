@@ -5267,8 +5267,20 @@ async function dashSituacao(db) {
  * LIGADO POR `ESTEIRA_DISPARO=1` ([vars]). O token e `ESTEIRA_TOKEN` (secret,
  * com permissao de Contents: write no product-gate) e, sem ele, o `GH_TOKEN`.
  * Falha no disparo nao volta para a tela: a base ja foi gravada, e o
- * agendamento cobre. O repositorio vem de `ESTEIRA_REPO`. */
+ * agendamento cobre. O repositorio vem de `ESTEIRA_REPO`.
+ *
+ * E O AGENDAMENTO PASSOU PARA CA (09/12/2026). "Mais uma vez nao gerou para as
+ * demandas alocadas la": AX-1788 a AX-1798, AX-2306 e AX-2307 entraram em
+ * requisitos as 13h40 UTC e nenhuma rodada veio. De 04/12 a 09/12 o GitHub
+ * disparou 6 das ~240 rodadas do cron dele, quase todas de madrugada. A reserva
+ * nao reservava. Agora o cron do Worker (`ESTEIRA_CRON`, no wrangler.toml) manda
+ * a rodada de 15 em 15 minutos em horario comercial, pelo mesmo dispatch. Nao le
+ * a base (o teto de CPU do plano Free): so dispara, e o product-gate decide o que
+ * ha para fazer. Com uma rodada rodando, o GitHub guarda uma so pendente.
+ * O cron do GitHub continua no workflow, sem atrapalhar. */
 const ESTEIRA_ETAPAS = ['levantar_req', 'validacao_area', 'validacao'];
+/** O cron do wrangler.toml que dispara a esteira (UTC: 08h as 19h45 de Brasilia). */
+const ESTEIRA_CRON = '*/15 11-22 * * MON-FRI';
 const ESTEIRA_REPO_PADRAO = 'CapFernando/product-gate';
 
 function esteiraToken(env) {
@@ -5354,9 +5366,20 @@ export default {
     return resp;
   },
 
-  /* A COMPARACAO DIARIA (wrangler.toml, [triggers] crons). Desligada junto com
-     o espelho: sem ESPELHO_D1=1 o cron acorda e volta. */
+  /* DOIS CRONS (wrangler.toml, [triggers] crons), separados por `event.cron`:
+     - o da esteira (`ESTEIRA_CRON`) manda a rodada do product-gate;
+     - o diario faz a comparacao do espelho, desligada junto com ele: sem
+       ESPELHO_D1=1 acorda e volta. */
   async scheduled(event, env, ctx) {
+    if (event && event.cron === ESTEIRA_CRON) {
+      if (!esteiraLigada(env)) return;
+      const t0 = Date.now();
+      const tarefa = esteiraDispara(env, [])
+        .then(st => console.log(JSON.stringify({ acao: 'esteira-disparo', ok: true, origem: 'cron', ms: Date.now() - t0, status: st })))
+        .catch(e => console.log(JSON.stringify({ acao: 'esteira-disparo', ok: false, origem: 'cron', ms: Date.now() - t0, motivo: String((e && e.message) || e) })));
+      if (ctx && ctx.waitUntil) ctx.waitUntil(tarefa); else await tarefa;
+      return;
+    }
     if (!espelhoLigado(env) || !env.POKER_DB) return;
     const tarefa = espelhoCompara(env, ghCliente(env), 'cron')
       .catch(e => console.log(JSON.stringify({ acao: 'espelho-comparar', ok: false, origem: 'cron', motivo: String((e && e.message) || e) })));
