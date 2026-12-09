@@ -2114,15 +2114,20 @@ function tiraInicioDoBacklog(data) {
  * outros temas (Encargos, Negativacao), e essas nao sao BI. O nome do tema
  * decide, e nao uma lista de ids, para um tema de dados novo ("BI - ...")
  * entrar sozinho. Dados/BI e Sales Ops sao exclusivos (`demanda-nova`), entao
- * marcar um desliga o outro. So LIGA: tirar a flag de tema de dados nao e
- * possivel, e demanda de outro tema com a flag marcada a mao fica como esta. */
+ * marcar um desliga o outro. So LIGA, e demanda de outro tema com a flag
+ * marcada a mao fica como esta.
+ *
+ * DESMARCAR A MAO VALE (09/12/2026): "nao esta sendo possivel editar uma task
+ * desmarcando a flag Dados/BI". A regra religava a flag a cada gravacao. Quem
+ * desmarca numa demanda marcada grava `dados_bi_desligado: true` (admin e
+ * Axis), e a regra pula essa demanda; marcar de novo limpa o campo. */
 const TEMA_DADOS_RE = /^\s*(BI\b|Data\s?bricks|Extra[cç][aã]o de dados|Banco de dados)/i;
 function marcaDadosBiPorTema(data) {
   if (!data || !Array.isArray(data.melhorias) || !Array.isArray(data.temas)) return 0;
   const dados = new Set(data.temas.filter(t => t && TEMA_DADOS_RE.test(String(t.nome || ''))).map(t => t.id));
   let n = 0;
   for (const m of data.melhorias) {
-    if (m && dados.has(m.tema_id) && m.dados_bi !== true) {
+    if (m && dados.has(m.tema_id) && m.dados_bi !== true && m.dados_bi_desligado !== true) {
       m.dados_bi = true;
       m.sales_ops = false;
       n += 1;

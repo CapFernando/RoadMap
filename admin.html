@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="6a44c06cb2">
+<html lang="pt-BR" data-build="5db6440ba1">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -4034,11 +4034,12 @@ async function publicaAgora(tentativa = 1, redes = 0) {
       if (m && m.status_planejamento === 'backlog' && String(m.inicio || '').trim()) m.inicio = '';
     });
     /* TEMA DE DADOS LEVA A FLAG DADOS/BI — a mesma regra do Worker
-       (`marcaDadosBiPorTema`): o nome do tema decide, e a flag so liga. */
+       (`marcaDadosBiPorTema`): o nome do tema decide, e a flag so liga —
+       menos onde alguem desmarcou a mao (`dados_bi_desligado`). */
     const TEMA_DADOS_RE = /^\s*(BI\b|Data\s?bricks|Extra[cç][aã]o de dados|Banco de dados)/i;
     const temasDados = new Set((state.temas || []).filter(t => t && TEMA_DADOS_RE.test(String(t.nome || ''))).map(t => t.id));
     state.melhorias.forEach(m => {
-      if (m && temasDados.has(m.tema_id) && m.dados_bi !== true) { m.dados_bi = true; m.sales_ops = false; }
+      if (m && temasDados.has(m.tema_id) && m.dados_bi !== true && m.dados_bi_desligado !== true) { m.dados_bi = true; m.sales_ops = false; }
     });
     // `devs_perfil` funde por CHAVE, e nao por substituicao: o Planejamento tambem
     // edita esse mapa, e trocar o objeto inteiro faria a marcacao de quem publicou
@@ -15188,6 +15189,11 @@ async function saveMelhoria() {
     // Na lista fechada pelo mesmo motivo de todos os outros: fora dela, salvar
     // pela aba Dados APAGARIA a marca do time de Dados em toda demanda.
     dados_bi:            document.getElementById('m-dados-bi').checked,
+    /* DESMARCOU A MAO uma demanda marcada (ou ja desmarcada antes): a regra do
+       tema de dados (`marcaDadosBiPorTema`, aqui e no Worker) pula essa demanda.
+       Sem esta marca, a flag voltava sozinha na mesma gravacao. */
+    dados_bi_desligado:  !document.getElementById('m-dados-bi').checked &&
+                         (existing.dados_bi === true || existing.dados_bi_desligado === true),
     // Mesma razao: a marca de Sales Ops separa a conta da sprint (`SPRINTPO.trilhaDe`).
     sales_ops:           document.getElementById('m-sales-ops').checked,
     /* A MARCA DE PRIORITARIA NASCE NO INICIO DA SPRINT (`SPRINTPO.iniciar`), e
