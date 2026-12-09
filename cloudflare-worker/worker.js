@@ -2121,6 +2121,14 @@ function tiraInicioDoBacklog(data) {
  * desmarcando a flag Dados/BI". A regra religava a flag a cada gravacao. Quem
  * desmarca numa demanda marcada grava `dados_bi_desligado: true` (admin e
  * Axis), e a regra pula essa demanda; marcar de novo limpa o campo. */
+/* O GITHUB RECUSOU A GRAVACAO PORQUE A BASE MUDOU DEPOIS DA LEITURA (`sha`
+ * desatualizado): 409 com "does not match" ou "is at X but expected Y". E o
+ * unico caso em que reler e gravar de novo resolve; qualquer outra falha sobe. */
+const GRAVA_TENTATIVAS = 3;
+function conflitoDeSha(status, texto) {
+  return status === 409 || /does not match|but expected/i.test(String(texto || ''));
+}
+
 const TEMA_DADOS_RE = /^\s*(BI\b|Data\s?bricks|Extra[cç][aã]o de dados|Banco de dados)/i;
 function marcaDadosBiPorTema(data) {
   if (!data || !Array.isArray(data.melhorias) || !Array.isArray(data.temas)) return 0;
@@ -7652,60 +7660,70 @@ async function rotear(request, env, _histFila) {
       if (decidirJ && decisaoJ === 'recusar' && !textoJ) {
         return json({ error: 'motivo', detail: 'Diga o motivo da recusa: é o que o dev lê.' }, 400, headers);
       }
-      const metaJ = await gh('contents/' + FILE_PATH + '?t=' + Date.now());
-      if (!metaJ.ok) return json({ error: 'Falha ao ler dados' }, 502, headers);
-      const fileJ = await metaJ.json();
-      const rawJ = await gh('contents/' + FILE_PATH + '?raw=' + Date.now(),
-        { headers: { Accept: 'application/vnd.github.raw' } });
-      if (!rawJ.ok) return json({ error: 'Falha ao ler dados' }, 502, headers);
-      const atualJ = JSON.parse(await rawJ.text());
-      const baseJ = JSON.parse(JSON.stringify(atualJ));
-      const codJ = String(body.codigo || '').trim().toUpperCase();
-      const alvoJ = (atualJ.melhorias || []).find(x => x && ((body.id && x.id === body.id) ||
-                                                             (codJ && String(x.codigo || '').toUpperCase() === codJ)));
-      if (!alvoJ) return json({ error: 'nao_encontrada' }, 404, headers);
-      const jAtual = alvoJ.git_justificativa && typeof alvoJ.git_justificativa === 'object' ? alvoJ.git_justificativa : null;
-      const hojeJ = hojeBR();
-      if (!decidirJ) {
-        if (jAtual && jAtual.status === 'aprovada') {
-          return json({ error: 'ja_aprovada', detail: 'A justificativa desta demanda já foi aprovada pela área de produto.' }, 409, headers);
+      /* RELE E REAPLICA QUANDO OUTRA TELA GRAVOU NO MEIO (09/12/2026).
+         A base inteira e um arquivo so, e o PUT leva o `sha` lido no comeco.
+         Se outra gravacao entrou entre a leitura e o PUT, o GitHub recusa
+         ("is at X but expected Y") e a tela mostrava esse texto cru — aprovar
+         ou justificar so passava no segundo clique. Agora a rota rele a base,
+         confere tudo de novo (a justificativa pode ter sido decidida por outra
+         pessoa nesse meio-tempo) e grava. */
+      for (let tentJ = 0; ; tentJ++) {
+        const metaJ = await gh('contents/' + FILE_PATH + '?t=' + Date.now());
+        if (!metaJ.ok) return json({ error: 'Falha ao ler dados' }, 502, headers);
+        const fileJ = await metaJ.json();
+        const rawJ = await gh('contents/' + FILE_PATH + '?raw=' + Date.now(),
+          { headers: { Accept: 'application/vnd.github.raw' } });
+        if (!rawJ.ok) return json({ error: 'Falha ao ler dados' }, 502, headers);
+        const atualJ = JSON.parse(await rawJ.text());
+        const baseJ = JSON.parse(JSON.stringify(atualJ));
+        const codJ = String(body.codigo || '').trim().toUpperCase();
+        const alvoJ = (atualJ.melhorias || []).find(x => x && ((body.id && x.id === body.id) ||
+                                                               (codJ && String(x.codigo || '').toUpperCase() === codJ)));
+        if (!alvoJ) return json({ error: 'nao_encontrada' }, 404, headers);
+        const jAtual = alvoJ.git_justificativa && typeof alvoJ.git_justificativa === 'object' ? alvoJ.git_justificativa : null;
+        const hojeJ = hojeBR();
+        if (!decidirJ) {
+          if (jAtual && jAtual.status === 'aprovada') {
+            return json({ error: 'ja_aprovada', detail: 'A justificativa desta demanda já foi aprovada pela área de produto.' }, 409, headers);
+          }
+          const histJ = (jAtual && Array.isArray(jAtual.anteriores) ? jAtual.anteriores : [])
+            .concat(jAtual && jAtual.texto ? [{ texto: jAtual.texto, por: jAtual.por, em: jAtual.em, status: jAtual.status,
+                                                 decidido_por: jAtual.decidido_por || '', motivo: jAtual.motivo || '' }] : [])
+            .slice(-10);
+          alvoJ.git_justificativa = { status: 'pendente', texto: textoJ, por: quemJ, em: hojeJ,
+                                      decidido_por: '', decidido_em: '', motivo: '', anteriores: histJ };
+        } else {
+          if (!jAtual || jAtual.status !== 'pendente') {
+            return json({ error: 'sem_justificativa_pendente', detail: 'Não há justificativa esperando decisão nesta demanda.' }, 409, headers);
+          }
+          jAtual.status = decisaoJ === 'aprovar' ? 'aprovada' : 'recusada';
+          jAtual.decidido_por = quemJ; jAtual.decidido_em = hojeJ; jAtual.motivo = textoJ;
+          if (jAtual.status === 'aprovada') delete alvoJ.git_pendencia;
         }
-        const histJ = (jAtual && Array.isArray(jAtual.anteriores) ? jAtual.anteriores : [])
-          .concat(jAtual && jAtual.texto ? [{ texto: jAtual.texto, por: jAtual.por, em: jAtual.em, status: jAtual.status,
-                                               decidido_por: jAtual.decidido_por || '', motivo: jAtual.motivo || '' }] : [])
-          .slice(-10);
-        alvoJ.git_justificativa = { status: 'pendente', texto: textoJ, por: quemJ, em: hojeJ,
-                                    decidido_por: '', decidido_em: '', motivo: '', anteriores: histJ };
-      } else {
-        if (!jAtual || jAtual.status !== 'pendente') {
-          return json({ error: 'sem_justificativa_pendente', detail: 'Não há justificativa esperando decisão nesta demanda.' }, 409, headers);
+        normalizaEstados(atualJ);
+        registraHistorico(atualJ, baseJ, quemJ, 'api');
+        atribuiCodigos(atualJ);
+        corrigeProjetoInvalido(atualJ);
+        await conferirGitDasVencidas(env, atualJ);
+        promoveAreaVencida(atualJ);   // 5 dias uteis na area: segue para o PM/PO (toda gravacao)
+        carimbaCasoDeUso(atualJ);   // entrou em Em aprovacao de requisitos: abre o caso de uso
+        tiraInicioDoBacklog(atualJ);   // voltou ao Backlog: sem data de inicio
+        marcaDadosBiPorTema(atualJ);   // tema de dados: flag Dados/BI
+        atualJ.atualizado_em = new Date().toISOString();
+        const msgJ = 'chore: ' + (alvoJ.codigo || alvoJ.id) + (decidirJ
+          ? ' justificativa sem codigo no git ' + (decisaoJ === 'aprovar' ? 'aprovada' : 'recusada') + ' por ' + quemJ
+          : ' justificativa sem codigo no git registrada por ' + quemJ);
+        const putJ = await gh('contents/' + FILE_PATH, {
+          method: 'PUT',
+          body: JSON.stringify({ message: msgJ, content: toB64(textoDaBase(atualJ)), sha: fileJ.sha }),
+        });
+        if (!putJ.ok) {
+          const t = await putJ.text();
+          if (conflitoDeSha(putJ.status, t) && tentJ < GRAVA_TENTATIVAS - 1) continue;   // outra tela gravou: rele e reaplica
+          return json({ error: 'Falha ao salvar', detail: t.slice(0, 200) }, 502, headers);
         }
-        jAtual.status = decisaoJ === 'aprovar' ? 'aprovada' : 'recusada';
-        jAtual.decidido_por = quemJ; jAtual.decidido_em = hojeJ; jAtual.motivo = textoJ;
-        if (jAtual.status === 'aprovada') delete alvoJ.git_pendencia;
+        return json({ ok: true, codigo: alvoJ.codigo || '', git_justificativa: alvoJ.git_justificativa }, 200, headers);
       }
-      normalizaEstados(atualJ);
-      registraHistorico(atualJ, baseJ, quemJ, 'api');
-      atribuiCodigos(atualJ);
-      corrigeProjetoInvalido(atualJ);
-      await conferirGitDasVencidas(env, atualJ);
-      promoveAreaVencida(atualJ);   // 5 dias uteis na area: segue para o PM/PO (toda gravacao)
-      carimbaCasoDeUso(atualJ);   // entrou em Em aprovacao de requisitos: abre o caso de uso
-      tiraInicioDoBacklog(atualJ);   // voltou ao Backlog: sem data de inicio
-      marcaDadosBiPorTema(atualJ);   // tema de dados: flag Dados/BI
-      atualJ.atualizado_em = new Date().toISOString();
-      const msgJ = 'chore: ' + (alvoJ.codigo || alvoJ.id) + (decidirJ
-        ? ' justificativa sem codigo no git ' + (decisaoJ === 'aprovar' ? 'aprovada' : 'recusada') + ' por ' + quemJ
-        : ' justificativa sem codigo no git registrada por ' + quemJ);
-      const putJ = await gh('contents/' + FILE_PATH, {
-        method: 'PUT',
-        body: JSON.stringify({ message: msgJ, content: toB64(textoDaBase(atualJ)), sha: fileJ.sha }),
-      });
-      if (!putJ.ok) {
-        const t = await putJ.text();
-        return json({ error: 'Falha ao salvar', detail: t.slice(0, 200) }, 502, headers);
-      }
-      return json({ ok: true, codigo: alvoJ.codigo || '', git_justificativa: alvoJ.git_justificativa }, 200, headers);
     }
 
     /* ─── A SUBIDA PARA PRODUCAO, EM LOTE ────────────────────────────────────
