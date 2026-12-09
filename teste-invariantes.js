@@ -30901,7 +30901,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const LPI = +((W.match(/const ESPELHO_LINHAS_POR_INSERT = (\d+);/) || [])[1]), MAX = +((W.match(/const ESPELHO_MAX_LINHAS = (\d+);/) || [])[1]);
     ok(LPI * 5 <= 100 && Math.ceil(MAX / LPI) + 1 + 2 <= 40, 'cada INSERT cabe nos 100 parametros do D1 e a chamada fica longe das 50 consultas do plano Free', LPI + ' por insert, ' + MAX + ' por chamada');
     const WT = fs.readFileSync('cloudflare-worker/wrangler.toml', 'utf8');
-    ok(/\[triggers\]\s*\ncrons = \["0 9 \* \* \*"\]/.test(WT), 'o wrangler.toml declara o cron diario');
+    ok(/\[triggers\]\s*\ncrons = \["0 9 \* \* \*"(, "[^"]+")*\]/.test(WT), 'o wrangler.toml declara o cron diario');
     const fQ = corpo(W, "if (body.action === 'quem-sou') {") || '';
     ok(fQ.includes('espelhoLigado(env) && env.POKER_DB && ident.usuario && ident.usuario.area_produto'), 'a diferenca so vai no quem-sou da area de produto, com o espelho ligado');
     const fE = corpo(W, "if (body.action === 'espelho-d1') {") || '';
@@ -31129,6 +31129,27 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const TOMLe = fs.readFileSync('cloudflare-worker/wrangler.toml', 'utf8');
     ok(/ESTEIRA_DISPARO = "1"/.test(TOMLe) && !/ESTEIRA_TOKEN\s*=/.test(TOMLe),
        'esteira: ligada no wrangler.toml, e o token fica fora dele (secret)');
+    /* O AGENDAMENTO E DO WORKER (09/12/2026): o cron do GitHub disparou 6 de ~240 rodadas. */
+    const cronW = (W.match(/const ESTEIRA_CRON = '([^']+)';/) || [])[1] || '';
+    const cronsT = ((TOMLe.match(/^crons = \[([^\]]*)\]/m) || [])[1] || '').split(',').map(s => s.trim().replace(/^"|"$/g, ''));
+    ok(cronW === '*/15 11-22 * * MON-FRI' && cronsT.indexOf(cronW) >= 0 && cronsT.indexOf('0 9 * * *') >= 0,
+       'esteira: o cron de 15 em 15 min em horario comercial esta no wrangler.toml, igual ao ESTEIRA_CRON, e o do espelho continua',
+       JSON.stringify({ cronW, cronsT }));
+    pendentes.push((async () => {
+      const ini2 = W.indexOf('export default {');
+      const fim2 = W.indexOf('async function rotear(');
+      const chamadas = [];
+      const env0 = { ESTEIRA_DISPARO: '1', ESTEIRA_TOKEN: 'tk' };
+      const mod = new Function('esteiraLigada', 'esteiraDispara', 'espelhoLigado', 'espelhoCompara', 'ghCliente', 'ESTEIRA_CRON',
+        W.slice(ini2, fim2).replace('export default', 'return'))(
+        E.esteiraLigada, async (env, cods) => { chamadas.push(['esteira', cods.length]); return 204; },
+        () => { chamadas.push(['espelho-ligado']); return false; }, async () => { chamadas.push(['espelho']); }, () => null, cronW);
+      await mod.scheduled({ cron: cronW }, env0, null);
+      await mod.scheduled({ cron: cronW }, { ESTEIRA_DISPARO: '' , ESTEIRA_TOKEN: 'tk' }, null);
+      await mod.scheduled({ cron: '0 9 * * *' }, env0, null);
+      ok(JSON.stringify(chamadas) === JSON.stringify([['esteira', 0], ['espelho-ligado']]),
+         'esteira: o cron dela dispara a rodada (desligada, nao), e o cron diario segue so para o espelho', JSON.stringify(chamadas));
+    })().catch((e) => ok(false, 'esteira: cron do Worker', e.message)));
   }
 
   /* ═══ AVISO AO DASH DA SPRINT (fila no D1; o n8n consulta) ═══════════════ */
@@ -31223,7 +31244,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        'aviso ao dash: a consulta do n8n confere o token do cabecalho ANTES de ler a fila');
     ok(/'dash-movimento':\s*\{ max: \d+, janela: \d+ \}/.test(W), 'aviso ao dash: a consulta do n8n tem freio');
     const TOML = fs.readFileSync('cloudflare-worker/wrangler.toml', 'utf8');
-    ok(/crons = \["0 9 \* \* \*"\]/.test(TOML), 'aviso ao dash: nao ha cron novo — quem busca e o n8n');
+    // Os crons sao so o do espelho e o da esteira (09/12/2026): nenhum do dash.
+    ok(/crons = \["0 9 \* \* \*", "\*\/15 11-22 \* \* MON-FRI"\]/.test(TOML), 'aviso ao dash: nao ha cron novo — quem busca e o n8n');
   }
 
   /* ═══ A ENTREGA SO COM O CODIGO NO GIT (07/12/2026) ═══ */
