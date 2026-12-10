@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="ab365c40f1">
+<html lang="pt-BR" data-build="dae385c53a">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -5002,9 +5002,12 @@ function hasBlockingDep(id) {
   return VINCULO.abertos(state.melhorias, id).length > 0;
 }
 
-// Bloqueia avanço (deploy/concluido) se há dep aberta
+// Bloqueia avanço ALEM da area (Validacao PM/PO e Concluido) se há dep aberta.
+/* 10/12/2026: "Mesmo tendo dependencia, tenho que conseguir movimentar para
+   validacao da area, so nao posso avancar caso nao seja tratado tudo." A area
+   valida o que ja foi feito; quem nao anda e a ida ao PM/PO e a conclusao. */
 function checkDepBlock(id, targetColKey) {
-  if (['planejado','em_andamento','atrasado','validacao'].includes(targetColKey)) return false;
+  if (!['validacao','concluido'].includes(targetColKey)) return false;
   return hasBlockingDep(id);
 }
 

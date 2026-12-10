@@ -822,6 +822,10 @@ const vinFilhos = (lista, id) => {
   return (lista || []).filter(m => vinVivo(m) && String((m || {}).parent_id || '') === alvo);
 };
 
+// As dependencias que ainda seguram a principal — copia de `VINCULO.abertos` (vinculo.js).
+const vinAbertos = (lista, id) => vinFilhos(lista, id)
+  .filter(f => vinBloqueia(f) && String(f.status_planejamento || '') !== 'concluido' && !vinNegada(f));
+
 const vinPai = (lista, m) => {
   const pid = String((m || {}).parent_id || '');
   if (!pid) return null;
@@ -2200,6 +2204,10 @@ function promoveAreaVencida(data, hoje) {
        antes da trava e subiram sozinhas, sem horas. Fica na area ate o dev
        lancar — e ai segue pela porta de sempre, que confere. */
     if (faltaHoras(m)) continue;
+    /* DEPENDENCIA ABERTA NAO SOBE PARA O PM/PO (10/12/2026): a area recebe o card
+       com dependencia, mas "so nao posso avancar caso nao seja tratado tudo".
+       A mesma regra do `checkDepBlock` (dev.html) e do `VINCULO.abertos`. */
+    if (vinAbertos(data.melhorias, m.id).length) continue;
     // O GitHub nao respondeu para esta (ver `conferirGitDasVencidas`): fica na area.
     if (m.__gitSegura) continue;
     m.status_planejamento = 'validacao';

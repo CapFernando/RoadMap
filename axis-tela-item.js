@@ -293,10 +293,10 @@
 
     if (window.VINCULO) {
       var abertos = VINCULO.abertos(lista(), m.id);
-      /* A DEPENDENCIA SO BARRA A AREA E A CONCLUSAO (`checkDepBlock`, dev.html;
-         a regra `entregar`): comecar e entregar ao PM/PO seguem. */
+      /* A DEPENDENCIA SO BARRA O PM/PO E A CONCLUSAO (`checkDepBlock`, dev.html;
+         a regra `entregar`, 10/12/2026): comecar e mandar a area seguem. */
       if (abertos.length) {
-        out.push({ cls: '', trava: ['validacao_area', 'concluido'].indexOf(prox) >= 0, html: 'Não vai à Validação da área nem conclui enquanto ' + (abertos.length === 1 ? 'esta dependência estiver aberta' : 'estas dependências estiverem abertas') + ': ' +
+        out.push({ cls: '', trava: ['validacao', 'concluido'].indexOf(prox) >= 0, html: 'Pode ir à Validação da área, mas não vai à Validação PM/PO nem conclui enquanto ' + (abertos.length === 1 ? 'esta dependência estiver aberta' : 'estas dependências estiverem abertas') + ': ' +
           abertos.map(function (f) {
             return '<a href="' + H.hrefItem(f) + '" class="mono">' + H.esc(f.codigo || f.titulo) + '</a> (' + H.esc(rotEtapa(H.colunaDe(f))) + ')';
           }).join(', ') + '.' });
@@ -609,7 +609,7 @@
       b.push(AC.botao('devolver', m, 'Devolver com motivo', 'btn perigo', { ico: 'undo' }));
       b.push(AC.botao('validar', m, 'Validar e fechar', 'btnp ok', { ico: 'check' }));
     } else if (ctx.papel === 'dev' && (col === 'em_andamento' || col === 'validacao_area')) {
-      // A trava e a da regra `entregar` (`saveStatus`): a dependencia so barra a area.
+      // A trava e a da regra `entregar` (`saveStatus`): a dependencia so barra o PM/PO.
       var pe = podeEntregar(m);
       b.push(AC.botao('entregar', m, col === 'em_andamento' ? 'Registrar entrega' : 'Enviar ao PM/PO', 'btnp',
         { ico: 'send', dados: { destino: tv.prox }, desligado: !pe.ok, descrito: pe.ok ? '' : 'it-trava', titulo: pe.ok ? '' : pe.motivo }));
