@@ -1092,13 +1092,20 @@
     pausa_aprovada: ['pause', 'var(--ok-t)', function (c) { return 'Pausa aprovada em <b>' + c + '</b>'; }],
     pausa_recusada: ['ban', 'var(--dg-t)', function (c) { return 'Pausa recusada em <b>' + c + '</b>: leia o motivo'; }],
     grill: ['flame', 'var(--wn-t)', function (c) { return '<b>' + c + '</b> pede o seu parecer (Grill)'; }],
-    terceiro: ['alert', 'var(--dg-t)', function (c) { return 'O retorno do terceiro venceu em <b>' + c + '</b>: hora de cobrar'; }]
+    terceiro: ['alert', 'var(--dg-t)', function (c) { return 'O retorno do terceiro venceu em <b>' + c + '</b>: hora de cobrar'; }],
+    // Do time de produto (`avisosDoProduto`): o PM/PO decide no card.
+    pausa_pedida: ['pause', 'var(--wn-t)', function (c, q) { return (q ? esc(q) + ' pediu' : 'Pedido de') + ' pausa em <b>' + c + '</b>: aprove ou recuse'; }],
+    justificativa_git: ['info', 'var(--wn-t)', function (c, q) { return '<b>' + c + '</b>: entrega sem código no git' + (q ? ', justificada por ' + esc(q) : '') + ' — aprove ou recuse'; }]
   };
   function avisosAbertos() {
     var AC = raiz.AXIS_ACOES;
     if (!AC || !AC.avisosDoDev || APP.papel === 'consulta' || !APP.token) return [];
     var lidos = APP.lidos || {};
-    return AC.avisosDoDev(visiveis(), AC.contexto(), hoje()).filter(function (a) { return !lidos[a.chave]; }).slice(0, 12);
+    var ctx = AC.contexto();
+    var produto = AC.avisosDoProduto ? AC.avisosDoProduto(visiveis(), ctx) : [];
+    var dev = AC.avisosDoDev(visiveis(), ctx, hoje());
+    // Os do produto primeiro: esperam uma decisao, e o corte de 12 nao os esconde.
+    return produto.concat(dev).filter(function (a) { return !lidos[a.chave]; }).slice(0, 12);
   }
   function carregarLidos() {
     return api('avisos-lidos', { op: 'listar' }).then(function (j) {
@@ -1128,7 +1135,7 @@
   function notificacoes() {
     var lista = avisosAbertos().map(function (a) {
       var t = AVISO_TXT[a.tipo] || ['bell', 'var(--tx2)', function (c) { return c; }];
-      return { ico: t[0], cor: t[1], txt: t[2](esc(a.codigo || a.titulo || 'Demanda')), href: '#item/' + encodeURIComponent(a.codigo || a.id), aviso: a.chave };
+      return { ico: t[0], cor: t[1], txt: t[2](esc(a.codigo || a.titulo || 'Demanda'), a.quem || ''), href: '#item/' + encodeURIComponent(a.codigo || a.id), aviso: a.chave };
     });
     var vs = visiveis();
     if (APP.papel === 'admin') {

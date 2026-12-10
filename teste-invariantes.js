@@ -26753,6 +26753,33 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
            /carregarLidos\(\);/.test(AA) && !/plural\(dev\.length, 'demanda devolvida'/.test(AA),
            'o sino mostra so os nao lidos, marca no clique, carrega os lidos ao abrir, e a linha agregada de devolvidas saiu (virou aviso por evento)');
       }
+      /* OS AVISOS DO PRODUTO NO SINO (10/12/2026): o canal dos avisos ao time de
+         produto e o sino do Axis, so para o PM/PO, e o aviso some com a decisao. */
+      {
+        const ACp = require('./axis-acoes.js');
+        const Rp = { DEVNOME: require('./dev-nome.js'), PAUSA: require('./pausa.js') };
+        const po = { R: Rp, quem: 'Fernando Nascimento', nomes: ['Fernando Nascimento'], dono: true };
+        const Mp = (id, o) => Object.assign({ id, codigo: 'AX-' + id, titulo: 'T', dev: 'Ana', status_planejamento: 'em_andamento' }, o);
+        const base = [
+          Mp('1', { pausa_pedido: { em: '2026-12-09', por: 'Ana', motivo: 'esperando o banco' } }),
+          Mp('2', { git_justificativa: { status: 'pendente', texto: 'ajuste so de configuracao', por: 'Bia', em: '2026-12-10' } }),
+          Mp('3', { git_justificativa: { status: 'aprovada', texto: 'x', por: 'Bia', em: '2026-12-01' } }),
+          Mp('4', { pausa_pedido: { em: '2026-12-08', por: 'Fernando Nascimento', motivo: 'eu mesmo' } }),
+          Mp('5', { pausa_pedido: { em: '2026-12-08', por: 'Caio', motivo: 'm' }, oculto: true }) ];
+        const av = ACp.avisosDoProduto(base, po);
+        ok(av.map((x) => x.tipo + ':' + x.id).join() === 'justificativa_git:2,pausa_pedida:1' && av[1].quem === 'Ana',
+           'avisosDoProduto: pausa pedida e justificativa pendente viram aviso (mais novo primeiro); decidida, oculta e o que o proprio PO pediu, nao');
+        ok(!ACp.avisosDoProduto(base, Object.assign({}, po, { dono: false })).length,
+           'so quem decide (dono da sprint, o PM/PO) recebe os avisos do produto');
+        const novo = base.map((m) => (m.id === '1' ? Object.assign({}, m, { pausa_pedido: { em: '2026-12-10', por: 'Ana', motivo: 'outro' } }) : m));
+        ok(ACp.avisosDoProduto(novo, po).find((x) => x.id === '1').chave !== av.find((x) => x.id === '1').chave &&
+           av.every((x) => x.chave.indexOf(x.tipo + ':' + x.id + ':') === 0),
+           'a chave e estavel (tipo:id:carimbo), e um pedido novo e outro aviso mesmo com o anterior lido');
+        const AP = lerTela('axis-app.js'), CF = lerTela('axis-tela-configuracoes.js');
+        ok(/AC\.avisosDoProduto \? AC\.avisosDoProduto\(visiveis\(\), ctx\) : \[\]/.test(AP) && /produto\.concat\(dev\)/.test(AP) &&
+           /pausa_pedida: \['pause'/.test(AP) && /justificativa_git: \['info'/.test(AP) && /data-avs="sino"/.test(CF),
+           'o sino junta os avisos do produto aos do dev, com texto proprio, e Configuracoes diz que o canal em uso e o sino');
+      }
       /* A PAUSA POR TERCEIRO ABRE E FECHA O ACOMPANHAMENTO (PRD RF-18 e RF-19, tarefa 7.0). */
       {
         const WP = lerTela('cloudflare-worker/worker.js');
