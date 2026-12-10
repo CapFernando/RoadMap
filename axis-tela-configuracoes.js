@@ -257,7 +257,8 @@
       // A secao e uma tela propria (axis-tela-api.js): o item leva ate ela.
       { id: 'api', rotulo: 'API e integrações', real: true, href: '#api' },
       { id: 'widget', rotulo: 'Widget', real: false },
-      { id: 'espelho', rotulo: 'Base no banco (D1)', real: true }
+      { id: 'espelho', rotulo: 'Base no banco (D1)', real: true },
+      { id: 'avisos', rotulo: 'Avisos (mensageria)', real: true }
     ] },
     { grp: 'APRESENTAÇÃO', itens: [
       { id: 'tv', rotulo: 'TV da sprint', real: true }
@@ -1938,6 +1939,137 @@
   };
 
   // ════════════════════════════════════════════════════════════════════════
+  // AVISOS AO TIME DE PRODUTO (mensageria da v2, 10/12/2026)
+  // ════════════════════════════════════════════════════════════════════════
+  /* Pedido de pausa, justificativa do git e chegada na Validação PM/PO viram
+     mensagem pelo módulo `notification` do com.audax. A configuração mora no
+     D1 do Worker (rota `avisos-config`, só admin): a base é gravada inteira
+     pelo Painel Dev, e quem recebe o aviso não pode ser trocado por ali. */
+  var avs = { estado: null, log: null, erro: '', carregando: false };
+  var AVS_DESTINOS = [
+    ['GROUP', 'Grupo de WhatsApp', 'id do grupo (ex.: 120363…@g.us)'],
+    ['DIRECT', 'Pessoas (cadastro da v2)', 'ids das pessoas, separados por vírgula'],
+    ['DEPARTMENT', 'Departamento (cadastro da v2)', 'nome do departamento'],
+    ['PHONE', 'Um telefone (conta oficial)', 'telefone com DDD']
+  ];
+  function carregarAvisos(forcar) {
+    if (avs.carregando || (!forcar && avs.estado)) return;
+    avs.carregando = true; avs.erro = '';
+    Promise.all([H.api('avisos-config', { op: 'ler' }), H.api('avisos-log', {})]).then(function (r) {
+      avs.estado = r[0]; avs.log = r[1].linhas || [];
+    }).catch(function (e) {
+      avs.erro = e.status === 401 || e.status === 403 ? 'Só o admin configura os avisos.' : ((e.corpo && e.corpo.detail) || String(e.message || e));
+    }).then(function () { avs.carregando = false; pintarAvisos(); });
+  }
+  function pintarAvisos() {
+    var A = raiz.AXIS_APP;
+    if (!A || A.APP.rota.aba !== 'avisos') return;
+    var box = document.getElementById('cfg-avs');
+    if (box) box.innerHTML = corpoAvisos();
+  }
+  function avsCampoDestino(d) {
+    var t = d.type || 'GROUP';
+    return t === 'GROUP' ? d.group_id || '' : t === 'DIRECT' ? (d.ids || []).join(', ') : t === 'DEPARTMENT' ? d.department || '' : d.phone || '';
+  }
+  var AVS_SIT = { enviado: ['Enviado', 'var(--ok-t)'], falhou: ['Falhou', 'var(--dg-t)'], nao_enviado: ['Não enviado', 'var(--wn-t)'] };
+  function corpoAvisos() {
+    if (avs.erro) return '<section class="pn"><span class="note" style="color:var(--dg-t)">' + esc(avs.erro) + '</span></section>';
+    if (!avs.estado) return '<section class="pn"><span class="note">Carregando…</span></section>';
+    var s = avs.estado, c = s.config || {}, d = c.destino || {}, ev = c.eventos || {};
+    var falta = s.faltando || [];
+    var credencial = falta.length
+      ? '<div class="pn" style="border-color:var(--wn-t);gap:6px;display:flex;flex-direction:column"><b>Falta a credencial do Worker</b>' +
+        '<span class="note">Sem ' + falta.map(function (x) { return '<span class="mono">' + esc(x) + '</span>'; }).join(' e ') + ' nenhuma mensagem sai: cada aviso fica registrado como "não enviado". ' +
+        'O Worker entra na mensageria como o sistema <span class="mono">svc-roadmap</span> (papel <span class="mono">axcred/message-sender</span>), com uma chave própria — sem senha.</span></div>'
+      : '<span class="note">Credencial: <span class="mono">' + esc(s.cliente) + '</span> · envio por <span class="mono">' + esc(s.url) + '</span></span>';
+    var tipo = d.type || 'GROUP';
+    var dicaDest = (AVS_DESTINOS.filter(function (x) { return x[0] === tipo; })[0] || AVS_DESTINOS[0])[2];
+    var conta = c.channel_account_id ? 'conta' : 'sender';
+    var form = '<section class="pn avs-f" style="display:flex;flex-direction:column;gap:14px">' +
+      '<div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:10px"><h2 class="h2">Envio</h2>' +
+        '<label class="avs-sw"><input type="checkbox" id="avs-ligado"' + (c.ligado ? ' checked' : '') + '> Avisos ligados</label></div>' +
+      credencial +
+      '<div class="grid" style="grid-template-columns:1fr 1fr;gap:12px">' +
+        '<label>Canal de envio<select class="in" id="avs-conta-tipo">' +
+          '<option value="sender"' + (conta === 'sender' ? ' selected' : '') + '>Número de WhatsApp (apelido)</option>' +
+          '<option value="conta"' + (conta === 'conta' ? ' selected' : '') + '>Outra conta: Teams, e-mail, interna (id)</option></select></label>' +
+        '<label>' + (conta === 'sender' ? 'Apelido do número' : 'Id da conta de envio') +
+          '<input class="in" id="avs-conta" value="' + esc(conta === 'sender' ? c.sender || '' : c.channel_account_id || '') + '" placeholder="' + (conta === 'sender' ? 'produto' : '0198f0c0-…') + '"></label>' +
+        '<label>Quem recebe<select class="in" id="avs-dest-tipo">' + AVS_DESTINOS.map(function (x) {
+          return '<option value="' + x[0] + '"' + (x[0] === tipo ? ' selected' : '') + '>' + esc(x[1]) + '</option>'; }).join('') + '</select></label>' +
+        '<label>Destino<input class="in" id="avs-dest" value="' + esc(avsCampoDestino(d)) + '" placeholder="' + esc(dicaDest) + '"></label>' +
+      '</div>' +
+      '<div style="display:flex;flex-direction:column;gap:6px"><span class="lab">O QUE VIRA AVISO</span>' +
+        Object.keys(s.eventos || {}).map(function (k) {
+          return '<label class="avs-sw"><input type="checkbox" data-avs-ev="' + esc(k) + '"' + (ev[k] ? ' checked' : '') + '> ' + esc(s.eventos[k]) + '</label>';
+        }).join('') + '</div>' +
+      '<div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:10px"><span class="note">' +
+        (c.atualizado_em ? 'Alterado em ' + esc(H.dma(String(c.atualizado_em).slice(0, 10))) + (c.por ? ' por ' + esc(c.por) : '') : 'Ainda não configurado') + '</span>' +
+        '<span class="row" style="gap:8px"><button type="button" class="btn" data-cfg-acao="avisos-teste"' + (falta.length ? ' disabled title="Falta a credencial do Worker"' : '') + '>Enviar teste</button>' +
+        '<button type="button" class="btnp" data-cfg-acao="avisos-salvar">Salvar</button></span></div>' +
+      '</section>';
+    var log = avs.log || [];
+    var tab = '<section class="pn" style="display:flex;flex-direction:column;gap:10px"><div class="row" style="justify-content:space-between"><h2 class="h2">Últimos avisos</h2>' +
+      '<button type="button" class="btn" data-cfg-acao="avisos-reler">' + ico('refresh') + ' Atualizar</button></div>' +
+      (log.length ? '<div class="tbl tc"><table><thead><tr><th>Quando</th><th>Evento</th><th>Demanda</th><th>Situação</th><th>Detalhe</th></tr></thead><tbody>' +
+        log.map(function (l) {
+          var st = AVS_SIT[l.situacao] || [l.situacao, 'var(--tx3)'];
+          var nome = l.evento === 'teste' ? 'Teste' : (s.eventos && s.eventos[l.evento]) || l.evento;
+          return '<tr><td data-l="Quando" class="mono">' + esc(H.dma(String(l.em).slice(0, 10)) + ' ' + String(l.em).slice(11, 16)) + '</td>' +
+            '<td data-l="Evento">' + esc(nome) + '</td>' +
+            '<td data-l="Demanda">' + (l.codigo ? '<a href="#item/' + encodeURIComponent(l.codigo) + '">' + esc(l.codigo) + '</a>' : '—') + '</td>' +
+            '<td data-l="Situação" style="color:' + st[1] + ';font-weight:700">' + esc(st[0]) + '</td>' +
+            '<td data-l="Detalhe" class="note">' + esc(l.detalhe || (l.mensagem_id ? 'mensagem ' + l.mensagem_id : '')) + '</td></tr>';
+        }).join('') + '</tbody></table></div>'
+        : H.vazio('bell', 'Nenhum aviso ainda', 'Quando um dev pedir pausa ou justificar uma entrega sem código, o aviso aparece aqui.')) +
+      '</section>';
+    return form + tab;
+  }
+  function secAvisos() {
+    if (!document.getElementById('css-avisos')) {
+      var st = document.createElement('style'); st.id = 'css-avisos';
+      st.textContent = '.axa .avs-f label{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--tx3)}' +
+        '.axa .avs-f label.avs-sw{flex-direction:row;align-items:center;gap:8px;font-size:13px;color:var(--tx)}';
+      document.head.appendChild(st);
+    }
+    return cab('Avisos ao time de produto',
+      'Pedido de pausa e justificativa de entrega sem código chegam como mensagem para quem decide, pela mensageria da v2 (WhatsApp, Teams, e-mail ou notificação interna — quem escolhe é a conta de envio).',
+      '') + '<div id="cfg-avs" style="display:flex;flex-direction:column;gap:16px">' + corpoAvisos() + '</div>';
+  }
+  /** O que está no formulário, no formato da rota `avisos-config`. */
+  function avisosDoForm() {
+    var v = function (id) { var i = document.getElementById(id); return i ? i.value : ''; };
+    var tipo = v('avs-dest-tipo'), dest = v('avs-dest').trim(), conta = v('avs-conta').trim();
+    var eventos = {};
+    [].forEach.call(document.querySelectorAll('[data-avs-ev]'), function (i) { eventos[i.getAttribute('data-avs-ev')] = i.checked; });
+    var lig = document.getElementById('avs-ligado');
+    return {
+      ligado: !!(lig && lig.checked),
+      sender: v('avs-conta-tipo') === 'sender' ? conta : '',
+      channel_account_id: v('avs-conta-tipo') === 'conta' ? conta : '',
+      destino: { type: tipo, group_id: tipo === 'GROUP' ? dest : '', ids: tipo === 'DIRECT' ? dest : [],
+                 department: tipo === 'DEPARTMENT' ? dest : '', phone: tipo === 'PHONE' ? dest : '' },
+      eventos: eventos
+    };
+  }
+  function avsErro(e) { return (e.corpo && e.corpo.detail) || (e.status === 403 ? 'Só o admin configura os avisos.' : 'Não foi possível concluir: ' + (e.message || e)); }
+  CFG_ACOES['avisos-salvar'] = async function () {
+    try {
+      avs.estado = await H.api('avisos-config', { op: 'gravar', config: avisosDoForm() });
+      H.toast(avs.estado.config.ligado ? 'Avisos salvos e ligados.' : 'Avisos salvos (desligados).');
+      pintarAvisos();
+    } catch (e) { H.toast(avsErro(e), 'erro'); }
+  };
+  CFG_ACOES['avisos-teste'] = async function () {
+    try {
+      var j = await H.api('avisos-teste', { config: avisosDoForm() });
+      H.toast('Mensagem de teste aceita pela mensageria' + (j.mensagem_id ? ' (' + j.mensagem_id + ')' : '') + '. Confira se chegou.');
+    } catch (e) { H.toast(avsErro(e), 'erro'); }
+    carregarAvisos(true);
+  };
+  CFG_ACOES['avisos-reler'] = function () { carregarAvisos(true); };
+
+  // ════════════════════════════════════════════════════════════════════════
   // SECOES QUE CHEGAM COM O AXIS COMPLETO
   // ════════════════════════════════════════════════════════════════════════
   /* Cada uma diz o que o prototipo promete e o que o RoadMap faz HOJE no
@@ -2043,6 +2175,7 @@
         : aba === 'espelho' ? secEspelho(ctx)
         : aba === 'solicitantes' ? secSolicitantes(ctx)
         : aba === 'tv' ? secTv(ctx)
+        : aba === 'avisos' ? secAvisos()
         : secFutura(aba, ctx);
       return '<div class="cfg">' + nav(aba) + '<div class="view" style="min-width:0">' + corpo + '</div></div>';
     },
@@ -2052,6 +2185,7 @@
       if (aba === 'aparencia') pintarTons(el);
       if (aba === 'auditoria') carregarUsoAntiga(false);
       if (aba === 'espelho') carregarEspelho(false);
+      if (aba === 'avisos') carregarAvisos(false);
 
       // Buscas: so a lista redesenha, o campo fica com o foco. Por delegacao,
       // porque a secao do catalogo e redesenhada inteira ao escolher sistema.
@@ -2128,6 +2262,11 @@
         }
       });
       el.addEventListener('change', function (e) {
+        if (e.target.id === 'avs-dest-tipo' || e.target.id === 'avs-conta-tipo') {
+          // Troca o rótulo e a dica do campo, sem perder o que já foi digitado.
+          if (avs.estado) { avs.estado = Object.assign({}, avs.estado, { config: Object.assign({}, avs.estado.config, avisosDoForm()) }); pintarAvisos(); }
+          return;
+        }
         if (e.target.hasAttribute && e.target.hasAttribute('data-tv-proj')) {
           var cTv = e.target.closest('[data-tv-id]'), maxTv = (raiz.AXIS_TV && raiz.AXIS_TV.MAX_PROJETOS) || 4;
           var nTv = cTv.querySelectorAll('[data-tv-proj]:checked').length;
