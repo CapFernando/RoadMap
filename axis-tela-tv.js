@@ -143,6 +143,8 @@
       rotulo: r, faixa: f, total: total, entregues: entregues, fora: foraLista.length,
       concluidas: itEnt.filter(function (m) { return o.etapa(m) === 'concluido'; }).length,
       emValidacao: itEnt.filter(function (m) { var e = o.etapa(m); return e === 'validacao' || e === 'validacao_area'; }).length,
+      valArea: itEnt.filter(function (m) { return o.etapa(m) === 'validacao_area'; }).length,
+      valPO: itEnt.filter(function (m) { return o.etapa(m) === 'validacao'; }).length,
       pausadas: itEnt.filter(function (m) { var e = o.etapa(m); return e !== 'concluido' && e !== 'validacao' && e !== 'validacao_area'; }).length,
       diasCorridos: corridos, nPessoas: Object.keys(porNome).length,
       faltam: total - entregues, atrasadas: atrasadas, noPrazo: total - entregues - atrasadas,
@@ -294,12 +296,12 @@
       '.axa .tv-kpi .kb{position:relative;display:flex;height:.38em;border-radius:99px;background:var(--track);overflow:visible}',
       '.axa .tv-kpi .kb i{display:block;height:100%}.axa .tv-kpi .kb i:first-child{border-radius:99px 0 0 99px}.axa .tv-kpi .kb i:last-of-type{border-radius:0 99px 99px 0}',
       '.axa .tv-kpi .kb .meta{position:absolute;top:-.3em;bottom:-.3em;width:3px;margin-left:-1px;background:var(--tx);border-radius:2px}',
-      '.axa .tv-kpi .ks{display:flex;gap:1.4em;flex-wrap:wrap}',
+      '.axa .tv-kpi .ks{display:flex;gap:.6em 1.2em;flex-wrap:wrap}',
       '.axa .tv-kpi .m{display:flex;flex-direction:column;gap:.1em;min-width:0}',
       '.axa .tv-kpi .ml{font-size:.7em;color:var(--tx3);white-space:nowrap}',
       '.axa .tv-kpi .mv{font-family:var(--font-mono);font-weight:700;font-size:1em;color:var(--tx2);white-space:nowrap}',
       '.axa .tv-kpi .mv small{font-family:var(--font-ui);font-weight:500;font-size:.6em;color:var(--tx3)}',
-      '.axa .tv .tc-tx3{color:var(--tx3)}',
+      '.axa .tv .tc-tx3{color:var(--tx3)}.axa .tv .tc-pu{color:var(--pu-t)}',
       // Cores com prefixo: `.in` e `.ok` ja sao classes do app (o .in e o campo de formulario).
       '.axa .tv .tc-ok{color:var(--ok-t)}.axa .tv .tc-wn{color:var(--wn-t)}.axa .tv .tc-dg{color:var(--dg-t)}.axa .tv .tc-in{color:var(--in-t)}.axa .tv .tc-ac{color:var(--ac-t)}',
       '.axa .tv-bd{grid-area:bd}.axa .tv-pj{grid-area:pj}.axa .tv-tm{grid-area:tm}.axa .tv-gt{grid-area:gt}',
@@ -392,15 +394,18 @@
   }
   function cartoes(x) {
     var pct = function (n) { return x.total ? Math.min(100, n / x.total * 100) : 0; };
-    var bEnt = '<div class="kb"><i style="width:' + pct(x.concluidas) + '%;background:var(--ok)"></i><i style="width:' + pct(x.emValidacao + x.pausadas) + '%;background:var(--in)"></i></div>';
+    var bEnt = '<div class="kb"><i style="width:' + pct(x.concluidas) + '%;background:var(--ok)" title="Concluídas"></i>' +
+      '<i style="width:' + pct(x.valPO) + '%;background:var(--in)" title="Validação PM/PO"></i>' +
+      '<i style="width:' + pct(x.valArea) + '%;background:var(--pu)" title="Validação da área"></i>' +
+      '<i style="width:' + pct(x.pausadas) + '%;background:var(--tx4)" title="Pausadas"></i></div>';
     var bFal = '<div class="kb"><i style="width:' + pct(x.noPrazo) + '%;background:var(--wn)"></i><i style="width:' + pct(x.atrasadas) + '%;background:var(--dg)"></i></div>';
     var bSp = '<div class="kb"><i style="width:' + x.pctTotal + '%;background:' + corPct(x.pctParcial) + '"></i><b class="meta" style="left:' + x.ritmo + '%" title="Meta de hoje: ' + x.ritmo + '%"></b></div>';
     return '<div class="tv-k">' +
       cartao('Tasks na sprint', x.total, 'tasks', '', '<div class="kb"><i style="width:' + (x.dias.length ? x.diasCorridos / x.dias.length * 100 : 0) + '%;background:var(--tx4)"></i></div>',
         [['Dia da sprint', x.diasCorridos + ' de ' + x.dias.length], ['Pessoas', x.nPessoas]]) +
       cartao('Entregues', x.entregues, 'de ' + x.total, 'tc-ok', bEnt,
-        [['Concluídas', x.concluidas, 'tc-ok'], ['Em validação', x.emValidacao + (x.pausadas ? ' <small>+' + x.pausadas + ' pausada' + (x.pausadas > 1 ? 's' : '') + '</small>' : ''), 'tc-in'],
-         ['Fora da sprint', x.fora, 'tc-tx3']]) +
+        [['Concluídas', x.concluidas, 'tc-ok'], ['Validação PM/PO', x.valPO, 'tc-in'], ['Validação da área', x.valArea, 'tc-pu']]
+          .concat(x.pausadas ? [['Pausadas', x.pausadas, 'tc-tx3']] : [], [['Fora da sprint', x.fora, 'tc-tx3']])) +
       cartao('Faltam', x.faltam, 'em aberto', 'tc-wn', bFal,
         [['No prazo', x.noPrazo, 'tc-wn'], ['Atrasadas', x.atrasadas, x.atrasadas ? 'tc-dg' : 'tc-tx3']]) +
       cartao('Sprint entregue', x.pctTotal + '%', 'do total', corPctT(x.pctParcial), bSp,
