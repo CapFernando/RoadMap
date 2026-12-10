@@ -31588,6 +31588,9 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const dg3 = TV.datasGantt({}, f, () => '2026-12-09');
     ok(!dg1.estimada && dg1.inicio === '2026-12-01' && dg2.estimada && dg2.inicio === '2026-12-08' && dg2.entrega === f.ate && dg3.inicio === f.de && dg3.entrega === '2026-12-09',
        'Gantt: datas que faltam ganham substituto (entrada na sprint, dia entregue, fim da sprint) e a barra sai marcada como estimada', JSON.stringify([dg1, dg2, dg3]));
+    const TVT = fs.readFileSync('axis-tela-tv.js', 'utf8');
+    ok(/data-tv="atualizar"/.test(TVT) && /H\.recarregar \? H\.recarregar\(\)/.test(TVT) && /var REDESENHO_MS = 5 \* 60 \* 1000;/.test(TVT),
+       'TV: botao Atualizar (rele a base na hora) e redesenho a cada 5 min para o que depende do relogio');
     const APPt = fs.readFileSync('axis-app.js', 'utf8'), AXH2 = fs.readFileSync('axis.html', 'utf8');
     ok(/function abreNaVisao\(id\) \{ return id === 'planejamento' \|\| !!\(APP\.telas\[id\] && APP\.telas\[id\]\.visao\); \}/.test(APPt) && /if \(t && t\.cheia\) \{/.test(APPt),
        'o app desenha a tela cheia e abre no link sem login as telas que declaram visao');

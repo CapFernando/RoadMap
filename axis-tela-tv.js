@@ -619,7 +619,7 @@
     var hd = '<div class="tv-hd"><span class="tv-lg"><img src="axis/marca/axis-logo-branco-crop.png" alt="AXIS"></span>' +
       '<div class="tt">' + esc(nomeTr) + ' · Sprint ' + esc(S.rotuloCurto(r)) +
       '<small>' + (f ? esc(H.dm(f.de) + ' a ' + H.dm(f.ate)) : '') + ' · ' + esc(sit === 'em_curso' ? 'em curso' : sit === 'fechada' ? 'fechada' : 'montando') +
-      ' · dados de ' + hhmm + '</small></div>' +
+      ' · dados de ' + hhmm + ' · atualiza sozinho a cada 30 s</small></div>' +
       '<div class="ctl">' +
       '<select data-tv="trilha" aria-label="Time">' + [['', 'Todos'], ['tecnologia', 'Desenvolvimento'], ['dados_bi', 'Dados/BI'], ['sales_ops', 'Sales Ops']].map(function (t) {
         return '<option value="' + t[0] + '"' + (t[0] === pref.trilha ? ' selected' : '') + '>' + t[1] + '</option>';
@@ -628,6 +628,7 @@
         return '<option value="' + t.k + '"' + (t.k === pref.formato ? ' selected' : '') + '>' + t.rot + '</option>';
       }).join('') + '</select>' +
       '<button type="button" class="btns" data-tv="mp" aria-expanded="' + est.menuProj + '">' + H.ico('layers') + ' Projetos (' + sel.length + '/' + MAX_PROJETOS + ')</button>' +
+      '<button type="button" class="btns" data-tv="atualizar" title="Ler os dados de novo agora">' + H.ico('refresh') + ' Atualizar</button>' +
       '<button type="button" class="btns" data-tv="cheia" title="Tela cheia">' + H.ico('present') + '</button>' +
       (logado ? '<a class="btns" href="#sprints/atual" title="Sair da TV">' + H.ico('x') + '</a>' : '') +
       (est.menuProj ? menuProjetos(x, sel) : '') + '</div></div>';
@@ -657,8 +658,24 @@
       el.innerHTML = montar(ctx);
     }
   }
+  /* A CADA 5 MINUTOS A TV SE REDESENHA, mesmo sem dado novo: a releitura de
+     30 s do app so redesenha quando alguem grava, e o que depende do relogio
+     (a linha de hoje, a meta e o ritmo do dia, a sprint que vira na segunda)
+     ficaria parado numa TV ligada o dia inteiro. */
+  var REDESENHO_MS = 5 * 60 * 1000;
+  var _relogio = 0;
+  function ligaRelogio() {
+    clearInterval(_relogio);
+    _relogio = setInterval(function () {
+      if (!(AX.APP.rota && AX.APP.rota.tela === 'tv')) { clearInterval(_relogio); _relogio = 0; return; }
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (document.querySelector('.tv-mp')) return;   // menu de projetos aberto: nao fecha na cara de quem escolhe
+      AX.desenhar(true);
+    }, REDESENHO_MS);
+  }
   var _redim = 0;
   function ligar(el, ctx) {
+    if (!_relogio) ligaRelogio();
     var redesenha = function () { el.innerHTML = montar(ctx); cabe(el, ctx); };
     cabe(el, ctx);
     if (!raiz.__tvRedim) {
@@ -694,6 +711,14 @@
       if (a === 'mp') { est.menuProj = !est.menuProj; redesenha(); }
       else if (a === 'mp-fechar') { est.menuProj = false; redesenha(); }
       else if (a === 'mp-auto') { gravaLs(CHAVE_FMT, pref().formato); semRota(); gravaLs(CHAVE_PROJ, []); redesenha(); }
+      else if (a === 'atualizar') {
+        if (b.disabled) return;
+        b.disabled = true; b.innerHTML = H.ico('refresh') + ' Atualizando…';
+        Promise.resolve(H.recarregar ? H.recarregar() : null)
+          .then(function () { if (H.toast) H.toast('Dados atualizados.'); })
+          .catch(function (er) { if (H.toast) H.toast('Não foi possível atualizar: ' + ((er && er.message) || er), 'erro'); })
+          .then(function () { if (b.isConnected) { b.disabled = false; b.innerHTML = H.ico('refresh') + ' Atualizar'; } });
+      }
       else if (a === 'cheia') {
         var d = document.documentElement;
         if (document.fullscreenElement) document.exitFullscreen && document.exitFullscreen();
