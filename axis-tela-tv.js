@@ -768,23 +768,20 @@
     if (pref.ordem && pref.ordem.length) x.projetos = ordenaProjetos(x.projetos, pref.ordem);
     if (pref.tabela && pref.tabela.length) { x.projetosTabela = ordenaProjetos(x.projetos, pref.ordem, pref.tabela); x.semProjetoNaTabela = false; }
     var sel = ordenaProjetos(escolhidos(x.projetos, pref.projetos), pref.ordem);
-    var f = x.faixa;
     var nomeTr = !pref.trilha ? 'Tecnologia' : pref.trilha === 'tecnologia' ? 'Desenvolvimento' : ((S.TRILHAS.filter(function (t) { return t.k === pref.trilha; })[0] || {}).nome || pref.trilha);
-    var sit = S.situacaoDaSprint(D, r);
     var quando = AX.APP.carregadoEm ? new Date(AX.APP.carregadoEm) : new Date();
     var hhmm = String(quando.getHours()).padStart(2, '0') + ':' + String(quando.getMinutes()).padStart(2, '0');
     var logado = !!AX.APP.token;
     var hd = '<div class="tv-hd"><span class="tv-lg"><img src="axis/marca/axis-logo-branco-crop.png" alt="AXIS"></span>' +
       '<div class="tt">' + esc(nomeTr) + ' · Sprint ' + esc(S.rotuloCurto(r)) +
-      '<small>' + esc(pref.nome) + ' · ' + (f ? esc(H.dm(f.de) + ' a ' + H.dm(f.ate)) : '') + ' · ' + esc(sit === 'em_curso' ? 'em curso' : sit === 'fechada' ? 'fechada' : 'montando') +
-      ' · dados de ' + hhmm + ' · atualiza sozinho a cada 30 s' + (pref.pessoal ? ' · suas escolhas ficam neste navegador' : '') + '</small></div>' +
+      '</div>' +
       '<div class="ctl">' +
       (pref.pessoal ? '<select data-tv="trilha" aria-label="Time">' + [['', 'Todos'], ['tecnologia', 'Desenvolvimento'], ['dados_bi', 'Dados/BI'], ['sales_ops', 'Sales Ops']].map(function (t) {
           return '<option value="' + t[0] + '"' + (t[0] === pref.trilha ? ' selected' : '') + '>' + t[1] + '</option>';
         }).join('') + '</select>' +
 
         '<button type="button" class="btns" data-tv="mp" aria-expanded="' + !!est.menuProj + '">' + H.ico('layers') + ' Projetos (' + sel.length + '/' + MAX_PROJETOS + ')</button>' : '') +
-      '<button type="button" class="btns" data-tv="atualizar" title="Ler os dados de novo agora">' + H.ico('refresh') + ' Atualizar</button>' +
+      '<button type="button" class="btns" data-tv="atualizar" title="Dados de ' + hhmm + '. Atualiza sozinho a cada 30 s; clique para ler agora.">' + H.ico('refresh') + ' Atualizar</button>' +
       (ctx.embutido ? '' : '<button type="button" class="btns" data-tv="cheia" title="Tela cheia">' + H.ico('present') + '</button>') +
       (logado && !pref.pessoal && AX.APP.papel === 'admin' ? '<a class="btns" href="#configuracoes/tv" title="Configurar as TVs (time, formato, projetos)">' + H.ico('wrench') + ' Configurar</a>' : '') +
       (ctx.embutido ? '<a class="btns" href="#tv" title="O mesmo painel em tela cheia, para apresentar">' + H.ico('present') + ' Modo TV</a>'
