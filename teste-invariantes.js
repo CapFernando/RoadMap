@@ -31275,6 +31275,41 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(/crons = \["0 9 \* \* \*", "\*\/15 11-22 \* \* MON-FRI"\]/.test(TOML), 'aviso ao dash: nao ha cron novo — quem busca e o n8n');
   }
 
+  /* ═══ NO MAXIMO 10 NA FILA DO DEV (10/12/2026) ═══ */
+  {
+    const ini = W.indexOf('/* ═══ NO MAXIMO 10 NA FILA DO DEV');
+    const fim = W.indexOf('function nascendoForaDoBacklog(');
+    ok(ini > 0 && fim > ini, 'fila do dev: o bloco existe no Worker');
+    const F = new Function(W.slice(ini, fim) + '\nreturn { LIMITE_FILA_DEV, filaDoDev, abrindoAlemDaFila, detalheFilaDev };')();
+    ok(F.LIMITE_FILA_DEV === 10, 'fila do dev: o limite e 10');
+    const mk = (n, etapa, extra) => Array.from({ length: n }, (_, i) => Object.assign({ id: etapa + i, dev: 'Ana Dev', status_planejamento: etapa }, extra || {}));
+    const nove = [...mk(2, 'backlog'), ...mk(2, 'levantar_req'), ...mk(2, 'planning'), ...mk(2, 'planejado'), ...mk(1, 'em_andamento')];
+    const fora = [...mk(3, 'validacao_area'), ...mk(3, 'validacao'), ...mk(3, 'concluido'), ...mk(3, 'negada'),
+                  ...mk(2, 'backlog', { oculto: true }), ...mk(2, 'planejado', { epico: true }), ...mk(1, 'backlog', { mesclado_em: 'x' })]
+                  .map((m, i) => Object.assign(m, { id: 'f' + i }));
+    const serv = { melhorias: [...nove, ...fora] };
+    ok(F.filaDoDev(serv.melhorias, ' ana dev ') === 9,
+       'fila do dev: conta so Backlog, Aprov. requisitos, Planning, Planejado e Em andamento (sem epico, oculta, mesclada; nome sem caixa/espaco)');
+    const comNova = (n, dev) => ({ melhorias: [...serv.melhorias, ...Array.from({ length: n }, (_, i) => ({ id: 'novo' + i, titulo: 'N' + i, dev: dev || 'Ana Dev', status_planejamento: 'backlog' }))] });
+    ok(F.abrindoAlemDaFila(comNova(1), serv, 'dev').length === 0, 'fila do dev: a 10a abre');
+    const r11 = F.abrindoAlemDaFila(comNova(2), serv, 'dev');
+    ok(r11.length === 1 && r11[0].total === 9 && r11[0].novas.length === 2, 'fila do dev: a 11a e recusada', JSON.stringify(r11));
+    ok(F.abrindoAlemDaFila(comNova(5), serv, 'admin').length === 0 && F.abrindoAlemDaFila(comNova(5), serv, 'analista').length === 0,
+       'fila do dev: PM/PO e analista abrem sem limite');
+    ok(F.abrindoAlemDaFila(comNova(5, 'Outro'), serv, 'dev').length === 0, 'fila do dev: a conta e por responsavel — abrir para outro dev conta na fila dele');
+    const cheia = { melhorias: [...mk(12, 'em_andamento')] };
+    const mexe = JSON.parse(JSON.stringify(cheia)); mexe.melhorias[0].status_planejamento = 'validacao_area';
+    ok(F.abrindoAlemDaFila(mexe, cheia, 'dev').length === 0, 'fila do dev: mover o que ja existe nunca e barrado, mesmo acima do limite');
+    mexe.melhorias.push({ id: 'n', dev: 'Ana Dev', status_planejamento: 'backlog' });
+    ok(F.abrindoAlemDaFila(mexe, cheia, 'dev').length === 1, 'fila do dev: com 11 na fila, abrir continua barrado ate entregar mais');
+    ok(/e o limite e 10|o limite é 10/.test(F.detalheFilaDev('Ana', 10)) && /Validação da área/.test(F.detalheFilaDev('Ana', 10)),
+       'fila do dev: a recusa diz o limite e o caminho (Validacao da area)');
+    ok(/const alemDaFila = abrindoAlemDaFila\(data, antesDev, _papelDev\);\s*if \(alemDaFila\.length\) \{\s*return json\(\{ error: 'limite_fila_dev'/.test(W),
+       'fila do dev: o dev-publish (Painel Dev e Axis) recusa');
+    ok(/filaDoDev\(atual\.melhorias, devNome\);\s*if \(naFila \+ 1 > LIMITE_FILA_DEV\) \{\s*return json\(\{ error: 'limite_fila_dev'[\s\S]{0,400}?atual\.melhorias\.push\(nova\);/.test(W),
+       'fila do dev: a API demanda-nova recusa antes de gravar');
+  }
+
   /* ═══ A ENTREGA SO COM O CODIGO NO GIT (07/12/2026) ═══ */
   {
     const ini = W.indexOf('/* ═══ A ENTREGA SO COM O CODIGO NO GIT');
