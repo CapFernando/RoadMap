@@ -31332,6 +31332,27 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(F.abrindoAlemDaFila(novaAtual, mistoServ, 'dev', SA).length === 1, 'fila do dev: na sprint atual (ou sem sprint) segue a trava');
   }
 
+  /* ═══ HOMOLOGAR PELA EVIDENCIA (10/12/2026) ═══
+   * O product-gate le o print/e-mail de aceite anexado e registra a homologacao.
+   * Na Validacao da area a demanda segue ao PM/PO, mas so pelas mesmas travas. */
+  {
+    const ini = W.indexOf("if (body.action === 'demanda-homologar') {");
+    const fim = W.indexOf('A POS-CONDICAO DA CONCLUIDA', ini);
+    const B = ini > 0 && fim > ini ? W.slice(ini, fim) : '';
+    ok(!!B, 'homologar: o bloco existe no Worker, antes da pos-condicao da concluida');
+    ok(/'demanda-atualizar', 'demanda-entregar', 'demanda-homologar'/.test(W) && /'demanda-homologar': \{ max: \d+, janela: \d+ \}/.test(W),
+       'homologar: a acao esta na lista da API e no limite de taxa');
+    ok(/if \(!ehAdm\) \{\s*return json\(\{ error: 'papel'/.test(B), 'homologar: so admin (a conta do product-gate) registra');
+    ok(/if \(!\[HOMOLOG_AREA, 'validacao'\]\.includes\(etapaAtual\)\)/.test(B), 'homologar: so na Validacao da area ou PM/PO');
+    ok(/\(m\.anexos \|\| \[\]\)\.some\(a => a && String\(a\.nome \|\| ''\) === evH\.anexo\)/.test(B) && /error: 'evidencia'/.test(B),
+       'homologar: a evidencia tem de ser um anexo que esta no card');
+    ok(/if \(body\.avancar === true && etapaAtual === HOMOLOG_AREA\)/.test(B) && /vinAbertos\(atual\.melhorias, m\.id\)/.test(B) &&
+       /await travaGit\(env, atual, base\)/.test(B) && /if \(motivoAv\) m\.status_planejamento = HOMOLOG_AREA;/.test(B),
+       'homologar: avancar so da area, e dependencia aberta ou git fora da main seguram (com motivo)');
+    ok(!/'concluido'/.test(B), 'homologar: nunca conclui');
+    ok(/\.\.\.\(homologResp \|\| \{\}\)/.test(W), 'homologar: a resposta diz se avancou e, se nao, o motivo');
+  }
+
   /* ═══ A ENTREGA SO COM O CODIGO NO GIT (07/12/2026) ═══ */
   {
     const ini = W.indexOf('/* ═══ A ENTREGA SO COM O CODIGO NO GIT');
