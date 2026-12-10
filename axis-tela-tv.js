@@ -429,6 +429,8 @@
     s.id = 'css-tela-tv';
     s.textContent = [
       '.axa .app.app-cheia{display:block}',
+      'html:has(.app-cheia),body:has(.app-cheia),.axa:has(.app-cheia),.axa .app.app-cheia,.axa .app-cheia .main{background:#000 !important;background-image:none !important}',
+      '.axa .app-cheia .tv-pn{background:#0c0d10}',
       '.axa .app-cheia .main{padding:clamp(10px,1.1vw,22px) !important;gap:0 !important;min-height:100vh}',
       // A .view do app e flex em coluna: ali a altura da grade nao conta como definida e as linhas fr ficam com 0.
       '.axa .app-cheia .view{display:block}',
