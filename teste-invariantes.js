@@ -31597,6 +31597,9 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const x2 = TV.dadosDaTv(D2, R, { SP: SPt, CAP: CAPt, etapa, efetiva, hoje: HOJE_TV, trilha: '' });
     ok(x.valPO === 1 && x.valArea === 0 && x.concluidas === 1 && x.valPO + x.valArea === x.emValidacao,
        'entregues separados: concluidas, validacao PM/PO e validacao da area', JSON.stringify({ c: x.concluidas, po: x.valPO, area: x.valArea }));
+    const ana2 = x2.emDia.concat(x2.precisam).find((p) => p.nome === 'Ana');
+    ok(x.roladas === 0 && x2.roladas === 2 && ana2.roladas === 2 && ana2.de['S1-12-2026'] === 2 && ana2.validacao === 1 && ana2.andamento >= 1,
+       'placar: por pessoa, quantas rolaram de sprint anterior (e de qual), em validacao e em andamento', JSON.stringify(ana2));
     ok(JSON.stringify(x.abertosPorEtapa) === JSON.stringify([{ k: 'em_andamento', n: 3 }]) && x.abertosPorEtapa.reduce((t, g) => t + g.n, 0) === x.faltam,
        'faltam por etapa: as em aberto separadas por etapa, somando o total', JSON.stringify(x.abertosPorEtapa));
     const tb = TV.trechosBurn([10, 9, 4, 3], 5);   // ideal: 10, 7.5, 5, 2.5, 0

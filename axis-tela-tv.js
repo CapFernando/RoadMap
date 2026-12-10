@@ -121,12 +121,30 @@
     // Placar do time: em dia (no ritmo ou acima) e quem precisa entregar (maior fila primeiro).
     /* Por pessoa, do que e de dentro, com a regra do `rankingDaSprint`:
        demanda de dupla conta inteira para cada um. */
+    /* ROLOU DE SPRINT ANTERIOR (pedido de 10/12): a task desta sprint que ja
+       esteve numa sprint antes (repassada ou transbordada no fechamento) — o
+       historico de sprints dela tem uma anterior a esta. */
+    var chaveR = function (x) { var v = txt(x); return /^S[1-5]-\d{2}-\d{4}$/.test(v) ? v.slice(6, 10) + v.slice(3, 5) + v.slice(1, 2) : ''; };
+    var kr = chaveR(r);
+    var deOnde = function (m) {
+      var hs = Array.isArray(m.sprint_po_historico) ? m.sprint_po_historico : [];
+      var ant = hs.map(function (h) { return txt(h && h.sprint); }).filter(function (sp) { var k = chaveR(sp); return k && k < kr; });
+      return ant.length ? ant[ant.length - 1] : '';
+    };
+    var roladas = 0;
     var porNome = {};
     var conta = function (m, ent) {
+      var veio = deOnde(m), e = o.etapa(m);
+      if (veio) roladas++;
       txt(m.dev).split('/').map(txt).filter(Boolean).forEach(function (n) {
-        var a = porNome[n] || (porNome[n] = { nome: n, total: 0, entregues: 0, atrasadas: 0 });
+        var a = porNome[n] || (porNome[n] = { nome: n, total: 0, entregues: 0, atrasadas: 0, roladas: 0, de: {}, concluidas: 0, validacao: 0, andamento: 0, afazer: 0 });
         a.total++;
         if (ent) a.entregues++; else if (atrasada(m)) a.atrasadas++;
+        if (veio) { a.roladas++; a.de[veio] = (a.de[veio] || 0) + 1; }
+        if (e === 'concluido') a.concluidas++;
+        else if (e === 'validacao' || e === 'validacao_area') a.validacao++;
+        else if (e === 'em_andamento') a.andamento++;
+        else if (!ent) a.afazer++;
       });
     };
     itEnt.forEach(function (m) { conta(m, true); });
@@ -141,7 +159,7 @@
       .sort(function (a, b) { return b.aberto - a.aberto || a.pct - b.pct || a.nome.localeCompare(b.nome, 'pt-BR'); });
 
     return {
-      rotulo: r, faixa: f, total: total, entregues: entregues, fora: foraLista.length,
+      rotulo: r, faixa: f, total: total, entregues: entregues, fora: foraLista.length, roladas: roladas,
       concluidas: itEnt.filter(function (m) { return o.etapa(m) === 'concluido'; }).length,
       emValidacao: itEnt.filter(function (m) { var e = o.etapa(m); return e === 'validacao' || e === 'validacao_area'; }).length,
       valArea: itEnt.filter(function (m) { return o.etapa(m) === 'validacao_area'; }).length,
@@ -462,7 +480,10 @@
       '.axa .tv-ps .num{text-align:right;font-family:var(--font-mono);color:var(--tx3)}',
       '.axa .tv-ps .pc{text-align:right;font-family:var(--font-mono);font-weight:700}',
       '.axa .tv-ps .pod{display:inline-flex;width:1.4em;height:1.4em;border-radius:50%;align-items:center;justify-content:center;font-size:.75em;font-weight:800;margin-right:.35em;background:var(--wn);color:#111}',
-      '.axa .tv-ps .atr{color:var(--dg-t);font-size:.8em;margin-left:.3em;font-weight:700}',
+      '.axa .tv-ps .nm{display:flex;align-items:center;gap:.35em}.axa .tv-ps .psn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}',
+      '.axa .tv .sl{flex-shrink:0;font-size:.72em;font-weight:700;font-family:var(--font-mono);padding:.05em .4em;border-radius:5px;line-height:1.4}',
+      '.axa .tv .sl-rol{color:var(--ac-t);background:rgba(var(--ac-rgb),.14)}.axa .tv .sl-val{color:var(--in-t);background:rgba(var(--in-rgb),.14)}.axa .tv .sl-atr{color:var(--dg-t);background:rgba(var(--dg-rgb),.14)}',
+      '.axa .tv-tm-leg{display:flex;gap:.6em;align-items:center;flex-wrap:wrap;font-size:.85em}.axa .tv-tm-leg .note{font-size:.85em}',
       // Gantt
       '.axa .gt-mais{font-size:.78em;color:var(--tx4);padding-left:.2em}',
       '.axa .gt-leg{display:flex;gap:1em;font-size:.8em;color:var(--tx3);flex-wrap:wrap}',
@@ -614,15 +635,26 @@
         : H.vazio('package', 'Nada nesta sprint', '')) + '</section>';
   }
 
+  /* A LINHA DA PESSOA: nome, selos so quando ha (rolaram da sprint anterior,
+     em validacao, atrasadas) e o detalhe inteiro no title. */
   function linhaPessoa(p, cls, pos) {
-    return '<div class="tv-ps ' + cls + '" title="' + esc(p.nome + ': ' + p.entregues + ' de ' + p.total + ' entregues, ' + p.aberto + ' em aberto' + (p.atrasadas ? ', ' + p.atrasadas + ' atrasada(s)' : '')) + '">' +
-      '<span class="nm">' + (pos ? '<span class="pod">' + pos + '</span>' : '') + esc(p.nome) + (p.atrasadas ? '<span class="atr">' + p.atrasadas + ' atr.</span>' : '') + '</span>' +
+    var de = Object.keys(p.de || {}).map(function (k) { var S = SP(); return (S && S.rotuloCurto ? S.rotuloCurto(k) : k) + ' (' + p.de[k] + ')'; }).join(', ');
+    var tit = p.nome + ': ' + p.entregues + ' de ' + p.total + ' entregues — ' + (p.concluidas || 0) + ' concluídas, ' + (p.validacao || 0) + ' em validação, ' +
+      (p.andamento || 0) + ' em andamento, ' + (p.afazer || 0) + ' a fazer' + (p.atrasadas ? '; ' + p.atrasadas + ' atrasada(s)' : '') +
+      (p.roladas ? '; ' + p.roladas + ' rolaram de sprint anterior: ' + de : '');
+    return '<div class="tv-ps ' + cls + '" title="' + esc(tit) + '">' +
+      '<span class="nm">' + (pos ? '<span class="pod">' + pos + '</span>' : '') + '<span class="psn">' + esc(p.nome) + '</span>' +
+        (p.roladas ? '<span class="sl sl-rol">↻' + p.roladas + '</span>' : '') +
+        (p.validacao ? '<span class="sl sl-val">' + p.validacao + ' val.</span>' : '') +
+        (p.atrasadas ? '<span class="sl sl-atr">' + p.atrasadas + ' atr.</span>' : '') + '</span>' +
       '<span class="tv-br"><i style="width:' + p.pct + '%;background:' + corPct(p.pct) + '"></i></span>' +
       '<span class="num">' + p.entregues + '/' + p.total + '</span><span class="pc ' + corPctT(p.pct) + '">' + p.pct + '%</span></div>';
   }
 
   function blocoTime(x) {
     return '<section class="tv-pn tv-tm"><h2>Placar do time <span class="note">ritmo esperado hoje: ' + x.ritmo + '%</span></h2>' +
+      '<div class="tv-tm-leg"><span class="sl sl-rol">↻ rolou de sprint anterior</span><span class="sl sl-val">em validação</span><span class="sl sl-atr">atrasada</span>' +
+      (x.roladas ? '<span class="note tc-ac">↻ ' + x.roladas + ' no time</span>' : '') + '</div>' +
       '<div class="sec tc-ok">Em dia · no ritmo da sprint ou acima</div>' +
       (x.emDia.length ? '<div class="cols">' + x.emDia.map(function (p, i) { return linhaPessoa(p, 'p-ok', i < 3 ? i + 1 : 0); }).join('') + '</div>'
         : '<span class="note">Ninguém no ritmo ainda.</span>') +
