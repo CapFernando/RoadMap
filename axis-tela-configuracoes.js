@@ -196,6 +196,10 @@
   function linkVisualizacao(origem, chave) {
     return String(origem || '') + 'gantt.html?view=' + VIEW_KEY + (chave ? '&k=' + encodeURIComponent(chave) : '');
   }
+  /* O LINK DA TV (10/12/2026): a TV da sprint em tela cheia, so leitura, sem login. */
+  function linkTv(origem, chave) {
+    return String(origem || '') + 'axis.html?view=' + VIEW_KEY + (chave ? '&k=' + encodeURIComponent(chave) : '') + '#tv';
+  }
   /* O MESMO LINK NO APP (PRD RF-32): abre o Planejamento so leitura, sem login. */
   function linkPlanejamento(origem, chave) {
     return String(origem || '') + 'axis.html?view=' + VIEW_KEY + (chave ? '&k=' + encodeURIComponent(chave) : '') + '#planejamento';
@@ -219,7 +223,7 @@
 
   var REGRAS_CFG = { temaSalvar: temaSalvar, temaJuntar: temaJuntar, temaExcluir: temaExcluir, juntaDevEm: juntaDevEm,
                      devsJuntar: devsJuntar, devTirar: devTirar, devIncluir: devIncluir, naLista: naLista,
-                     perfilCom: perfilCom, linkVisualizacao: linkVisualizacao, linkPlanejamento: linkPlanejamento, VIEW_KEY: VIEW_KEY, STATUS_BLOQUEIO: STATUS_BLOQUEIO,
+                     perfilCom: perfilCom, linkVisualizacao: linkVisualizacao, linkPlanejamento: linkPlanejamento, linkTv: linkTv, VIEW_KEY: VIEW_KEY, STATUS_BLOQUEIO: STATUS_BLOQUEIO,
                      contaNova: contaNova, emailSugerido: emailSugerido, DOMINIO: DOMINIO };
   if (typeof module !== 'undefined' && module.exports) { module.exports = REGRAS_CFG; return; }
   raiz.AXIS_CFG = REGRAS_CFG;
@@ -899,6 +903,7 @@
     var chave = raiz.VIEW_CHAVE || chaveView.valor || '';
     return '<section class="pn"><div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><h2 class="h2">Link de visualização sem login</h2>' +
       '<span class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btnp" data-cfg-acao="link-plan">' + ico('clipboard') + ' Copiar link do Planejamento</button>' +
+      '<button type="button" class="btn" data-cfg-acao="link-tv">' + ico('present') + ' Copiar link da TV</button>' +
       '<button type="button" class="btn" data-cfg-acao="link-view">' + ico('clipboard') + ' Link do Gantt antigo</button></span></div>' +
       '<span class="note">Abre o Planejamento em modo somente leitura, sem pedir senha — para quem acompanha e não tem conta. O link do Gantt antigo segue valendo para quem já o tem. Quem tem conta entra aqui pelo perfil Consulta, com nome.' +
       (chave || chaveView.valor === null ? '' : ' <span style="color:var(--wn-t)">A chave de leitura (VIEW_CHAVE) não está configurada no Worker: com a trava de leitura ligada, o link abre sem dados.</span>') + '</span></section>';
@@ -1287,6 +1292,13 @@
       return gravaRaiz(function (base) { return devsJuntar(base, v.de, v.para); }, function (r) { return Object.keys(r.patch).length + ' demanda(s) agora são de "' + v.para + '".'; });
     },
 
+    'link-tv': async function () {
+      var chave = await chaveDoLink();
+      if (!chave) { H.toast('A chave de leitura (VIEW_CHAVE) não está configurada no Worker: o link abriria sem dados.', 'erro'); return; }
+      var link = linkTv(location.origin + location.pathname.replace(/[^\/]*$/, ''), chave);
+      try { await navigator.clipboard.writeText(link); H.toast('Link da TV copiado!'); }
+      catch (_) { await caixa({ titulo: 'Copie o link', campos: [{ nome: 'link', rotulo: 'Link da TV da sprint (somente leitura)', valor: link }], ok: 'Fechar' }); }
+    },
     'link-plan': async function () {
       var chave = await chaveDoLink();
       if (!chave) { H.toast('A chave de leitura (VIEW_CHAVE) não está configurada no Worker: o link abriria sem dados.', 'erro'); return; }

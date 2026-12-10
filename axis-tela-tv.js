@@ -1,0 +1,604 @@
+/* ─────────────────────────────────────────────────────────────────────────
+   TV DA SPRINT (#tv) — a sprint atual numa tela de apresentacao (10/12/2026).
+
+   "Preciso de uma tela para apresentacao em TV, referente a sprint." O modelo e
+   o painel que o time montou no Grafana: os numeros da sprint em quatro
+   cartoes, o burndown de tasks, a conclusao dos projetos foco e o placar do
+   time. No lugar da tabela "o que falta por projeto", um GANTT DOS PROJETOS, em
+   dois formatos para validar o melhor:
+     - por projeto: um Gantt para cada um dos (ate) quatro projetos marcados;
+     - unico: um Gantt so, com os quatro projetos e as demandas de cada um.
+   Os projetos sao marcados num checkbox (ate quatro) e a escolha fica no
+   navegador da TV. Tambem dao para vir na rota: #tv/unico/EP-008,EP-009.
+
+   AS CONTAS SAO AS DO SISTEMA, e nao uma terceira versao: o total, as
+   entregues e a sprint de cada demanda vem de `SPRINTPO.placarDaSprint` e
+   `rankingDaSprint` (a mesma regra da aba Sprints: em validacao conta como
+   entregue, a entrega conta na sprint da flag enquanto ela esta aberta,
+   replanejada sai da conta). Aqui so se arruma para a TV:
+     - Faltam = total - entregues; atrasada e a que esta com o prazo vencido
+       (`H.etapaDe` = 'atrasado');
+     - Dentro x fora: o placar ja soma na sprint o que foi entregue no periodo
+       sem estar nela (o "regime de entrega"). A TV separa como o Grafana:
+       dentro = esteve na sprint (flag ou historico); fora = o resto do que o
+       placar conta. Total, %, burndown, projetos e time sao do que e de dentro;
+     - Meta de hoje = total x dias uteis ja corridos / dias uteis da sprint;
+       Parcial = entregues / meta de hoje (o "ritmo esperado");
+     - Burndown = tasks em aberto no fim de cada dia (total - entregues ate o
+       dia), contra a linha ideal do total ate zero.
+
+   TELA CHEIA (`cheia: true`): sem menu e sem barra do topo. Abre tambem pelo
+   link de visualizacao sem login (`visao: true`) — a TV nao fica presa a uma
+   sessao que vence em 12 horas. A releitura de 30 s do app redesenha sozinha.
+   ───────────────────────────────────────────────────────────────────────── */
+(function (raiz) {
+  'use strict';
+  var AX = raiz.AXIS_APP;
+
+  var MAX_PROJETOS = 4;
+  var CHAVE_PROJ = 'axis.tv.projetos', CHAVE_FMT = 'axis.tv.formato', CHAVE_TRL = 'axis.tv.trilha';
+  var FORMATOS = [{ k: 'por-projeto', rot: 'Gantt por projeto' }, { k: 'unico', rot: 'Gantt único' }];
+
+  function txt(v) { return String(v == null ? '' : v).trim(); }
+  function iso(v) { var s = txt(v).slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : ''; }
+  function somaDias(d, n) {
+    var x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n);
+    return x.toISOString().slice(0, 10);
+  }
+  function difDias(a, b) { return Math.round((new Date(b + 'T12:00:00Z') - new Date(a + 'T12:00:00Z')) / 864e5); }
+
+  // ═══ AS CONTAS (puras: a suite roda sem tela) ═══════════════════════════
+  /* `o` = { SP, CAP, etapa(m), efetiva(m), hoje, trilha }. Devolve tudo o que
+     a TV desenha, menos a escolha de projetos (`escolhidos`). */
+  function dadosDaTv(D, r, o) {
+    var SP = o.SP, CAP = o.CAP, hoje = o.hoje, tr = o.trilha || '';
+    var fer = (D && D.feriados) || [];
+    var f = SP.faixaDaSprint(r, fer);
+    var p = SP.placarDaSprint(D, r, o.etapa, tr);
+    var dentro = function (m) { return SP.esteveNaSprint(m, r); };
+    var entTodas = [].concat(p.itens.validados || [], p.itens.aguardando || [], p.itens.pausadas || []);
+    var itEnt = entTodas.filter(dentro);
+    var foraLista = entTodas.filter(function (m) { return !dentro(m); });
+    var itAbe = [].concat(p.itens.emCurso || [], p.itens.saiu || []).filter(dentro);
+    var total = itEnt.length + itAbe.length;
+    var entregues = itEnt.length;
+    var atrasada = function (m) { return o.efetiva(m) === 'atrasado'; };
+    var atrasadas = itAbe.filter(atrasada).length;
+
+    // Dias uteis da sprint e quantos ja correram (hoje conta: a meta e do fim do dia).
+    var dias = f ? SP.diasUteisDoMes(+r.slice(6, 10), +r.slice(3, 5), fer).filter(function (d) { return d >= f.de && d <= f.ate; }) : [];
+    var corridos = dias.filter(function (d) { return d <= hoje; }).length;
+    var ritmo = dias.length ? corridos / dias.length : 0;
+    var meta = Math.round(total * ritmo);
+
+    // Dia da entrega de cada entregue: pausada pela pausa, o resto pelo dev.
+    var diaEnt = function (m) {
+      if (iso(m.pausado_em) && (p.itens.pausadas || []).indexOf(m) >= 0) return iso(m.pausado_em);
+      return (CAP && CAP.diaDaEntrega ? CAP.diaDaEntrega(m) : '') || iso(m.primeira_validacao_em) || iso(m.entregue_em) || iso(m.concluido_em);
+    };
+    var burn = dias.filter(function (d) { return d <= hoje; }).map(function (d) {
+      var feitas = itEnt.filter(function (m) { var e = diaEnt(m); return e && e <= d; }).length;
+      return { d: d, aberto: total - feitas };
+    });
+
+    // Projetos: o que esta na sprint, por projeto; sem projeto numa linha so.
+    var projs = {};
+    ((D && D.projetos) || []).forEach(function (pj) { if (pj && pj.id) projs[pj.id] = pj; });
+    var grupos = {};
+    var poe = function (m, ent) {
+      var id = txt(m.projeto_id);
+      var k = id && projs[id] ? id : '';
+      var g = grupos[k] || (grupos[k] = { id: k, codigo: k ? txt(projs[k].codigo) : '', nome: k ? txt(projs[k].nome) : 'Fora dos projetos foco',
+                                          entregues: 0, faltam: 0, atrasadas: 0, itens: [] });
+      g.itens.push(m);
+      if (ent) g.entregues++; else { g.faltam++; if (atrasada(m)) g.atrasadas++; }
+    };
+    itEnt.forEach(function (m) { poe(m, true); });
+    itAbe.forEach(function (m) { poe(m, false); });
+    var lista = Object.keys(grupos).map(function (k) {
+      var g = grupos[k]; g.total = g.entregues + g.faltam; g.pct = g.total ? Math.round(g.entregues / g.total * 100) : 0; return g;
+    });
+    var projetos = lista.filter(function (g) { return g.id; })
+      .sort(function (a, b) { return b.total - a.total || b.faltam - a.faltam || a.codigo.localeCompare(b.codigo); });
+    var semProjeto = lista.filter(function (g) { return !g.id; })[0] || null;
+
+    // Placar do time: em dia (no ritmo ou acima) e quem precisa entregar (maior fila primeiro).
+    /* Por pessoa, do que e de dentro, com a regra do `rankingDaSprint`:
+       demanda de dupla conta inteira para cada um. */
+    var porNome = {};
+    var conta = function (m, ent) {
+      txt(m.dev).split('/').map(txt).filter(Boolean).forEach(function (n) {
+        var a = porNome[n] || (porNome[n] = { nome: n, total: 0, entregues: 0, atrasadas: 0 });
+        a.total++;
+        if (ent) a.entregues++; else if (atrasada(m)) a.atrasadas++;
+      });
+    };
+    itEnt.forEach(function (m) { conta(m, true); });
+    itAbe.forEach(function (m) { conta(m, false); });
+    var pessoas = Object.keys(porNome).map(function (n) {
+      var a = porNome[n]; a.aberto = a.total - a.entregues; a.pct = a.total ? Math.round(a.entregues / a.total * 100) : 0; return a;
+    });
+    var corte = Math.round(ritmo * 100);
+    var emDia = pessoas.filter(function (x) { return x.pct >= corte; })
+      .sort(function (a, b) { return b.pct - a.pct || b.entregues - a.entregues || a.nome.localeCompare(b.nome, 'pt-BR'); });
+    var precisam = pessoas.filter(function (x) { return x.pct < corte; })
+      .sort(function (a, b) { return b.aberto - a.aberto || a.pct - b.pct || a.nome.localeCompare(b.nome, 'pt-BR'); });
+
+    return {
+      rotulo: r, faixa: f, total: total, entregues: entregues, fora: foraLista.length,
+      faltam: total - entregues, atrasadas: atrasadas, noPrazo: total - entregues - atrasadas,
+      pctTotal: total ? Math.round(entregues / total * 100) : 0,
+      meta: meta, ritmo: corte, pctParcial: meta ? Math.min(100, Math.round(entregues / meta * 100)) : (total ? 100 : 0),
+      faltamMeta: Math.max(0, meta - entregues),
+      dias: dias, burn: burn, projetos: projetos, semProjeto: semProjeto,
+      emDia: emDia, precisam: precisam, itensAbertos: itAbe, itensEntregues: itEnt
+    };
+  }
+
+  /** Os projetos que a TV mostra: os pedidos (que existem na sprint), ate 4;
+   *  sem pedido nenhum, os quatro com mais demandas na sprint. */
+  function escolhidos(projetos, pedidos) {
+    var porChave = {};
+    projetos.forEach(function (g) { porChave[g.id] = g; if (g.codigo) porChave[g.codigo.toUpperCase()] = g; });
+    var vistos = {}, out = [];
+    (pedidos || []).forEach(function (k) {
+      var g = porChave[k] || porChave[String(k).toUpperCase()];
+      if (g && !vistos[g.id] && out.length < MAX_PROJETOS) { vistos[g.id] = true; out.push(g); }
+    });
+    return out.length ? out : projetos.slice(0, MAX_PROJETOS);
+  }
+
+  /* A JANELA DO GANTT: das demandas mostradas, sempre com a sprint dentro, e
+     com teto (60 dias para tras, 45 para a frente) — uma demanda de seis
+     meses achataria todas as outras. */
+  function janela(itens, f, hoje) {
+    var de = f ? f.de : hoje, ate = f ? f.ate : hoje;
+    itens.forEach(function (m) {
+      var i = iso(m.inicio), e = iso(m.entrega);
+      if (i && i < de) de = i;
+      if (e && e > ate) ate = e;
+    });
+    var min = somaDias(hoje, -60), max = somaDias(hoje, 45);
+    if (de < min) de = min;
+    if (ate > max) ate = max;
+    return { de: somaDias(de, -1), ate: somaDias(ate, 1) };
+  }
+
+  /* AS DATAS DA BARRA. Metade das demandas da sprint nao tem inicio ou
+     entrega preenchidos; sem substituto, a linha ficava vazia. Sem inicio, a
+     barra comeca na entrada na sprint (ou no primeiro dia dela); sem entrega,
+     termina no dia em que foi entregue ou, aberta, no fim da sprint. A barra
+     estimada sai tracejada, para ninguem ler como prazo combinado. */
+  function datasGantt(m, f, diaEnt) {
+    var i = iso(m.inicio), e = iso(m.entrega), estimada = !i || !e;
+    if (!i) i = iso(m.sprint_po_em) || (f ? f.de : '');
+    if (!e) e = (diaEnt && diaEnt(m)) || (f ? f.ate : '');
+    if (f && i && i > f.ate && !iso(m.inicio)) i = f.de;
+    return { inicio: i, entrega: e, estimada: estimada };
+  }
+
+  /** A barra de uma demanda na janela: left/width em %, e se foi cortada. */
+  function barra(m, jn) {
+    var tot = Math.max(1, difDias(jn.de, jn.ate));
+    var e = iso(m.entrega), i = iso(m.inicio) || (e ? somaDias(e, -1) : '');
+    if (!i && !e) return null;
+    if (!e) e = somaDias(i, 1);
+    if (e < i) { var t = i; i = e; e = t; }
+    var a = i < jn.de ? jn.de : i, b = e > jn.ate ? jn.ate : e;
+    if (b < jn.de || a > jn.ate) return null;
+    return { left: difDias(jn.de, a) / tot * 100, width: Math.max(0.8, (difDias(a, b) + 1) / tot * 100),
+             cortaIni: i < jn.de, cortaFim: e > jn.ate };
+  }
+
+  /** A situacao de cor da demanda no Gantt. */
+  function corDe(m, entregue, efetiva, etapa) {
+    if (entregue) return etapa(m) === 'concluido' ? 'ok' : 'in';
+    return efetiva(m) === 'atrasado' ? 'dg' : 'ac';
+  }
+
+  // Ordem das linhas: atrasadas, depois abertas pela entrega, depois as entregues.
+  function ordenaItens(g, entregueSet, efetiva) {
+    var peso = function (m) { return entregueSet[m.id] ? 2 : efetiva(m) === 'atrasado' ? 0 : 1; };
+    return g.itens.slice().sort(function (a, b) {
+      return peso(a) - peso(b) || String(iso(a.entrega) || '9999').localeCompare(String(iso(b.entrega) || '9999')) || String(a.codigo).localeCompare(String(b.codigo));
+    });
+  }
+
+  var api = { dadosDaTv: dadosDaTv, escolhidos: escolhidos, janela: janela, barra: barra, corDe: corDe, datasGantt: datasGantt, MAX_PROJETOS: MAX_PROJETOS };
+  if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
+  raiz.AXIS_TV = api;
+  if (!AX) return;
+  var H = AX.H;
+  var esc = H.esc;
+  function SP() { return raiz.SPRINTPO; }
+  /* ATRASADA E A REGRA DE PRAZO DO SISTEMA (`PRAZO.estaAtrasada`, a mesma do
+     inicio da sprint e das telas): `H.etapaDe` devolve a etapa gravada e nao
+     marca o atraso. */
+  function efetiva(m) {
+    var e = H.colunaDe(m);
+    return raiz.PRAZO && raiz.PRAZO.estaAtrasada && raiz.PRAZO.estaAtrasada(m, e, H.hoje()) ? 'atrasado' : e;
+  }
+
+  // ═══ PREFERENCIAS DA TV (no navegador) ═══════════════════════════════════
+  function lerLs(k, padrao) { try { var v = localStorage.getItem(k); return v == null ? padrao : JSON.parse(v); } catch (_) { return padrao; } }
+  function gravaLs(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} }
+  var est = { menuProj: false };
+
+  /* A rota manda (#tv/unico/EP-008,EP-009); sem ela, o que a TV guardou. */
+  function preferencias(ctx) {
+    var partes = txt(ctx.param).split('/').filter(Boolean);
+    var fmt = '', proj = null;
+    partes.forEach(function (p) {
+      if (FORMATOS.some(function (x) { return x.k === p; })) fmt = p;
+      else if (/^[A-Za-z]/.test(p)) proj = p.split(',').map(txt).filter(Boolean);
+    });
+    return {
+      formato: fmt || lerLs(CHAVE_FMT, 'por-projeto'),
+      projetos: proj || lerLs(CHAVE_PROJ, []),
+      trilha: lerLs(CHAVE_TRL, ''),
+      daRota: !!(fmt || proj)
+    };
+  }
+
+  // ═══ CSS ═════════════════════════════════════════════════════════════════
+  function css() {
+    if (document.getElementById('css-tela-tv')) return;
+    var s = document.createElement('style');
+    s.id = 'css-tela-tv';
+    s.textContent = [
+      '.axa .app.app-cheia{display:block}',
+      '.axa .app-cheia .main{padding:clamp(10px,1.1vw,22px) !important;gap:0 !important;min-height:100vh}',
+      // A .view do app e flex em coluna: ali a altura da grade nao conta como definida e as linhas fr ficam com 0.
+      '.axa .app-cheia .view{display:block}',
+      '.axa .tv{--tvf:clamp(11px,.78vw,17px);font-size:var(--tvf);display:grid;gap:clamp(8px,.7vw,14px);height:calc(100vh - 2*clamp(10px,1.1vw,22px));' +
+        'grid-template-columns:minmax(0,1.05fr) minmax(0,1fr) minmax(0,1.15fr);grid-template-rows:auto auto minmax(0,.9fr) minmax(0,1.25fr);' +
+        'grid-template-areas:"hd hd hd" "k k k" "bd pj tm" "gt gt tm"}',
+      '.axa .tv-hd{grid-area:hd;display:flex;align-items:center;gap:14px;flex-wrap:wrap;min-height:0;height:auto}',
+      '.axa .tv-hd .tt{flex:1;text-align:center;font-family:Montserrat,var(--font-ui);font-weight:800;font-size:2.1em;letter-spacing:-.01em;color:var(--tx)}',
+      '.axa .tv-hd .tt small{display:block;font-family:var(--font-ui);font-weight:600;font-size:.42em;color:var(--tx3);letter-spacing:0;margin-top:2px}',
+      '.axa .tv-hd .tv-lg{display:flex;align-items:center;gap:10px;min-width:180px}',
+      '.axa .tv-hd .tv-lg img{height:2.2em;width:auto}',
+      '.axa .tv-hd .ctl{display:flex;align-items:center;gap:8px;min-width:180px;justify-content:flex-end;flex-wrap:wrap;position:relative}',
+      '.axa .tv-hd .ctl .note{font-size:.85em}',
+      '.axa .tv-hd select,.axa .tv-hd .btns{height:2.4em;font-size:.9em}',
+      '.axa .tv-k{grid-area:k;display:grid;grid-template-columns:.8fr 1.3fr 1.3fr 1.3fr;gap:inherit}',
+      '.axa .tv-pn{background:rgba(var(--sf-rgb),.72);border:1px solid var(--bd);border-radius:14px;padding:.9em 1.1em;min-width:0;min-height:0;display:flex;flex-direction:column;gap:.6em;overflow:hidden}',
+      '.axa .tv-pn>h2{margin:0;font-size:1em;font-weight:700;color:var(--tx2);display:flex;align-items:center;gap:8px;justify-content:space-between}',
+      '.axa .tv-pn>h2 .note{font-weight:500;font-size:.85em}',
+      '.axa .tv-kpi .par{display:flex;align-items:baseline;justify-content:space-around;gap:12px;flex-wrap:wrap;flex:1}',
+      '.axa .tv-kpi .v{font-family:var(--font-mono);font-weight:700;font-size:3em;line-height:1;color:var(--tx)}',
+      '.axa .tv-kpi .v.sm{font-size:2.3em}',
+      '.axa .tv-kpi .l{font-size:1.25em;color:var(--tx2);margin-right:.35em}',
+      '.axa .tv-kpi .sub{font-size:.85em;color:var(--tx3);text-align:center}',
+      // Cores com prefixo: `.in` e `.ok` ja sao classes do app (o .in e o campo de formulario).
+      '.axa .tv .tc-ok{color:var(--ok-t)}.axa .tv .tc-wn{color:var(--wn-t)}.axa .tv .tc-dg{color:var(--dg-t)}.axa .tv .tc-in{color:var(--in-t)}.axa .tv .tc-ac{color:var(--ac-t)}',
+      '.axa .tv-bd{grid-area:bd}.axa .tv-pj{grid-area:pj}.axa .tv-tm{grid-area:tm}.axa .tv-gt{grid-area:gt}',
+      '.axa .tv-bd svg{flex:1;min-height:0;width:100%}',
+      '.axa .tv-tb{width:100%;border-collapse:collapse;font-size:.95em}',
+      '.axa .tv-tb th{font-weight:600;color:var(--tx3);text-align:left;padding:.35em .4em;border-bottom:1px solid var(--bd)}',
+      '.axa .tv-tb td{padding:.42em .4em;border-bottom:1px solid var(--bd3);white-space:nowrap}',
+      '.axa .tv-tb td.nm{overflow:hidden;text-overflow:ellipsis;max-width:14em}',
+      '.axa .tv-tb .num{text-align:right;font-family:var(--font-mono)}',
+      '.axa .tv-br{height:.8em;border-radius:3px;background:var(--track);overflow:hidden;min-width:5em}',
+      '.axa .tv-br i{display:block;height:100%;border-radius:3px}',
+      '.axa .tv-tm .sec{font-weight:700;font-size:.95em;margin-top:.2em}',
+      '.axa .tv-tm .cols{display:grid;grid-template-columns:1fr 1fr;gap:.25em 1em}',
+      '.axa .tv-ps{display:grid;grid-template-columns:minmax(0,1fr) 4.5em 3.2em 2.7em;align-items:center;gap:.5em;padding:.32em .5em;border-radius:6px;font-size:.92em}',
+      '.axa .tv-ps.p-ok{background:rgba(var(--ok-rgb),.1);color:var(--tx)}.axa .tv-ps.p-ru{background:rgba(var(--dg-rgb),.09);color:var(--tx)}',
+      '.axa .tv-ps .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}',
+      '.axa .tv-ps .num{text-align:right;font-family:var(--font-mono);color:var(--tx3)}',
+      '.axa .tv-ps .pc{text-align:right;font-family:var(--font-mono);font-weight:700}',
+      '.axa .tv-ps .pod{display:inline-flex;width:1.4em;height:1.4em;border-radius:50%;align-items:center;justify-content:center;font-size:.75em;font-weight:800;margin-right:.35em;background:var(--wn);color:#111}',
+      '.axa .tv-ps .atr{color:var(--dg-t);font-size:.8em;margin-left:.3em;font-weight:700}',
+      // Gantt
+      '.axa .tv-gt .grade{display:grid;gap:.7em;flex:1;min-height:0}',
+      '.axa .tv-gt .grade.g4{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr}',
+      '.axa .tv-gt .grade.g2{grid-template-columns:1fr 1fr}',
+      '.axa .tv-gt .grade.g1{grid-template-columns:1fr}',
+      '.axa .gtc{border:1px solid var(--bd3);border-radius:10px;padding:.5em .6em;display:flex;flex-direction:column;gap:.25em;min-height:0;overflow:hidden;background:rgba(var(--sf-rgb),.35)}',
+      '.axa .gtc .hd{display:flex;align-items:baseline;gap:.5em;font-size:.95em;white-space:nowrap;overflow:hidden;flex-shrink:0}',
+      '.axa .gtc>.gt-eixo,.axa .gtc>.gt-ln,.axa .gtc>.gt-mais{flex-shrink:0}',
+      '.axa .gtc .hd b{color:var(--ok-t);font-family:var(--font-mono)}',
+      '.axa .gtc .hd .nm{overflow:hidden;text-overflow:ellipsis;font-weight:700}',
+      '.axa .gtc .hd .dir{margin-left:auto;font-size:.85em;color:var(--tx3);display:flex;gap:.6em}',
+      '.axa .gt-eixo,.axa .gt-ln{display:grid;grid-template-columns:var(--gt-rot,15em) minmax(0,1fr);align-items:center;gap:.5em}',
+      '.axa .gt-eixo .tr{position:relative;height:1.3em;font-size:.75em;color:var(--tx4);font-family:var(--font-mono)}',
+      '.axa .gt-eixo .tr span{position:absolute;transform:translateX(-50%);white-space:nowrap}',
+      '.axa .gt-ln{font-size:.82em;min-height:1.55em}',
+      '.axa .gt-ln .rt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--tx2)}',
+      '.axa .gt-ln .rt code{font-family:var(--font-mono);color:var(--tx3);margin-right:.4em}',
+      '.axa .gt-ln.pj .rt{font-weight:800;color:var(--tx);font-size:1.05em}',
+      '.axa .gt-ln .tr{position:relative;height:1.15em;background:linear-gradient(90deg,transparent 0,transparent var(--sp-de),rgba(var(--ac-rgb),.07) var(--sp-de),rgba(var(--ac-rgb),.07) var(--sp-ate),transparent var(--sp-ate))}',
+      '.axa .gt-ln .tr .hj{position:absolute;top:-.3em;bottom:-.3em;width:2px;background:var(--wn);opacity:.85}',
+      '.axa .gt-ln .tr .b{position:absolute;top:.12em;bottom:.12em;border-radius:4px;min-width:4px}',
+      '.axa .gt-ln .tr .b.b-ok{background:var(--ok)}.axa .gt-ln .tr .b.b-in{background:var(--in)}.axa .gt-ln .tr .b.b-ac{background:var(--ac)}.axa .gt-ln .tr .b.b-dg{background:var(--dg)}',
+      '.axa .gt-ln .tr .b.b-est{background:transparent !important;border:2px dashed currentColor;box-sizing:border-box}.axa .gt-ln .tr .b.b-est.b-ok{color:var(--ok)}.axa .gt-ln .tr .b.b-est.b-in{color:var(--in)}.axa .gt-ln .tr .b.b-est.b-ac{color:var(--ac)}.axa .gt-ln .tr .b.b-est.b-dg{color:var(--dg)}',
+      '.axa .gt-ln .tr .b.b-ci{border-top-left-radius:0;border-bottom-left-radius:0}.axa .gt-ln .tr .b.b-cf{border-top-right-radius:0;border-bottom-right-radius:0}',
+      '.axa .gt-ln.pj .tr .b{top:.05em;bottom:.05em;background:rgba(var(--tx-rgb,200,210,230),.18);overflow:hidden}',
+      '.axa .gt-ln.pj .tr .b i{display:block;height:100%;background:var(--ok)}',
+      '.axa .gt-mais{font-size:.78em;color:var(--tx4);padding-left:.2em}',
+      '.axa .gt-leg{display:flex;gap:1em;font-size:.8em;color:var(--tx3);flex-wrap:wrap}',
+      '.axa .gt-leg i{display:inline-block;width:.9em;height:.6em;border-radius:2px;margin-right:.35em;vertical-align:.05em}',
+      // Escolha dos projetos
+      '.axa .tv-mp{position:absolute;right:0;top:calc(100% + 6px);z-index:30;background:var(--sf);border:1px solid var(--bd2);border-radius:12px;padding:10px;width:min(440px,90vw);max-height:60vh;overflow:auto;box-shadow:0 20px 50px rgba(0,0,0,.45);font-size:13px}',
+      '.axa .tv-mp label{display:flex;align-items:center;gap:8px;padding:6px 6px;border-radius:8px;cursor:pointer}',
+      '.axa .tv-mp label:hover{background:var(--sf2)}',
+      '.axa .tv-mp label.off{opacity:.45;cursor:not-allowed}',
+      '.axa .tv-mp .n{margin-left:auto;font-family:var(--font-mono);color:var(--tx3)}',
+      // Telas menores que uma TV: rola em vez de espremer.
+      '@media (max-width: 1100px){.axa .tv{height:auto;grid-template-columns:minmax(0,1fr);grid-template-rows:none;grid-template-areas:"hd" "k" "bd" "pj" "tm" "gt"}' +
+        '.axa .tv-k{grid-template-columns:repeat(2,minmax(0,1fr))}.axa .tv-gt .grade.g4,.axa .tv-gt .grade.g2{grid-template-columns:1fr;grid-template-rows:none}.axa .tv-tm .cols{grid-template-columns:1fr}}'
+    ].join('\n');
+    document.head.appendChild(s);
+  }
+
+  // ═══ PEDACOS ═════════════════════════════════════════════════════════════
+  function corPct(p) { return p >= 80 ? 'var(--ok)' : p >= 50 ? 'var(--wn)' : 'var(--dg)'; }
+  function corPctT(p) { return p >= 80 ? 'tc-ok' : p >= 50 ? 'tc-wn' : 'tc-dg'; }
+
+  function cartoes(x) {
+    var k = function (titulo, corpo, sub) {
+      return '<section class="tv-pn tv-kpi"><h2>' + esc(titulo) + '</h2><div class="par">' + corpo + '</div>' + (sub ? '<div class="sub">' + sub + '</div>' : '') + '</section>';
+    };
+    var par = function (rot, v, cls, sm) { return '<span><span class="l">' + esc(rot) + '</span><span class="v ' + (sm ? 'sm ' : '') + (cls || '') + '">' + v + '</span></span>'; };
+    return '<div class="tv-k">' +
+      k('Tasks na sprint', '<span class="v">' + x.total + '</span>') +
+      k('Entregues', par('Dentro da sprint', x.entregues, 'tc-ok') + par('Fora da sprint', x.fora, 'tc-in'), 'em validação conta como entregue') +
+      k('Faltam', par('No prazo', x.noPrazo, 'tc-wn') + par('Atrasadas', x.atrasadas, x.atrasadas ? 'tc-dg' : '')) +
+      k('Sprint entregue', par('Total', x.pctTotal + '%', corPctT(x.pctTotal), true) + par('Parcial', x.pctParcial + '%', corPctT(x.pctParcial), true),
+        'Meta hoje: ' + x.meta + ' · entregues ' + x.entregues + (x.faltamMeta ? ' · faltam <b class="tc-dg">' + x.faltamMeta + '</b>' : ' · no ritmo')) +
+      '</div>';
+  }
+
+  function svgBurn(x) {
+    var W = 600, Hh = 260, x0 = 40, x1 = 585, y0 = 18, y1 = 215;
+    var n = x.dias.length + 1;            // o ponto 0 e o inicio
+    var topo = Math.max(1, x.total);
+    var passo = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500].filter(function (q) { return Math.ceil(topo / q) <= 5; })[0] || 500;
+    topo = Math.ceil(topo / passo) * passo;
+    var X = function (i) { return n <= 1 ? (x0 + x1) / 2 : x0 + 10 + (x1 - x0 - 20) * i / (n - 1); };
+    var Y = function (v) { return y1 - (y1 - y0) * v / topo; };
+    var grade = '', rot = '';
+    for (var v = 0; v <= topo; v += passo) { grade += 'M' + x0 + ' ' + Y(v) + 'H' + x1; rot += '<text x="' + (x0 - 6) + '" y="' + (Y(v) + 4) + '" text-anchor="end">' + v + '</text>'; }
+    var dsem = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+    var eixo = '<text x="' + X(0) + '" y="240" text-anchor="middle">início</text>' + x.dias.map(function (d, i) {
+      return '<text x="' + X(i + 1) + '" y="240" text-anchor="middle">' + dsem[H.data(d).getDay()] + ' ' + d.slice(8, 10) + '/' + d.slice(5, 7) + '</text>';
+    }).join('');
+    var serie = [{ v: x.total, rot: 'início' }].concat(x.burn.map(function (b) { return { v: b.aberto, rot: H.dm(b.d) }; }));
+    var area = 'M' + X(0) + ' ' + Y(0) + serie.map(function (s, i) { return ' L' + X(i) + ' ' + Y(s.v); }).join('') + ' L' + X(serie.length - 1) + ' ' + Y(0) + ' Z';
+    var linha = serie.map(function (s, i) { return (i ? 'L' : 'M') + X(i) + ' ' + Y(s.v); }).join(' ');
+    var pts = serie.map(function (s, i) {
+      return '<circle cx="' + X(i) + '" cy="' + Y(s.v) + '" r="4"></circle><text x="' + X(i) + '" y="' + (Y(s.v) - 9) + '" text-anchor="middle" style="fill:var(--tx);font-weight:700">' + s.v + '</text>';
+    }).join('');
+    var idealFim = X(n - 1);
+    var hojeTxt = '';
+    return '<svg viewBox="0 0 ' + W + ' ' + Hh + '" preserveAspectRatio="none" role="img" aria-label="Tasks em aberto por dia: ' +
+      esc(serie.map(function (s) { return s.rot + ' ' + s.v; }).join(', ')) + '">' +
+      '<path d="' + grade + '" style="stroke:var(--bd);stroke-width:1;fill:none"></path>' +
+      '<g style="fill:var(--tx4);font-family:var(--font-mono);font-size:11px">' + rot + '</g>' +
+      '<path d="' + area + '" style="fill:rgba(var(--ok-rgb),.28);stroke:none"></path>' +
+      '<path d="M' + X(0) + ' ' + Y(x.total) + ' L' + idealFim + ' ' + Y(0) + '" style="stroke:var(--tx2);stroke-width:2;stroke-dasharray:7 6;fill:none"></path>' +
+      '<path d="' + linha + '" style="stroke:var(--ok);stroke-width:3;fill:none;stroke-linejoin:round"></path>' +
+      '<g style="fill:var(--ok-t);font-family:var(--font-mono);font-size:12px">' + pts + '</g>' + hojeTxt +
+      '<g style="fill:var(--tx3);font-family:var(--font-ui);font-size:11px">' + eixo + '</g></svg>';
+  }
+
+  function blocoBurn(x) {
+    return '<section class="tv-pn tv-bd"><h2>Burndown da sprint <span class="note">tasks em aberto · <span style="color:var(--ok-t)">■</span> real · ┄ ideal</span></h2>' +
+      (x.dias.length ? svgBurn(x) : H.vazio('chart', 'Sem dias úteis nesta sprint', '')) + '</section>';
+  }
+
+  function blocoProjetos(x) {
+    var linhas = x.projetos.concat(x.semProjeto ? [x.semProjeto] : []);
+    return '<section class="tv-pn tv-pj"><h2>Conclusão dos projetos foco na sprint</h2>' +
+      (linhas.length ? '<table class="tv-tb"><thead><tr><th>Projeto</th><th class="num">Entregues</th><th class="num">Faltam</th><th>% entregue</th><th class="num"></th></tr></thead><tbody>' +
+        linhas.slice(0, 8).map(function (g) {
+          return '<tr><td class="nm" title="' + esc((g.codigo ? g.codigo + ' · ' : '') + g.nome) + '">' + (g.codigo ? '<code style="color:var(--tx3);font-family:var(--font-mono);margin-right:.4em">' + esc(g.codigo) + '</code>' : '') + esc(g.nome) + '</td>' +
+            '<td class="num">' + g.entregues + '</td><td class="num' + (g.atrasadas ? ' tc-dg' : '') + '" title="' + g.atrasadas + ' atrasada(s)">' + g.faltam + '</td>' +
+            '<td style="width:30%"><div class="tv-br"><i style="width:' + g.pct + '%;background:' + corPct(g.pct) + '"></i></div></td>' +
+            '<td class="num ' + corPctT(g.pct) + '">' + g.pct + '%</td></tr>';
+        }).join('') + '</tbody></table>' + (linhas.length > 8 ? '<span class="gt-mais">+ ' + (linhas.length - 8) + ' projetos</span>' : '')
+        : H.vazio('package', 'Nada nesta sprint', '')) + '</section>';
+  }
+
+  function linhaPessoa(p, cls, pos) {
+    return '<div class="tv-ps ' + cls + '" title="' + esc(p.nome + ': ' + p.entregues + ' de ' + p.total + ' entregues, ' + p.aberto + ' em aberto' + (p.atrasadas ? ', ' + p.atrasadas + ' atrasada(s)' : '')) + '">' +
+      '<span class="nm">' + (pos ? '<span class="pod">' + pos + '</span>' : '') + esc(p.nome) + (p.atrasadas ? '<span class="atr">' + p.atrasadas + ' atr.</span>' : '') + '</span>' +
+      '<span class="tv-br"><i style="width:' + p.pct + '%;background:' + corPct(p.pct) + '"></i></span>' +
+      '<span class="num">' + p.entregues + '/' + p.total + '</span><span class="pc ' + corPctT(p.pct) + '">' + p.pct + '%</span></div>';
+  }
+
+  function blocoTime(x) {
+    return '<section class="tv-pn tv-tm"><h2>Placar do time <span class="note">ritmo esperado hoje: ' + x.ritmo + '%</span></h2>' +
+      '<div class="sec tc-ok">Em dia · no ritmo da sprint ou acima</div>' +
+      (x.emDia.length ? '<div class="cols">' + x.emDia.map(function (p, i) { return linhaPessoa(p, 'p-ok', i < 3 ? i + 1 : 0); }).join('') + '</div>'
+        : '<span class="note">Ninguém no ritmo ainda.</span>') +
+      '<div class="sec tc-dg" style="margin-top:.5em">Precisam entregar · maior fila primeiro</div>' +
+      (x.precisam.length ? '<div class="cols">' + x.precisam.map(function (p) { return linhaPessoa(p, 'p-ru', 0); }).join('') + '</div>'
+        : '<span class="note">Todo mundo no ritmo.</span>') + '</section>';
+  }
+
+  // ── Gantt ─────────────────────────────────────────────────────────────
+  function eixoGantt(jn) {
+    var tot = Math.max(1, difDias(jn.de, jn.ate));
+    var passo = Math.max(1, Math.ceil(tot / 7));
+    var marcas = '';
+    for (var k = 1; k < tot; k += passo) {
+      var d = somaDias(jn.de, k);
+      marcas += '<span style="left:' + (k / tot * 100) + '%">' + d.slice(8, 10) + '/' + d.slice(5, 7) + '</span>';
+    }
+    return '<div class="gt-eixo"><span></span><div class="tr">' + marcas + '</div></div>';
+  }
+  function estiloTrilho(jn, f, hoje) {
+    var tot = Math.max(1, difDias(jn.de, jn.ate));
+    var pc = function (d) { return Math.max(0, Math.min(100, difDias(jn.de, d) / tot * 100)); };
+    return { estilo: f ? '--sp-de:' + pc(f.de) + '%;--sp-ate:' + pc(somaDias(f.ate, 1)) + '%' : '', hoje: pc(hoje) };
+  }
+  function linhaDemanda(m, jn, tri, cor, dt) {
+    var b = barra(dt || m, jn);
+    var tit = (m.codigo || '') + ' · ' + (m.titulo || '') + (m.dev ? ' · ' + m.dev : '') + (m.inicio ? ' · início ' + H.dm(m.inicio) : '') + (m.entrega ? ' · entrega ' + H.dm(m.entrega) : ' · sem entrega');
+    return '<div class="gt-ln" title="' + esc(tit) + '"><span class="rt"><code>' + esc(m.codigo || '—') + '</code>' + esc(m.titulo || '') + '</span>' +
+      '<div class="tr" style="' + tri.estilo + '"><span class="hj" style="left:' + tri.hoje + '%"></span>' +
+      (b ? '<span class="b b-' + cor + (dt && dt.estimada ? ' b-est' : '') + (b.cortaIni ? ' b-ci' : '') + (b.cortaFim ? ' b-cf' : '') + '" style="left:' + b.left + '%;width:' + b.width + '%"></span>' : '') +
+      '</div></div>';
+  }
+  function linhaProjeto(g, jn, tri, dtDe) {
+    var ini = '', fim = '';
+    g.itens.forEach(function (m) {
+      var d = dtDe(m), i = d.inicio, e = d.entrega;
+      if (i && (!ini || i < ini)) ini = i;
+      if (e && (!fim || e > fim)) fim = e;
+    });
+    var b = ini ? barra({ inicio: ini, entrega: fim }, jn) : null;
+    return '<div class="gt-ln pj" title="' + esc(g.codigo + ' · ' + g.nome + ': ' + g.entregues + ' de ' + g.total + ' entregues (' + g.pct + '%)') + '">' +
+      '<span class="rt">' + esc(g.codigo ? g.codigo + ' · ' : '') + esc(g.nome) + ' <span class="' + corPctT(g.pct) + '" style="font-family:var(--font-mono)">' + g.pct + '%</span></span>' +
+      '<div class="tr" style="' + tri.estilo + '"><span class="hj" style="left:' + tri.hoje + '%"></span>' +
+      (b ? '<span class="b" style="left:' + b.left + '%;width:' + b.width + '%"><i style="width:' + g.pct + '%"></i></span>' : '') + '</div></div>';
+  }
+
+  function blocoGantt(x, sel, fmt, ctxGt) {
+    var hoje = ctxGt.hoje, f = x.faixa;
+    var entSet = {};
+    x.itensEntregues.forEach(function (m) { entSet[m.id] = true; });
+    var efetiva = ctxGt.efetiva, etapa = ctxGt.etapa;
+    var leg = '<span class="gt-leg"><span><i style="background:var(--ok)"></i>concluída</span><span><i style="background:var(--in)"></i>em validação</span>' +
+      '<span><i style="background:var(--ac)"></i>no prazo</span><span><i style="background:var(--dg)"></i>atrasada</span>' +
+      '<span><i style="border:2px dashed var(--tx3);background:transparent"></i>data estimada</span>' +
+      '<span><i style="background:var(--wn);width:2px"></i>hoje</span><span><i style="background:rgba(var(--ac-rgb),.25)"></i>sprint</span></span>';
+    var titulo = '<h2>Projetos foco · ' + esc(fmt === 'unico' ? 'Gantt único' : 'Gantt por projeto') + leg + '</h2>';
+    if (!sel.length) return '<section class="tv-pn tv-gt">' + titulo + H.vazio('package', 'Nenhum projeto com demanda nesta sprint', 'As demandas sem projeto aparecem na tabela ao lado.') + '</section>';
+    var corM = function (m) { return corDe(m, !!entSet[m.id], efetiva, etapa); };
+    var CAPg = raiz.CAPACIDADE;
+    var diaEnt = function (m) { return entSet[m.id] ? ((CAPg && CAPg.diaDaEntrega ? CAPg.diaDaEntrega(m) : '') || iso(m.entregue_em) || iso(m.concluido_em)) : ''; };
+    var cacheDt = {};
+    var dtDe = function (m) { return cacheDt[m.id] || (cacheDt[m.id] = datasGantt(m, f, diaEnt)); };
+    var datasDe = function (lista) { return lista.map(dtDe); };
+    var h;
+    if (fmt === 'unico') {
+      var todos = [];
+      sel.forEach(function (g) { todos = todos.concat(g.itens); });
+      var jn = janela(datasDe(todos), f, hoje), tri = estiloTrilho(jn, f, hoje);
+      var porProj = Math.max(2, Math.floor(ctxGt.linhas / sel.length) - 1);
+      h = '<div class="gtc" style="flex:1">' + eixoGantt(jn) + sel.map(function (g) {
+        var its = ordenaItens(g, entSet, efetiva);
+        return linhaProjeto(g, jn, tri, dtDe) + its.slice(0, porProj).map(function (m) { return linhaDemanda(m, jn, tri, corM(m), dtDe(m)); }).join('') +
+          (its.length > porProj ? '<span class="gt-mais">+ ' + (its.length - porProj) + ' demandas de ' + esc(g.codigo || g.nome) + '</span>' : '');
+      }).join('') + '</div>';
+    } else {
+      var cls = sel.length >= 3 ? 'g4' : sel.length === 2 ? 'g2' : 'g1';
+      var maxLin = sel.length >= 3 ? Math.max(3, Math.floor(ctxGt.linhas / 2) - 4) : Math.max(4, ctxGt.linhas - 3);
+      h = '<div class="grade ' + cls + '">' + sel.map(function (g) {
+        var its = ordenaItens(g, entSet, efetiva);
+        var jn2 = janela(datasDe(g.itens), f, hoje), tri2 = estiloTrilho(jn2, f, hoje);
+        return '<div class="gtc" style="--gt-rot:' + (sel.length >= 3 ? '11em' : '16em') + '"><div class="hd"><span class="nm">' + esc(g.codigo ? g.codigo + ' · ' : '') + esc(g.nome) + '</span>' +
+          '<span class="dir"><span><b>' + g.entregues + '</b> entregues</span><span>' + g.faltam + ' faltam</span>' + (g.atrasadas ? '<span class="tc-dg">' + g.atrasadas + ' atrasadas</span>' : '') +
+          '<span class="' + corPctT(g.pct) + '">' + g.pct + '%</span></span></div>' + eixoGantt(jn2) +
+          its.slice(0, maxLin).map(function (m) { return linhaDemanda(m, jn2, tri2, corM(m), dtDe(m)); }).join('') +
+          (its.length > maxLin ? '<span class="gt-mais">+ ' + (its.length - maxLin) + ' demandas</span>' : '') + '</div>';
+      }).join('') + '</div>';
+    }
+    return '<section class="tv-pn tv-gt">' + titulo + h + '</section>';
+  }
+
+  // ── Escolha dos projetos (ate 4) ──────────────────────────────────────
+  function menuProjetos(x, sel) {
+    var marc = {};
+    sel.forEach(function (g) { marc[g.id] = true; });
+    var cheio = sel.length >= MAX_PROJETOS;
+    return '<div class="tv-mp" role="dialog" aria-label="Projetos visíveis no Gantt">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b>Projetos no Gantt (até ' + MAX_PROJETOS + ')</b>' +
+      '<button type="button" class="btns" data-tv="mp-fechar">Fechar</button></div>' +
+      x.projetos.map(function (g) {
+        var on = !!marc[g.id], off = !on && cheio;
+        return '<label class="' + (off ? 'off' : '') + '"><input type="checkbox" data-tv-proj="' + esc(g.id) + '"' + (on ? ' checked' : '') + (off ? ' disabled' : '') + '>' +
+          '<span>' + esc(g.codigo ? g.codigo + ' · ' : '') + esc(g.nome) + '</span><span class="n">' + g.total + '</span></label>';
+      }).join('') +
+      '<div style="display:flex;justify-content:space-between;margin-top:6px"><button type="button" class="btns" data-tv="mp-auto">Os 4 com mais demandas</button>' +
+      '<span class="note" style="align-self:center">' + sel.length + ' de ' + MAX_PROJETOS + '</span></div></div>';
+  }
+
+  // ═══ A TELA ══════════════════════════════════════════════════════════════
+  function montar(ctx) {
+    css();
+    var D = ctx.D, S = SP();
+    var r = H.sprintAtual();
+    if (!S || !r) return '<div class="tv">' + H.vazio('refresh', 'Sem sprint atual', 'Não há sprint no calendário para hoje.') + '</div>';
+    var pref = preferencias(ctx);
+    var o = { SP: S, CAP: raiz.CAPACIDADE, etapa: H.colunaDe, efetiva: efetiva, hoje: H.hoje(), trilha: pref.trilha };
+    var x = dadosDaTv(D, r, o);
+    var sel = escolhidos(x.projetos, pref.projetos);
+    var f = x.faixa;
+    var nomeTr = !pref.trilha ? 'Tecnologia' : pref.trilha === 'tecnologia' ? 'Desenvolvimento' : ((S.TRILHAS.filter(function (t) { return t.k === pref.trilha; })[0] || {}).nome || pref.trilha);
+    var sit = S.situacaoDaSprint(D, r);
+    var quando = AX.APP.carregadoEm ? new Date(AX.APP.carregadoEm) : new Date();
+    var hhmm = String(quando.getHours()).padStart(2, '0') + ':' + String(quando.getMinutes()).padStart(2, '0');
+    var logado = !!AX.APP.token;
+    var hd = '<div class="tv-hd"><span class="tv-lg"><img src="axis/marca/axis-logo-branco-crop.png" alt="AXIS"></span>' +
+      '<div class="tt">' + esc(nomeTr) + ' · Sprint ' + esc(S.rotuloCurto(r)) +
+      '<small>' + (f ? esc(H.dm(f.de) + ' a ' + H.dm(f.ate)) : '') + ' · ' + esc(sit === 'em_curso' ? 'em curso' : sit === 'fechada' ? 'fechada' : 'montando') +
+      ' · dados de ' + hhmm + '</small></div>' +
+      '<div class="ctl">' +
+      '<select data-tv="trilha" aria-label="Time">' + [['', 'Todos'], ['tecnologia', 'Desenvolvimento'], ['dados_bi', 'Dados/BI'], ['sales_ops', 'Sales Ops']].map(function (t) {
+        return '<option value="' + t[0] + '"' + (t[0] === pref.trilha ? ' selected' : '') + '>' + t[1] + '</option>';
+      }).join('') + '</select>' +
+      '<select data-tv="formato" aria-label="Formato do Gantt">' + FORMATOS.map(function (t) {
+        return '<option value="' + t.k + '"' + (t.k === pref.formato ? ' selected' : '') + '>' + t.rot + '</option>';
+      }).join('') + '</select>' +
+      '<button type="button" class="btns" data-tv="mp" aria-expanded="' + est.menuProj + '">' + H.ico('layers') + ' Projetos (' + sel.length + '/' + MAX_PROJETOS + ')</button>' +
+      '<button type="button" class="btns" data-tv="cheia" title="Tela cheia">' + H.ico('present') + '</button>' +
+      (logado ? '<a class="btns" href="#sprints/atual" title="Sair da TV">' + H.ico('x') + '</a>' : '') +
+      (est.menuProj ? menuProjetos(x, sel) : '') + '</div></div>';
+    // Linhas de Gantt que cabem: o bloco do Gantt tem ~42% da altura e cada linha ~24 px.
+    var linhas = Math.max(8, Math.floor((window.innerHeight || 1080) * 0.42 / 24));
+    return '<div class="tv">' + hd + cartoes(x) + blocoBurn(x) + blocoProjetos(x) + blocoTime(x) +
+      blocoGantt(x, sel, pref.formato, { hoje: o.hoje, efetiva: efetiva, etapa: H.colunaDe, linhas: linhas }) + '</div>';
+  }
+
+  function ligar(el, ctx) {
+    var redesenha = function () { el.innerHTML = montar(ctx); };
+    var pref = function () { return preferencias(ctx); };
+    /* Mudou pela tela: grava no navegador e tira o que a rota fixava, para a
+       escolha valer (a rota so manda enquanto ninguem mexe). */
+    var semRota = function () { if (pref().daRota) { try { history.replaceState(null, '', location.pathname + location.search + '#tv'); } catch (_) {} ctx.param = ''; } };
+    el.onchange = function (e) {
+      var t = e.target;
+      if (t.getAttribute('data-tv') === 'trilha') { gravaLs(CHAVE_TRL, t.value); redesenha(); return; }
+      if (t.getAttribute('data-tv') === 'formato') { var p0 = pref(); gravaLs(CHAVE_PROJ, p0.projetos); semRota(); gravaLs(CHAVE_FMT, t.value); redesenha(); return; }
+      var pid = t.getAttribute('data-tv-proj');
+      if (pid != null) {
+        var S = SP();
+        var x = dadosDaTv(ctx.D, H.sprintAtual(), { SP: S, CAP: raiz.CAPACIDADE, etapa: H.colunaDe, efetiva: efetiva, hoje: H.hoje(), trilha: pref().trilha });
+        var atuais = escolhidos(x.projetos, pref().projetos).map(function (g) { return g.id; });
+        if (t.checked) { if (atuais.indexOf(pid) < 0 && atuais.length < MAX_PROJETOS) atuais.push(pid); }
+        else atuais = atuais.filter(function (k) { return k !== pid; });
+        gravaLs(CHAVE_FMT, pref().formato); semRota(); gravaLs(CHAVE_PROJ, atuais);
+        redesenha();
+      }
+    };
+    el.onclick = function (e) {
+      var b = e.target.closest('[data-tv]');
+      if (!b || b.tagName === 'SELECT') return;
+      var a = b.getAttribute('data-tv');
+      if (a === 'mp') { est.menuProj = !est.menuProj; redesenha(); }
+      else if (a === 'mp-fechar') { est.menuProj = false; redesenha(); }
+      else if (a === 'mp-auto') { gravaLs(CHAVE_FMT, pref().formato); semRota(); gravaLs(CHAVE_PROJ, []); redesenha(); }
+      else if (a === 'cheia') {
+        var d = document.documentElement;
+        if (document.fullscreenElement) document.exitFullscreen && document.exitFullscreen();
+        else if (d.requestFullscreen) d.requestFullscreen().catch(function () {});
+      }
+    };
+  }
+
+  AX.tela({
+    id: 'tv',
+    rotulo: 'TV da sprint',
+    papeis: ['admin', 'analista', 'dev', 'consulta'],
+    param: true,
+    cheia: true,
+    visao: true,
+    titulo: function () { return 'TV da sprint'; },
+    render: function (el, ctx) { return montar(ctx); },
+    depois: function (el, ctx) { ligar(el, ctx); }
+  });
+})(typeof window !== 'undefined' ? window : globalThis);

@@ -705,7 +705,9 @@
     var h = '<header class="sp-hd"><div class="tt"><div class="row" style="gap:10px">' +
       '<h1 class="h1">Sprint ' + esc(curto(r)) + '</h1>' + chipsSituacao(D, r) + '</div>' +
       '<span class="sub">' + esc(txtFaixa(f)) + ' · time ' + esc(nomeTrilha(tr)) + ' · ' + esc(situacaoTxt(D, r)) + '</span></div>' +
-      '<div class="ac"><select class="sp-sel" id="sp-sel" aria-label="Sprint">' + opcoes + '</select>' + botao + '</div></header>';
+      '<div class="ac"><select class="sp-sel" id="sp-sel" aria-label="Sprint">' + opcoes + '</select>' + botao +
+      // A TV da sprint (#tv, 10/12/2026): a sprint atual em tela cheia, para apresentar.
+      '<a class="btn" href="#tv" title="A sprint atual em tela cheia, para a TV">' + H.ico('present') + ' Modo TV</a></div></header>';
 
     h += htmlLinhaSprints(D, r, tr);
     h += htmlTrilhas(D, r);

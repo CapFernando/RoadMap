@@ -30852,8 +30852,9 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const fA = corpo(AXA, 'async function api(action, extra) {') || '';
     ok(fA.includes('APP.visao && chaveVisao() ? { chave: chaveVisao() }'), 'no modo, a leitura leva a chave que o Worker confere (VIEW_CHAVE)');
     const fD = corpo(AXA, 'function desenharVisao(manterRolagem) {') || '';
-    ok(fD.includes("r.tela !== 'planejamento'") && fD.includes('APP.telas.planejamento') && !fD.includes('htmlMenu') && !fD.includes("data-acao=\"novo\""),
-       'o modo so desenha o Planejamento, sem menu nem Nova demanda');
+    // Desde 10/12/2026 abrem tambem as telas com `visao: true` (a TV da sprint); o resto volta ao Planejamento.
+    ok(fD.includes('if (!abreNaVisao(r.tela)) {') && fD.includes('APP.telas.planejamento') && !fD.includes('htmlMenu') && !fD.includes("data-acao=\"novo\""),
+       'o modo so desenha o Planejamento e as telas de visao (a TV), sem menu nem Nova demanda');
     const fG = corpo(AXA, 'async function gravarAgora(patch, o) {') || '';
     ok(fG.includes("['admin', 'analista', 'dev'].indexOf(APP.papel) < 0"), 'gravar continua recusado para Consulta (o papel do modo)');
   }
@@ -31530,6 +31531,62 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        /data-axa-acao="epico"/.test(IT) && /VINCULO\.somaEpico\(lista\(\), m\)/.test(IT) &&
        /H\.chip\('Épico', 'pu'/.test(BL) && /epico: async function \(m\)/.test(fs.readFileSync('axis-acoes.js', 'utf8')),
        'epico: a tag ao lado do codigo no card, no Item e no backlog, e o botao de converter no Item');
+  }
+
+  /* A TV DA SPRINT (#tv, 10/12/2026): os numeros sao os do placar do sistema,
+     arrumados para a TV, e o Gantt dos projetos em dois formatos. */
+  sec('TV da sprint: cartoes, burndown, projetos, placar do time e Gantt');
+  {
+    const TV = require('./axis-tela-tv.js');
+    const SPt = require('./sprint.js');
+    const R = 'S2-12-2026', HOJE_TV = '2026-12-10';   // quinta: 4 de 5 dias uteis corridos
+    const hs = (s, em) => [{ sprint: s, em: em || '2026-12-04', por: 'PO' }];
+    const base = (id, extra) => Object.assign({ id, codigo: 'AX-' + id, titulo: 'T' + id, dev: 'Ana', tema_id: 't1', sprint_po: R, sprint_po_historico: hs(R),
+      status_planejamento: 'em_andamento', inicio: '2026-12-07', entrega: '2026-12-11' }, extra || {});
+    const ms = [
+      base('1', { status_planejamento: 'concluido', primeira_validacao_em: '2026-12-08', entregue_em: '2026-12-08', projeto_id: 'p1' }),
+      base('2', { status_planejamento: 'validacao', primeira_validacao_em: '2026-12-09', entregue_em: '2026-12-09', projeto_id: 'p1' }),
+      base('3', { projeto_id: 'p1' }),
+      base('4', { entrega: '2026-12-08', projeto_id: 'p2', dev: 'Bia' }),
+      base('5', { dev: 'Bia' }),
+      // entregue sem sprint no periodo: "fora da sprint"
+      base('6', { sprint_po: '', sprint_po_historico: [], status_planejamento: 'concluido', primeira_validacao_em: '2026-12-09', entregue_em: '2026-12-09' }),
+      // entregue sem sprint ANTES da sprint: fora da conta
+      base('7', { sprint_po: '', sprint_po_historico: [], status_planejamento: 'concluido', primeira_validacao_em: '2026-11-20', entregue_em: '2026-11-20' }),
+    ];
+    const D = { melhorias: ms, feriados: [], projetos: [{ id: 'p1', codigo: 'EP-001', nome: 'Um' }, { id: 'p2', codigo: 'EP-002', nome: 'Dois' }],
+                sprints: [{ rotulo: R, iniciada_em: '2026-12-07', iniciada_por: 'PO' }] };
+    const etapa = (m) => m.status_planejamento;
+    const efetiva = (m) => (['em_andamento', 'planejado'].includes(m.status_planejamento) && m.entrega && m.entrega < HOJE_TV) ? 'atrasado' : m.status_planejamento;
+    const CAPt = require('./capacidade.js');
+    const x = TV.dadosDaTv(D, R, { SP: SPt, CAP: CAPt, etapa, efetiva, hoje: HOJE_TV, trilha: '' });
+    ok(x.total === 5 && x.entregues === 2 && x.faltam === 3 && x.atrasadas === 1 && x.noPrazo === 2, 'cartoes: total, entregues (em validacao conta), faltam no prazo e atrasadas', JSON.stringify({ t: x.total, e: x.entregues, f: x.faltam, a: x.atrasadas, n: x.noPrazo }));
+    ok(x.fora === 1, 'fora da sprint: so o entregue sem sprint DENTRO do periodo da sprint', String(x.fora));
+    ok(x.ritmo === 80 && x.meta === 4 && x.pctTotal === 40 && x.pctParcial === 50 && x.faltamMeta === 2,
+       'meta de hoje = total x dias corridos / dias da sprint (4 de 5); parcial = entregues / meta', JSON.stringify({ r: x.ritmo, m: x.meta, t: x.pctTotal, p: x.pctParcial }));
+    ok(x.burn.map((b) => b.aberto).join(',') === '5,4,3,3', 'burndown: tasks em aberto no fim de cada dia ate hoje', x.burn.map((b) => b.d + ':' + b.aberto).join(' '));
+    const p1 = x.projetos.find((g) => g.id === 'p1');
+    ok(x.projetos[0].id === 'p1' && p1.entregues === 2 && p1.faltam === 1 && p1.pct === 67 && x.semProjeto && x.semProjeto.total === 1,
+       'projetos foco: por projeto, do que esta na sprint; sem projeto numa linha so', JSON.stringify(x.projetos.map((g) => [g.codigo, g.entregues, g.faltam, g.pct])));
+    ok(x.emDia.length === 0 && x.precisam.map((p) => p.nome).join() === 'Bia,Ana' && x.precisam.find((p) => p.nome === 'Bia').atrasadas === 1,
+       'placar do time: abaixo do ritmo vai para "precisam entregar", com as atrasadas de cada um', JSON.stringify(x.precisam));
+    // Escolha dos projetos: ate 4, pelo id ou pelo codigo; sem escolha, os de mais demandas.
+    const ps = ['a', 'b', 'c', 'd', 'e'].map((k, i) => ({ id: k, codigo: 'EP-00' + i, total: 10 - i }));
+    ok(TV.escolhidos(ps, []).map((g) => g.id).join('') === 'abcd' && TV.escolhidos(ps, ['EP-004', 'b', 'zzz']).map((g) => g.id).join('') === 'eb' &&
+       TV.escolhidos(ps, ['a', 'b', 'c', 'd', 'e']).length === 4, 'escolha dos projetos: ate 4, pelo id ou codigo; sem escolha, os 4 com mais demandas');
+    // Gantt: janela com a sprint dentro e teto; barra cortada nas pontas.
+    const f = SPt.faixaDaSprint(R, []);
+    const jn = TV.janela([{ inicio: '2025-01-01', entrega: '2026-12-15' }], f, HOJE_TV);
+    ok(jn.de >= '2026-10-10' && jn.ate >= '2026-12-12', 'janela do Gantt: com a sprint dentro e no maximo 60 dias para tras', JSON.stringify(jn));
+    const b = TV.barra({ inicio: '2025-01-01', entrega: '2026-12-15' }, jn);
+    ok(b && b.cortaIni && !b.cortaFim && b.left === 0 && b.width > 0, 'barra comecando antes da janela sai cortada no inicio', JSON.stringify(b));
+    ok(TV.barra({}, jn) === null && TV.corDe({}, true, () => '', () => 'concluido') === 'ok' && TV.corDe({}, false, () => 'atrasado', () => '') === 'dg',
+       'sem datas nao desenha barra; cores: concluida verde, atrasada vermelha');
+    const APPt = fs.readFileSync('axis-app.js', 'utf8'), AXH2 = fs.readFileSync('axis.html', 'utf8');
+    ok(/function abreNaVisao\(id\) \{ return id === 'planejamento' \|\| !!\(APP\.telas\[id\] && APP\.telas\[id\]\.visao\); \}/.test(APPt) && /if \(t && t\.cheia\) \{/.test(APPt),
+       'o app desenha a tela cheia e abre no link sem login as telas que declaram visao');
+    ok(/<script src="axis-tela-tv\.js\?v=[0-9a-f]+"><\/script>/.test(AXH2) && /href="#tv"/.test(fs.readFileSync('axis-tela-sprints.js', 'utf8')),
+       'a TV carrega no app e a aba Sprint atual tem o botao Modo TV');
   }
 
   Promise.all(pendentes).then(() => {
