@@ -31608,6 +31608,25 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const TVT = fs.readFileSync('axis-tela-tv.js', 'utf8');
     ok(/data-tv="atualizar"/.test(TVT) && /H\.recarregar \? H\.recarregar\(\)/.test(TVT) && /var REDESENHO_MS = 5 \* 60 \* 1000;/.test(TVT),
        'TV: botao Atualizar (rele a base na hora) e redesenho a cada 5 min para o que depende do relogio');
+    // AS TVS SAO CONFIGURADAS NO SISTEMA (perfis na chave `tvs`), e o sistema forca a recarga.
+    ok(TV.perfisDaTv({}).length === 1 && TV.perfilDaTv({}, 'qualquer').id === 'padrao' && TV.perfilDaTv({}, '').formato === 'por-projeto',
+       'TV: sem nada configurado existe a TV principal, e id desconhecido cai nela');
+    const sv = TV.salvarPerfilTv([], { nome: 'TV da Sala', trilha: 'dados_bi', formato: 'unico', projetos: ['p1', 'p2'] }, 'Ana', '2026-12-10T10:00:00Z');
+    ok(sv.ok && sv.perfil.id === 'tv-da-sala' && sv.perfil.trilha === 'dados_bi' && sv.perfil.por === 'Ana', 'TV nova: id pelo nome, guarda time, formato, projetos e quem alterou', JSON.stringify(sv.perfil));
+    ok(!TV.salvarPerfilTv(sv.lista, { nome: 'tv da sala', trilha: '', formato: 'unico', projetos: [] }).ok &&
+       !TV.salvarPerfilTv([], { nome: 'X', trilha: '', formato: 'unico', projetos: ['a', 'b', 'c', 'd', 'e'] }).ok &&
+       !TV.salvarPerfilTv([], { nome: 'X', trilha: 'outro', formato: 'unico', projetos: [] }).ok && !TV.salvarPerfilTv([], { nome: '', trilha: '', formato: 'unico', projetos: [] }).ok,
+       'TV: recusa nome repetido, mais de 4 projetos, time invalido e nome vazio');
+    const fz = TV.forcarTv(sv.lista, '*', '2026-12-10T11:00:00Z', 'Ana');
+    ok(fz.ok && fz.n === 2 && TV.perfisDaTv({ tvs: fz.lista }).every((t) => t.forcar_em === '2026-12-10T11:00:00Z'), 'forcar em todas: marca a TV principal e as cadastradas');
+    ok(TV.deveRecarregar('', { forcar_em: '2026-12-10T11:00:00Z' }) && !TV.deveRecarregar('2026-12-10T11:00:00Z', { forcar_em: '2026-12-10T11:00:00Z' }) && !TV.deveRecarregar(null, { forcar_em: 'x' }),
+       'a TV recarrega so quando a marca muda depois de aberta');
+    ok(!TV.excluirPerfilTv(fz.lista, 'padrao').ok && TV.excluirPerfilTv(fz.lista, 'tv-da-sala').lista.length === 1, 'a TV principal nao se exclui; as outras sim');
+    const TVT2 = fs.readFileSync('axis-tela-tv.js', 'utf8'), CFG2 = fs.readFileSync('axis-tela-configuracoes.js', 'utf8');
+    ok(!/localStorage/.test(TVT2) && /var pf = perfilDaTv\(ctx\.D, idDaRota\(ctx\)\);/.test(TVT2) && /deveRecarregar\(_forcarVisto\[pf\.id\], pf\)/.test(TVT2),
+       'a TV le o perfil da base pela rota (nada no navegador) e recarrega com a marca de forcar');
+    ok(/id: 'tv', rotulo: 'TV da sprint', real: true/.test(CFG2) && /aba === 'tv' \? secTv\(ctx\)/.test(CFG2) && /r\.raiz = \{ tvs: r\.lista \};/.test(CFG2),
+       'Configuracoes tem o painel TV da sprint, que grava a chave tvs da base');
     const APPt = fs.readFileSync('axis-app.js', 'utf8'), AXH2 = fs.readFileSync('axis.html', 'utf8');
     ok(/function abreNaVisao\(id\) \{ return id === 'planejamento' \|\| !!\(APP\.telas\[id\] && APP\.telas\[id\]\.visao\); \}/.test(APPt) && /if \(t && t\.cheia\) \{/.test(APPt),
        'o app desenha a tela cheia e abre no link sem login as telas que declaram visao');

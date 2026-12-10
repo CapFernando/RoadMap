@@ -8,8 +8,9 @@
    dois formatos para validar o melhor:
      - por projeto: um Gantt para cada um dos (ate) quatro projetos marcados;
      - unico: um Gantt so, com os quatro projetos e as demandas de cada um.
-   Os projetos sao marcados num checkbox (ate quatro) e a escolha fica no
-   navegador da TV. Tambem dao para vir na rota: #tv/unico/EP-008,EP-009.
+   Time, formato e projetos (ate quatro) de cada TV sao configurados no
+   sistema, em Configuracoes › TV da sprint, e chegam a TV sozinhos (ver
+   `perfisDaTv`); de la tambem se forca a TV a recarregar.
 
    A CONTA E PELA FLAG (decisao de 10/12/2026): tasks na sprint = demandas
    marcadas nesta sprint, sem as negadas — o mesmo numero do Kanban e do
@@ -34,8 +35,8 @@
   var AX = raiz.AXIS_APP;
 
   var MAX_PROJETOS = 4;
-  var CHAVE_PROJ = 'axis.tv.projetos', CHAVE_FMT = 'axis.tv.formato', CHAVE_TRL = 'axis.tv.trilha';
   var FORMATOS = [{ k: 'por-projeto', rot: 'Gantt por projeto' }, { k: 'unico', rot: 'Gantt único' }];
+  var FORMATOS_TV = FORMATOS.map(function (f) { return f.k; });
 
   function txt(v) { return String(v == null ? '' : v).trim(); }
   function iso(v) { var s = txt(v).slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : ''; }
@@ -259,7 +260,75 @@
     return { trechos: trechos, pontos: pontos };
   }
 
-  var api = { dadosDaTv: dadosDaTv, trechosBurn: trechosBurn, escolhidos: escolhidos, janela: janela, barra: barra, corDe: corDe, datasGantt: datasGantt, MAX_PROJETOS: MAX_PROJETOS };
+  /* ═══ AS TVS SAO CONFIGURADAS NO SISTEMA (10/12/2026) ═══════════════════
+     "Mudando no sistema deve alterar na TV; forcar a atualizacao no sistema
+     deve forcar na TV." Cada TV e um perfil na chave do topo `tvs` da base:
+       { id, nome, trilha, formato, projetos: [ids, ate 4], forcar_em, atualizado_em, por }
+     O admin edita em Configuracoes › TV da sprint. A TV abre pelo link
+     (#tv/<id>; sem id, a "TV principal") e le o perfil da base — que ela ja
+     rele a cada 30 s —, entao a mudanca chega sozinha. `forcar_em` novo faz a
+     TV recarregar a pagina inteira (e pegar a versao nova do sistema). */
+  var TRILHAS_TV = ['', 'tecnologia', 'dados_bi', 'sales_ops'];
+  var PADRAO_TV = { id: 'padrao', nome: 'TV principal', trilha: '', formato: 'por-projeto', projetos: [], forcar_em: '' };
+  function perfisDaTv(D) {
+    var l = Array.isArray(D && D.tvs) ? D.tvs.filter(function (t) { return t && txt(t.id); }) : [];
+    if (!l.some(function (t) { return t.id === 'padrao'; })) l = [Object.assign({}, PADRAO_TV)].concat(l);
+    return l;
+  }
+  function perfilDaTv(D, id) {
+    var l = perfisDaTv(D);
+    var t = l.filter(function (x) { return x.id === txt(id); })[0] || l.filter(function (x) { return x.id === 'padrao'; })[0];
+    return Object.assign({}, PADRAO_TV, t, { projetos: Array.isArray(t.projetos) ? t.projetos.slice(0, MAX_PROJETOS) : [] });
+  }
+  function slugTv(nome) {
+    return String(nome || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'tv';
+  }
+  /** Cria ou edita um perfil. `x` = { id? (vazio = nova), nome, trilha, formato, projetos }. */
+  function salvarPerfilTv(lista, x, quem, agora) {
+    var base = (lista || []).map(function (t) { return Object.assign({}, t); });
+    var nome = txt(x.nome).slice(0, 60);
+    if (!nome) return { ok: false, erro: 'Dê um nome para a TV (ex.: TV da sala).', campo: 'nome' };
+    if (TRILHAS_TV.indexOf(txt(x.trilha)) < 0) return { ok: false, erro: 'Time inválido.', campo: 'trilha' };
+    if (!FORMATOS_TV.some(function (f) { return f === txt(x.formato); })) return { ok: false, erro: 'Formato do Gantt inválido.', campo: 'formato' };
+    var proj = (Array.isArray(x.projetos) ? x.projetos : []).map(txt).filter(Boolean);
+    if (proj.length > MAX_PROJETOS) return { ok: false, erro: 'No máximo ' + MAX_PROJETOS + ' projetos por TV.', campo: 'projetos' };
+    var id = txt(x.id);
+    if (!id) {
+      var raizId = slugTv(nome), n = 1; id = raizId;
+      while (base.some(function (t) { return t.id === id; }) || id === 'padrao') { n++; id = raizId + '-' + n; }
+    }
+    if (base.some(function (t) { return t.id !== id && txt(t.nome).toLowerCase() === nome.toLowerCase(); })) return { ok: false, erro: 'Já existe uma TV com esse nome.', campo: 'nome' };
+    var antes = base.filter(function (t) { return t.id === id; })[0] || (id === 'padrao' ? Object.assign({}, PADRAO_TV) : null);
+    var novo = Object.assign({}, antes || {}, { id: id, nome: nome, trilha: txt(x.trilha), formato: txt(x.formato), projetos: proj,
+                                                 atualizado_em: agora, por: txt(quem) });
+    if (!('forcar_em' in novo)) novo.forcar_em = '';
+    var achou = false;
+    base = base.map(function (t) { if (t.id === id) { achou = true; return novo; } return t; });
+    if (!achou) base.push(novo);
+    return { ok: true, lista: base, perfil: novo };
+  }
+  function excluirPerfilTv(lista, id) {
+    if (txt(id) === 'padrao') return { ok: false, erro: 'A TV principal não se exclui; mude o nome ou a configuração dela.' };
+    var base = (lista || []).filter(function (t) { return t && t.id !== txt(id); });
+    return base.length === (lista || []).length ? { ok: false, erro: 'TV não encontrada.' } : { ok: true, lista: base };
+  }
+  /** Marca `forcar_em` numa TV (`id`) ou em todas (`'*'`): a TV recarrega ao ver a marca nova. */
+  function forcarTv(lista, id, agora, quem) {
+    var l = (lista || []).slice();
+    if (!l.some(function (t) { return t && t.id === 'padrao'; })) l = [Object.assign({}, PADRAO_TV)].concat(l);
+    var mexeu = 0;
+    l = l.map(function (t) {
+      if (id !== '*' && t.id !== id) return t;
+      mexeu++;
+      return Object.assign({}, t, { forcar_em: agora, forcado_por: txt(quem) });
+    });
+    return mexeu ? { ok: true, lista: l, n: mexeu } : { ok: false, erro: 'TV não encontrada.' };
+  }
+  /** A TV deve recarregar? `vista` = a marca que ela viu ao abrir. */
+  function deveRecarregar(vista, perfil) { return vista != null && txt(perfil && perfil.forcar_em) !== txt(vista); }
+
+  var api = { dadosDaTv: dadosDaTv, trechosBurn: trechosBurn, perfisDaTv: perfisDaTv, perfilDaTv: perfilDaTv, salvarPerfilTv: salvarPerfilTv,
+              excluirPerfilTv: excluirPerfilTv, forcarTv: forcarTv, deveRecarregar: deveRecarregar, slugTv: slugTv, TRILHAS_TV: TRILHAS_TV, escolhidos: escolhidos, janela: janela, barra: barra, corDe: corDe, datasGantt: datasGantt, MAX_PROJETOS: MAX_PROJETOS, FORMATOS: FORMATOS };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
   raiz.AXIS_TV = api;
   if (!AX) return;
@@ -275,26 +344,18 @@
   }
 
   // ═══ PREFERENCIAS DA TV (no navegador) ═══════════════════════════════════
-  function lerLs(k, padrao) { try { var v = localStorage.getItem(k); return v == null ? padrao : JSON.parse(v); } catch (_) { return padrao; } }
-  function gravaLs(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} }
   /* `corte`: teto de linhas por projeto que o ajuste descobriu medindo a tela
      (ver `cabe`); zera quando a janela muda de tamanho ou o formato troca. */
-  var est = { menuProj: false, corte: 0, usado: 0, tbLim: 0 };
+  var est = { corte: 0, usado: 0, tbLim: 0 };
 
   /* A rota manda (#tv/unico/EP-008,EP-009); sem ela, o que a TV guardou. */
+  /* A TV OBEDECE AO SISTEMA: o perfil vem da base (Configuracoes › TV da
+     sprint), pelo id da rota (#tv/<id>; sem id, a TV principal). Nada fica
+     escolhido no navegador da TV. */
+  function idDaRota(ctx) { return txt(String(ctx.param || '').split('/')[0]); }
   function preferencias(ctx) {
-    var partes = txt(ctx.param).split('/').filter(Boolean);
-    var fmt = '', proj = null;
-    partes.forEach(function (p) {
-      if (FORMATOS.some(function (x) { return x.k === p; })) fmt = p;
-      else if (/^[A-Za-z]/.test(p)) proj = p.split(',').map(txt).filter(Boolean);
-    });
-    return {
-      formato: fmt || lerLs(CHAVE_FMT, 'por-projeto'),
-      projetos: proj || lerLs(CHAVE_PROJ, []),
-      trilha: lerLs(CHAVE_TRL, ''),
-      daRota: !!(fmt || proj)
-    };
+    var pf = perfilDaTv(ctx.D, idDaRota(ctx));
+    return { id: pf.id, nome: pf.nome, formato: pf.formato, projetos: pf.projetos, trilha: pf.trilha, forcar_em: pf.forcar_em };
   }
 
   // ═══ CSS ═════════════════════════════════════════════════════════════════
@@ -398,12 +459,6 @@
       '.axa .gt-mais{font-size:.78em;color:var(--tx4);padding-left:.2em}',
       '.axa .gt-leg{display:flex;gap:1em;font-size:.8em;color:var(--tx3);flex-wrap:wrap}',
       '.axa .gt-leg i{display:inline-block;width:.9em;height:.6em;border-radius:2px;margin-right:.35em;vertical-align:.05em}',
-      // Escolha dos projetos
-      '.axa .tv-mp{position:absolute;right:0;top:calc(100% + 6px);z-index:30;background:var(--sf);border:1px solid var(--bd2);border-radius:12px;padding:10px;width:min(440px,90vw);max-height:60vh;overflow:auto;box-shadow:0 20px 50px rgba(0,0,0,.45);font-size:13px}',
-      '.axa .tv-mp label{display:flex;align-items:center;gap:8px;padding:6px 6px;border-radius:8px;cursor:pointer}',
-      '.axa .tv-mp label:hover{background:var(--sf2)}',
-      '.axa .tv-mp label.off{opacity:.45;cursor:not-allowed}',
-      '.axa .tv-mp .n{margin-left:auto;font-family:var(--font-mono);color:var(--tx3)}',
       // Telas menores que uma TV: rola em vez de espremer.
       '@media (max-width: 1100px){.axa .tv{height:auto;grid-template-columns:minmax(0,1fr);grid-template-rows:none;grid-template-areas:"hd" "k" "bd" "pj" "tm" "gt"}' +
         '.axa .tv-k{grid-template-columns:repeat(2,minmax(0,1fr))}.axa .tv-gt .grade.g4,.axa .tv-gt .grade.g2{grid-template-columns:1fr;grid-template-rows:none}.axa .tv-tm .cols{grid-template-columns:1fr}}'
@@ -658,23 +713,6 @@
     return '<section class="tv-pn tv-gt">' + titulo + h + '</section>';
   }
 
-  // ── Escolha dos projetos (ate 4) ──────────────────────────────────────
-  function menuProjetos(x, sel) {
-    var marc = {};
-    sel.forEach(function (g) { marc[g.id] = true; });
-    var cheio = sel.length >= MAX_PROJETOS;
-    return '<div class="tv-mp" role="dialog" aria-label="Projetos visíveis no Gantt">' +
-      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b>Projetos no Gantt (até ' + MAX_PROJETOS + ')</b>' +
-      '<button type="button" class="btns" data-tv="mp-fechar">Fechar</button></div>' +
-      x.projetos.map(function (g) {
-        var on = !!marc[g.id], off = !on && cheio;
-        return '<label class="' + (off ? 'off' : '') + '"><input type="checkbox" data-tv-proj="' + esc(g.id) + '"' + (on ? ' checked' : '') + (off ? ' disabled' : '') + '>' +
-          '<span>' + esc(g.codigo ? g.codigo + ' · ' : '') + esc(g.nome) + '</span><span class="n">' + g.total + '</span></label>';
-      }).join('') +
-      '<div style="display:flex;justify-content:space-between;margin-top:6px"><button type="button" class="btns" data-tv="mp-auto">Os 4 com mais demandas</button>' +
-      '<span class="note" style="align-self:center">' + sel.length + ' de ' + MAX_PROJETOS + '</span></div></div>';
-  }
-
   // ═══ A TELA ══════════════════════════════════════════════════════════════
   function montar(ctx) {
     css();
@@ -693,20 +731,13 @@
     var logado = !!AX.APP.token;
     var hd = '<div class="tv-hd"><span class="tv-lg"><img src="axis/marca/axis-logo-branco-crop.png" alt="AXIS"></span>' +
       '<div class="tt">' + esc(nomeTr) + ' · Sprint ' + esc(S.rotuloCurto(r)) +
-      '<small>' + (f ? esc(H.dm(f.de) + ' a ' + H.dm(f.ate)) : '') + ' · ' + esc(sit === 'em_curso' ? 'em curso' : sit === 'fechada' ? 'fechada' : 'montando') +
+      '<small>' + esc(pref.nome) + ' · ' + (f ? esc(H.dm(f.de) + ' a ' + H.dm(f.ate)) : '') + ' · ' + esc(sit === 'em_curso' ? 'em curso' : sit === 'fechada' ? 'fechada' : 'montando') +
       ' · dados de ' + hhmm + ' · atualiza sozinho a cada 30 s</small></div>' +
       '<div class="ctl">' +
-      '<select data-tv="trilha" aria-label="Time">' + [['', 'Todos'], ['tecnologia', 'Desenvolvimento'], ['dados_bi', 'Dados/BI'], ['sales_ops', 'Sales Ops']].map(function (t) {
-        return '<option value="' + t[0] + '"' + (t[0] === pref.trilha ? ' selected' : '') + '>' + t[1] + '</option>';
-      }).join('') + '</select>' +
-      '<select data-tv="formato" aria-label="Formato do Gantt">' + FORMATOS.map(function (t) {
-        return '<option value="' + t.k + '"' + (t.k === pref.formato ? ' selected' : '') + '>' + t.rot + '</option>';
-      }).join('') + '</select>' +
-      '<button type="button" class="btns" data-tv="mp" aria-expanded="' + est.menuProj + '">' + H.ico('layers') + ' Projetos (' + sel.length + '/' + MAX_PROJETOS + ')</button>' +
       '<button type="button" class="btns" data-tv="atualizar" title="Ler os dados de novo agora">' + H.ico('refresh') + ' Atualizar</button>' +
       '<button type="button" class="btns" data-tv="cheia" title="Tela cheia">' + H.ico('present') + '</button>' +
-      (logado ? '<a class="btns" href="#sprints/atual" title="Sair da TV">' + H.ico('x') + '</a>' : '') +
-      (est.menuProj ? menuProjetos(x, sel) : '') + '</div></div>';
+      (logado && AX.APP.papel === 'admin' ? '<a class="btns" href="#configuracoes/tv" title="Configurar as TVs (time, formato, projetos)">' + H.ico('wrench') + ' Configurar</a>' : '') +
+      (logado ? '<a class="btns" href="#sprints/atual" title="Sair da TV">' + H.ico('x') + '</a>' : '') + '</div></div>';
     // Linhas de Gantt que cabem: o bloco do Gantt tem ~42% da altura e cada linha ~24 px.
     var linhas = Math.max(8, Math.floor((window.innerHeight || 1080) * 0.46 / 26));
     return '<div class="tv">' + hd + cartoes(x) + blocoBurn(x) + blocoProjetos(x) + blocoTime(x) +
@@ -744,11 +775,10 @@
     _relogio = setInterval(function () {
       if (!(AX.APP.rota && AX.APP.rota.tela === 'tv')) { clearInterval(_relogio); _relogio = 0; return; }
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      if (document.querySelector('.tv-mp')) return;   // menu de projetos aberto: nao fecha na cara de quem escolhe
       AX.desenhar(true);
     }, REDESENHO_MS);
   }
-  var _redim = 0;
+  var _redim = 0, _forcarVisto = {};
   function ligar(el, ctx) {
     if (!_relogio) ligaRelogio();
     var redesenha = function () { el.innerHTML = montar(ctx); cabe(el, ctx); };
@@ -760,33 +790,16 @@
         _redim = setTimeout(function () { est.corte = 0; est.tbLim = 0; if (AX.APP.rota && AX.APP.rota.tela === 'tv') AX.desenhar(true); }, 300);
       });
     }
-    var pref = function () { return preferencias(ctx); };
-    /* Mudou pela tela: grava no navegador e tira o que a rota fixava, para a
-       escolha valer (a rota so manda enquanto ninguem mexe). */
-    var semRota = function () { if (pref().daRota) { try { history.replaceState(null, '', location.pathname + location.search + '#tv'); } catch (_) {} ctx.param = ''; } };
-    el.onchange = function (e) {
-      var t = e.target;
-      if (t.getAttribute('data-tv') === 'trilha') { gravaLs(CHAVE_TRL, t.value); redesenha(); return; }
-      if (t.getAttribute('data-tv') === 'formato') { var p0 = pref(); gravaLs(CHAVE_PROJ, p0.projetos); semRota(); gravaLs(CHAVE_FMT, t.value); est.corte = 0; redesenha(); return; }
-      var pid = t.getAttribute('data-tv-proj');
-      if (pid != null) {
-        var S = SP();
-        var x = dadosDaTv(ctx.D, H.sprintAtual(), { SP: S, CAP: raiz.CAPACIDADE, etapa: H.colunaDe, efetiva: efetiva, hoje: H.hoje(), trilha: pref().trilha });
-        var atuais = escolhidos(x.projetos, pref().projetos).map(function (g) { return g.id; });
-        if (t.checked) { if (atuais.indexOf(pid) < 0 && atuais.length < MAX_PROJETOS) atuais.push(pid); }
-        else atuais = atuais.filter(function (k) { return k !== pid; });
-        gravaLs(CHAVE_FMT, pref().formato); semRota(); gravaLs(CHAVE_PROJ, atuais);
-        redesenha();
-      }
-    };
+    /* FORCAR ATUALIZACAO (Configuracoes › TV da sprint): a TV guarda a marca
+       `forcar_em` que viu ao abrir; marca nova = recarrega a pagina inteira. */
+    var pf = preferencias(ctx);
+    if (!(pf.id in _forcarVisto)) _forcarVisto[pf.id] = txt(pf.forcar_em);
+    else if (deveRecarregar(_forcarVisto[pf.id], pf)) { try { location.reload(); } catch (_) {} return; }
     el.onclick = function (e) {
       var b = e.target.closest('[data-tv]');
       if (!b || b.tagName === 'SELECT') return;
       var a = b.getAttribute('data-tv');
-      if (a === 'mp') { est.menuProj = !est.menuProj; redesenha(); }
-      else if (a === 'mp-fechar') { est.menuProj = false; redesenha(); }
-      else if (a === 'mp-auto') { gravaLs(CHAVE_FMT, pref().formato); semRota(); gravaLs(CHAVE_PROJ, []); redesenha(); }
-      else if (a === 'atualizar') {
+      if (a === 'atualizar') {
         if (b.disabled) return;
         b.disabled = true; b.innerHTML = H.ico('refresh') + ' Atualizando…';
         Promise.resolve(H.recarregar ? H.recarregar() : null)
