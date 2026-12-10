@@ -1403,12 +1403,71 @@ async function espelhoUltima(db) {
   } catch (_) { return null; }
 }
 
+/* ═══ A BASE LIDA E A BASE GRAVADA SAO A MESMA (10/12/2026) ═══════════════
+ *
+ * O DEFEITO: as rotas liam o CONTEUDO (`contents/<arquivo>?raw=`) e o `sha`
+ * (`contents/<arquivo>`, ou o commit da ponta em `gravaTexto`) em pedidos
+ * separados. O GitHub serve leituras de replicas, e a do conteudo podia vir
+ * segundos atrasada: a conferencia de `conflito` passava (a base velha batia
+ * com a da tela) e a gravacao, sobre o `sha` novo, apagava o que tinha
+ * entrado no meio. Em 10/12/2026 um "dev atualiza" apagou uma demanda criada 5
+ * segundos antes (AX-2341).
+ *
+ * A CORRECAO, num lugar so: dentro de uma requisicao, o primeiro pedido a um
+ * arquivo le o `sha` dele, e todo conteudo sai do BLOB desse `sha` — que nao
+ * muda, entao nao tem como vir atrasado. O `PUT` vai com esse `sha` e o
+ * GitHub recusa se o arquivo andou; o `gravaTexto` confere o arquivo no commit
+ * da ponta (`baseMudou`) e devolve conflito. Gravou: o `sha` novo passa a
+ * valer; recusou: a proxima leitura busca o atual (as rotas que releem e
+ * reaplicam continuam funcionando). Leitura com `ref=` e pasta passam direto. */
+function ghFixo(cru) {
+  const base = new Map();   // caminho -> metadados do arquivo (com o sha) lidos nesta requisicao
+  const caminhoDe = (path) => {
+    const m = /^contents\/([^?]+)(?:\?(.*))?$/.exec(String(path || ''));
+    if (!m || /(^|&)ref=/.test(m[2] || '')) return '';
+    return m[1];
+  };
+  const metaResp = (meta) => new Response(JSON.stringify(meta), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  const gh = async (path, opts = {}) => {
+    const cam = caminhoDe(path);
+    const metodo = String(opts.method || 'GET').toUpperCase();
+    if (!cam) return cru(path, opts);
+    if (metodo === 'PUT' || metodo === 'DELETE') {
+      const r = await cru(path, opts);
+      if (!r.ok) { base.delete(cam); return r; }
+      try {
+        const j = await r.clone().json();
+        if (j && j.content && j.content.sha) base.set(cam, Object.assign({}, base.get(cam) || {}, j.content, { content: '' }));
+        else base.delete(cam);
+      } catch (_) { base.delete(cam); }
+      return r;
+    }
+    if (metodo !== 'GET') return cru(path, opts);
+    let meta = base.get(cam);
+    if (!meta) {
+      const r = await cru('contents/' + cam);
+      if (!r.ok) return r;
+      const j = await r.json();
+      if (!j || j.type !== 'file' || !j.sha) return metaResp(j);   // pasta: devolve como veio
+      meta = j;
+      base.set(cam, meta);
+    }
+    const accept = String(((opts.headers || {}).Accept) || '');
+    if (/vnd\.github\.raw/.test(accept)) {
+      return cru('git/blobs/' + meta.sha, Object.assign({}, opts, { headers: Object.assign({}, opts.headers || {}, { Accept: 'application/vnd.github.raw' }) }));
+    }
+    return metaResp(meta);
+  };
+  gh.base = base;
+  return gh;
+}
+
 function ghCliente(env) {
   const nome = env.DATA_REPO || REPO_NAME_PADRAO;
-  return (path, opts = {}) => fetch('https://api.github.com/repos/' + REPO_OWNER + '/' + nome + (path ? '/' + path : ''), {
+  return ghFixo((path, opts = {}) => fetch('https://api.github.com/repos/' + REPO_OWNER + '/' + nome + (path ? '/' + path : ''), {
     ...opts,
     headers: { Authorization: 'token ' + env.GH_TOKEN, Accept: 'application/vnd.github.v3+json', 'User-Agent': 'audax-roadmap-worker', ...(opts.headers || {}) },
-  });
+  }));
 }
 
 /* Junta duas trilhas sem repetir evento: a mesma entrada pode chegar pela copia
@@ -4819,6 +4878,11 @@ function toB64(str) {
  * recusa. Perder isso faria duas gravacoes simultaneas se sobrescreverem em
  * silencio, que e o defeito que o `conflito` existe para impedir.
  */
+/** O arquivo no commit da ponta nao e o que foi lido. */
+function baseMudou(shaLido, shaAgora) {
+  return !!shaLido && !!shaAgora && String(shaLido) !== String(shaAgora);
+}
+
 async function gravaTexto(gh, caminho, texto, mensagem) {
   const erro = (etapa, r, corpo) => ({
     ok: false, etapa,
@@ -4845,6 +4909,22 @@ async function gravaTexto(gh, caminho, texto, mensagem) {
   const commitRes = await gh('git/commits/' + commitAtual);
   if (!commitRes.ok) return erro('commit-atual', commitRes, await commitRes.text());
   const treeAtual = (await commitRes.json()).tree.sha;
+
+  /* O ARQUIVO ANDOU DESDE A LEITURA? (ver `ghFixo`) O conteudo que a rota
+     conferiu e mesclou e o do `sha` lido; se no commit da ponta o arquivo e
+     outro, gravar por cima apagaria o que entrou no meio. Vira conflito, o
+     mesmo desfecho do "not a fast forward" abaixo. */
+  const lido = gh.base && gh.base.get(caminho);
+  if (lido && lido.sha) {
+    const agoraRes = await gh('contents/' + caminho + '?ref=' + commitAtual);
+    if (!agoraRes.ok) return erro('base', agoraRes, await agoraRes.text());
+    const agora = await agoraRes.json();
+    if (baseMudou(lido.sha, agora && agora.sha)) {
+      gh.base.delete(caminho);
+      return { ok: false, etapa: 'base', conflito: true,
+               detalhe: 'base: o arquivo mudou depois da leitura (' + String(lido.sha).slice(0, 7) + ' -> ' + String(agora && agora.sha).slice(0, 7) + ')' };
+    }
+  }
 
   const treeRes = await gh('git/trees', {
     method: 'POST',
@@ -4885,8 +4965,10 @@ async function gravaTexto(gh, caminho, texto, mensagem) {
      * O mesmo desfecho que uma publicacao simultanea detectada mais cedo. */
     const corrida = patchRes.status === 422 && /not a fast forward/i.test(corpoPatch);
     const e = erro('ref-patch', patchRes, corpoPatch);
+    if (gh.base) gh.base.delete(caminho);   // recusou: a proxima leitura busca o atual
     return corrida ? { ...e, conflito: true } : e;
   }
+  if (gh.base) gh.base.set(caminho, { type: 'file', path: caminho, sha: blobSha });   // gravou: o sha novo passa a valer
   return { ok: true };
 }
 
@@ -5959,10 +6041,11 @@ async function rotear(request, env, _histFila) {
        `gh('')` montava `/repos/dono/repo/` e o GitHub responde 404 a isso —
        foi o que quebrou a gravacao assim que ela passou a perguntar o ramo
        padrao. Todo chamador com caminho continua igual. */
-    const gh = (path, opts = {}) => fetch('https://api.github.com/repos/' + REPO_OWNER + '/' + REPO_NAME + (path ? '/' + path : ''), {
+    // Base lida = base gravada: ver `ghFixo`.
+    const gh = ghFixo((path, opts = {}) => fetch('https://api.github.com/repos/' + REPO_OWNER + '/' + REPO_NAME + (path ? '/' + path : ''), {
       ...opts,
       headers: { Authorization: 'token ' + env.GH_TOKEN, Accept: 'application/vnd.github.v3+json', 'User-Agent': 'audax-roadmap-worker', ...(opts.headers || {}) },
-    });
+    }));
     // Papel de quem chama, resolvido UMA vez por requisicao. Vem do token de
     // sessao (conta por pessoa) ou, durante a transicao, da senha compartilhada.
     let _ident = null, _identFeita = false;

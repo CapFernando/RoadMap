@@ -22524,6 +22524,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
           'return (async () => {\n' +
           'const erro = (etapa, r, c) => ({ ok: false, etapa, detalhe: String(c) });\n' +
           'const patchRes = { ok: false, status, text: async () => corpoTxt };\n' +
+          'const gh = {}, caminho = \'data/melhorias.json\';\n' +   // o recorte descarta o sha lido (`ghFixo`)
           srcGrava.slice(srcGrava.indexOf('if (!patchRes.ok) {'),
                          srcGrava.lastIndexOf('return { ok: true };')) +
           '\nreturn null; })();');
@@ -26712,6 +26713,54 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
            'no app, a liberacao vem da marca da conta na sessao; o nome nao libera, e Dados/BI segue fora');
         ok(/e\.kanban_livre = !!j\.usuario\.kanban_livre;/.test(lerTela('axis-interface.js')) && /eu: AX\.APP\.eu \|\| null/.test(lerTela('axis-acoes.js')),
            'uma sessao aberta pega a marca nova pelo quem-sou, e o contexto das acoes a carrega');
+      }
+      /* A BASE LIDA E A BASE GRAVADA SAO A MESMA (10/12/2026, `ghFixo`): o
+         conteudo sai do blob do sha lido, e a gravacao que acharia o arquivo
+         diferente no commit da ponta vira conflito — e nao apaga o que entrou. */
+      {
+        const WB = lerTela('cloudflare-worker/worker.js');
+        const fonte = [corpo(WB, 'function ghFixo(cru) {'), corpo(WB, 'function baseMudou(shaLido, shaAgora) {')];
+        ok(fonte.every(Boolean), 'ghFixo e baseMudou existem no Worker');
+        if (fonte.every(Boolean)) {
+          const G = new Function(fonte.join('\n') + '\nreturn { ghFixo, baseMudou };')();
+          const vistos = [];
+          let shaAtual = 's1';
+          const cru = async (path, opts = {}) => {
+            vistos.push(String(opts.method || 'GET') + ' ' + path);
+            if (/^git\/blobs\//.test(path)) return new Response('conteudo de ' + path.slice(10));
+            if (String(opts.method) === 'PUT') return shaAtual === 'falha' ? new Response('{}', { status: 409 }) : new Response(JSON.stringify({ content: { sha: 's2' } }));
+            return new Response(JSON.stringify({ type: 'file', sha: shaAtual }));
+          };
+          pendentes.push((async () => {
+            const gh = G.ghFixo(cru);
+            const t1 = await (await gh('contents/data/m.json?raw=1', { headers: { Accept: 'application/vnd.github.raw' } })).text();
+            shaAtual = 's9';   // a replica muda no meio: a mesma requisicao segue no s1
+            const meta = await (await gh('contents/data/m.json')).json();
+            const t2 = await (await gh('contents/data/m.json?raw=2', { headers: { Accept: 'application/vnd.github.raw' } })).text();
+            ok(t1 === 'conteudo de s1' && meta.sha === 's1' && t2 === 'conteudo de s1' &&
+               vistos.filter((v) => /^GET contents\//.test(v)).length === 1 && vistos.every((v) => !/raw=/.test(v)),
+               'ghFixo: na requisicao, o sha e lido uma vez e todo conteudo sai do blob dele (nunca do ?raw=, que pode vir atrasado)', JSON.stringify(vistos));
+            vistos.length = 0;
+            await gh('contents/data/m.json?ref=abc');
+            await gh('contents/data/m.json', { method: 'PUT', body: '{}' });
+            const depois = await (await gh('contents/data/m.json')).json();
+            ok(vistos[0] === 'GET contents/data/m.json?ref=abc' && depois.sha === 's2' && vistos.length === 2,
+               'leitura com ref= passa direto; gravou, o sha novo passa a valer sem reler', JSON.stringify(vistos));
+            shaAtual = 'falha';
+            await gh('contents/data/m.json', { method: 'PUT', body: '{}' });
+            vistos.length = 0; shaAtual = 's7';
+            const re = await (await gh('contents/data/m.json')).json();
+            ok(re.sha === 's7' && vistos.length === 1, 'PUT recusado: a proxima leitura busca o atual (quem rele e reaplica segue funcionando)');
+          })());
+          ok(G.baseMudou('a', 'b') && !G.baseMudou('a', 'a') && !G.baseMudou('', 'b'), 'baseMudou: so o sha diferente do lido conta como mudanca');
+        }
+        const GT = corpo(WB, 'async function gravaTexto(gh, caminho, texto, mensagem) {') || '';
+        ok(/const lido = gh\.base && gh\.base\.get\(caminho\);/.test(GT) && /\?ref=' \+ commitAtual/.test(GT) &&
+           /baseMudou\(lido\.sha, agora && agora\.sha\)/.test(GT) && /etapa: 'base', conflito: true/.test(GT) &&
+           GT.indexOf('baseMudou(') < GT.indexOf("gh('git/trees'"),
+           'gravaTexto confere o arquivo no commit da ponta ANTES de montar a arvore, e o arquivo que andou vira conflito');
+        ok(/return ghFixo\(\(path, opts = \{\}\) => fetch\(/.test(WB) && /const gh = ghFixo\(\(path, opts = \{\}\) => fetch\(/.test(WB),
+           'os dois clientes do GitHub (o da requisicao e o ghCliente) passam pelo ghFixo');
       }
       /* AVISOS NO SINO (PRD RF-05 a RF-08, tarefa 6.0): derivados da base, com
          chave estavel, e o lido guardado no servidor. */
