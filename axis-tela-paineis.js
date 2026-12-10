@@ -939,7 +939,9 @@
       { id: 'fluxo', rotulo: 'Fluxo e pessoas', href: '#paineis/fluxo' + m },
       { id: 'pontos', rotulo: 'Pontos', href: '#paineis/pontos' + m },
       { id: 'saude', rotulo: 'Saúde', href: '#paineis/saude' },
-      { id: 'tema', rotulo: 'Por tema', href: '#paineis/tema' }
+      { id: 'tema', rotulo: 'Por tema', href: '#paineis/tema' },
+      // A sprint atual no formato da TV, com as escolhas de cada pessoa (axis-tela-tv.js, 10/12/2026).
+      { id: 'sprint', rotulo: 'Sprint', href: '#paineis/sprint' }
     ];
   }
 
@@ -1485,9 +1487,9 @@
   css();
   raiz.AXIS_APP.tela({
     id: 'paineis', rotulo: 'Painéis', papeis: ['admin', 'consulta'],
-    abas: [{ id: 'visao', rotulo: 'Visão geral' }, { id: 'fluxo', rotulo: 'Fluxo e pessoas' }, { id: 'pontos', rotulo: 'Pontos' }, { id: 'saude', rotulo: 'Saúde' }, { id: 'tema', rotulo: 'Por tema' }],
+    abas: [{ id: 'visao', rotulo: 'Visão geral' }, { id: 'fluxo', rotulo: 'Fluxo e pessoas' }, { id: 'pontos', rotulo: 'Pontos' }, { id: 'saude', rotulo: 'Saúde' }, { id: 'tema', rotulo: 'Por tema' }, { id: 'sprint', rotulo: 'Sprint' }],
     abasDe: abasDe,
-    titulo: function (r) { return 'Painéis · ' + ({ visao: 'Visão geral', fluxo: 'Fluxo e pessoas', pontos: 'Pontos', saude: 'Saúde', tema: 'Por tema' }[r.aba] || ''); },
+    titulo: function (r) { return 'Painéis · ' + ({ visao: 'Visão geral', fluxo: 'Fluxo e pessoas', pontos: 'Pontos', saude: 'Saúde', tema: 'Por tema', sprint: 'Sprint' }[r.aba] || ''); },
     render: function (el, ctx) {
       css();
       var alvo = alvoDe(ctx.param);
@@ -1496,9 +1498,11 @@
       if (ctx.aba === 'pontos') return pontos(ctx, alvo);
       if (ctx.aba === 'saude') return saude(ctx);
       if (ctx.aba === 'tema') return porTema(ctx);
+      if (ctx.aba === 'sprint') return raiz.AXIS_TV_PAINEL ? raiz.AXIS_TV_PAINEL.render(ctx) : '';
       return visao(ctx, alvo);
     },
     depois: function (el, ctx) {
+      if (ctx.aba === 'sprint') { if (raiz.AXIS_TV_PAINEL) raiz.AXIS_TV_PAINEL.depois(el, ctx); return; }
       var alvo = alvoDe(ctx.param);
       ligaSeletorMes(el);
       Array.prototype.forEach.call(el.querySelectorAll('[data-pt]'), function (s) {

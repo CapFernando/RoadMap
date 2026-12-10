@@ -30869,8 +30869,9 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const fA = corpo(AXA, 'async function api(action, extra) {') || '';
     ok(fA.includes('APP.visao && chaveVisao() ? { chave: chaveVisao() }'), 'no modo, a leitura leva a chave que o Worker confere (VIEW_CHAVE)');
     const fD = corpo(AXA, 'function desenharVisao(manterRolagem) {') || '';
-    ok(fD.includes("r.tela !== 'planejamento'") && fD.includes('APP.telas.planejamento') && !fD.includes('htmlMenu') && !fD.includes("data-acao=\"novo\""),
-       'o modo so desenha o Planejamento, sem menu nem Nova demanda');
+    // Desde 10/12/2026 abrem tambem as telas com `visao: true` (a TV da sprint); o resto volta ao Planejamento.
+    ok(fD.includes('if (!abreNaVisao(r.tela)) {') && fD.includes('APP.telas.planejamento') && !fD.includes('htmlMenu') && !fD.includes("data-acao=\"novo\""),
+       'o modo so desenha o Planejamento e as telas de visao (a TV), sem menu nem Nova demanda');
     const fG = corpo(AXA, 'async function gravarAgora(patch, o) {') || '';
     ok(fG.includes("['admin', 'analista', 'dev'].indexOf(APP.papel) < 0"), 'gravar continua recusado para Consulta (o papel do modo)');
   }
@@ -31548,6 +31549,137 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        /data-axa-acao="epico"/.test(IT) && /VINCULO\.somaEpico\(lista\(\), m\)/.test(IT) &&
        /H\.chip\('Épico', 'pu'/.test(BL) && /epico: async function \(m\)/.test(fs.readFileSync('axis-acoes.js', 'utf8')),
        'epico: a tag ao lado do codigo no card, no Item e no backlog, e o botao de converter no Item');
+  }
+
+  /* A TV DA SPRINT (#tv, 10/12/2026): os numeros sao os do placar do sistema,
+     arrumados para a TV, e o Gantt dos projetos em dois formatos. */
+  sec('TV da sprint: cartoes, burndown, projetos, placar do time e Gantt');
+  {
+    const TV = require('./axis-tela-tv.js');
+    const SPt = require('./sprint.js');
+    const R = 'S2-12-2026', HOJE_TV = '2026-12-10';   // quinta: 4 de 5 dias uteis corridos
+    const hs = (s, em) => [{ sprint: s, em: em || '2026-12-04', por: 'PO' }];
+    const base = (id, extra) => Object.assign({ id, codigo: 'AX-' + id, titulo: 'T' + id, dev: 'Ana', tema_id: 't1', sprint_po: R, sprint_po_historico: hs(R),
+      status_planejamento: 'em_andamento', inicio: '2026-12-07', entrega: '2026-12-11' }, extra || {});
+    const ms = [
+      base('1', { status_planejamento: 'concluido', primeira_validacao_em: '2026-12-08', entregue_em: '2026-12-08', projeto_id: 'p1' }),
+      base('2', { status_planejamento: 'validacao', primeira_validacao_em: '2026-12-09', entregue_em: '2026-12-09', projeto_id: 'p1' }),
+      base('3', { projeto_id: 'p1' }),
+      base('4', { entrega: '2026-12-08', projeto_id: 'p2', dev: 'Bia' }),
+      base('5', { dev: 'Bia' }),
+      // entregue sem sprint no periodo: "fora da sprint"
+      base('6', { sprint_po: '', sprint_po_historico: [], status_planejamento: 'concluido', primeira_validacao_em: '2026-12-09', entregue_em: '2026-12-09' }),
+      // entregue sem sprint ANTES da sprint: fora da conta
+      base('7', { sprint_po: '', sprint_po_historico: [], status_planejamento: 'concluido', primeira_validacao_em: '2026-11-20', entregue_em: '2026-11-20' }),
+    ];
+    const D = { melhorias: ms, feriados: [], projetos: [{ id: 'p1', codigo: 'EP-001', nome: 'Um' }, { id: 'p2', codigo: 'EP-002', nome: 'Dois' }],
+                sprints: [{ rotulo: R, iniciada_em: '2026-12-07', iniciada_por: 'PO' }] };
+    const etapa = (m) => m.status_planejamento;
+    const efetiva = (m) => (['em_andamento', 'planejado'].includes(m.status_planejamento) && m.entrega && m.entrega < HOJE_TV) ? 'atrasado' : m.status_planejamento;
+    const CAPt = require('./capacidade.js');
+    const x = TV.dadosDaTv(D, R, { SP: SPt, CAP: CAPt, etapa, efetiva, hoje: HOJE_TV, trilha: '' });
+    ok(x.total === 5 && x.entregues === 2 && x.faltam === 3 && x.atrasadas === 1 && x.noPrazo === 2, 'cartoes: total, entregues (em validacao conta), faltam no prazo e atrasadas', JSON.stringify({ t: x.total, e: x.entregues, f: x.faltam, a: x.atrasadas, n: x.noPrazo }));
+    ok(x.fora === 1, 'fora da sprint: so o entregue sem sprint DENTRO do periodo da sprint', String(x.fora));
+    ok(x.ritmo === 80 && x.meta === 4 && x.pctTotal === 40 && x.pctParcial === 50 && x.faltamMeta === 2,
+       'meta de hoje = total x dias corridos / dias da sprint (4 de 5); parcial = entregues / meta', JSON.stringify({ r: x.ritmo, m: x.meta, t: x.pctTotal, p: x.pctParcial }));
+    ok(x.burn.map((b) => b.aberto).join(',') === '5,4,3,3', 'burndown: tasks em aberto no fim de cada dia ate hoje', x.burn.map((b) => b.d + ':' + b.aberto).join(' '));
+    const p1 = x.projetos.find((g) => g.id === 'p1');
+    ok(x.projetos[0].id === 'p1' && p1.entregues === 2 && p1.faltam === 1 && p1.pct === 67 && x.semProjeto && x.semProjeto.total === 1,
+       'projetos foco: por projeto, do que esta na sprint; sem projeto numa linha so', JSON.stringify(x.projetos.map((g) => [g.codigo, g.entregues, g.faltam, g.pct])));
+    ok(x.emDia.length === 0 && x.precisam.map((p) => p.nome).join() === 'Bia,Ana' && x.precisam.find((p) => p.nome === 'Bia').atrasadas === 1,
+       'placar do time: abaixo do ritmo vai para "precisam entregar", com as atrasadas de cada um', JSON.stringify(x.precisam));
+    // PELA FLAG (10/12/2026): volta da validacao da sprint anterior conta como aberta aqui; negada nao conta.
+    const D2 = Object.assign({}, D, { melhorias: ms.concat([
+      base('8', { primeira_validacao_em: '2026-12-03', entregue_em: '2026-12-03', sprint_po_historico: [{ sprint: 'S1-12-2026', em: '2026-11-27' }, { sprint: R, em: '2026-12-04' }] }),
+      base('9', { status_planejamento: 'concluido', primeira_validacao_em: '2026-12-02', entregue_em: '2026-12-02', sprint_po_historico: [{ sprint: 'S1-12-2026', em: '2026-11-27' }, { sprint: R, em: '2026-12-04' }] }),
+      base('10', { status_planejamento: 'negada' }),
+    ]) });
+    const x2 = TV.dadosDaTv(D2, R, { SP: SPt, CAP: CAPt, etapa, efetiva, hoje: HOJE_TV, trilha: '' });
+    ok(x.valPO === 1 && x.valArea === 0 && x.concluidas === 1 && x.valPO + x.valArea === x.emValidacao,
+       'entregues separados: concluidas, validacao PM/PO e validacao da area', JSON.stringify({ c: x.concluidas, po: x.valPO, area: x.valArea }));
+    const ana2 = x2.emDia.concat(x2.precisam).find((p) => p.nome === 'Ana');
+    ok(x.roladas === 0 && x2.roladas === 2 && ana2.roladas === 2 && ana2.de['S1-12-2026'] === 2 && ana2.validacao === 1 && ana2.andamento >= 1,
+       'placar: por pessoa, quantas rolaram de sprint anterior (e de qual), em validacao e em andamento', JSON.stringify(ana2));
+    ok(ana2.itens.length === ana2.total && ana2.itens.filter((i) => i.veio === 'S1-12-2026').length === 2 && ana2.itens.filter((i) => i.ent).length === ana2.entregues,
+       'detalhe da pessoa (clique no placar): as tasks dela, com de onde rolou e se foi entregue', JSON.stringify(ana2.itens.map((i) => [i.m.id, i.ent, i.veio, i.etapa])));
+    ok(JSON.stringify(x.abertosPorEtapa) === JSON.stringify([{ k: 'em_andamento', n: 3 }]) && x.abertosPorEtapa.reduce((t, g) => t + g.n, 0) === x.faltam,
+       'faltam por etapa: as em aberto separadas por etapa, somando o total', JSON.stringify(x.abertosPorEtapa));
+    const tb = TV.trechosBurn([10, 9, 4, 3], 5);   // ideal: 10, 7.5, 5, 2.5, 0
+    ok(tb.pontos.map((p) => p.cor).join() === 'ok,dg,ok,dg' && tb.trechos.length === 5 && tb.trechos[1].cor === 'dg' && tb.trechos[2].cor === 'ok',
+       'burndown: acima do ideal e vermelho, no ideal ou abaixo e verde, e o trecho que cruza o ideal e cortado no cruzamento', JSON.stringify(tb.trechos.map((t) => [t.a, t.b, t.cor])));
+    ok(x2.total === 7 && x2.faltam === 4 && x2.entregues === 3 && x2.inicioAberto === 6,
+       'pela flag: a que voltou da validacao da sprint anterior conta como aberta, a concluida que chegou entregue conta como entregue (e sai do inicio do burndown), a negada fica fora',
+       JSON.stringify({ t: x2.total, f: x2.faltam, e: x2.entregues, ini: x2.inicioAberto }));
+    // Escolha dos projetos: ate 4, pelo id ou pelo codigo; sem escolha, os de mais demandas.
+    const ps = ['a', 'b', 'c', 'd', 'e'].map((k, i) => ({ id: k, codigo: 'EP-00' + i, total: 10 - i }));
+    ok(TV.escolhidos(ps, []).map((g) => g.id).join('') === 'abcd' && TV.escolhidos(ps, ['EP-004', 'b', 'zzz']).map((g) => g.id).join('') === 'eb' &&
+       TV.escolhidos(ps, ['a', 'b', 'c', 'd', 'e']).length === 4, 'escolha dos projetos: ate 4, pelo id ou codigo; sem escolha, os 4 com mais demandas');
+    // Gantt: janela com a sprint dentro e teto; barra cortada nas pontas.
+    const f = SPt.faixaDaSprint(R, []);
+    const jn = TV.janela([{ inicio: '2025-01-01', entrega: '2026-12-15' }], f, HOJE_TV);
+    ok(jn.de >= '2026-10-10' && jn.ate >= '2026-12-12', 'janela do Gantt: com a sprint dentro e no maximo 60 dias para tras', JSON.stringify(jn));
+    const b = TV.barra({ inicio: '2025-01-01', entrega: '2026-12-15' }, jn);
+    ok(b && b.cortaIni && !b.cortaFim && b.left === 0 && b.width > 0, 'barra comecando antes da janela sai cortada no inicio', JSON.stringify(b));
+    ok(TV.barra({}, jn) === null, 'sem datas nao desenha barra');
+    // O ANDAMENTO DO PROJETO INTEIRO (linha do tempo dos projetos, 10/12/2026).
+    const pjD = { melhorias: [
+      { id: 'q1', projeto_id: 'P', status_planejamento: 'concluido', concluido_em: '2026-12-01', inicio: '2026-11-03' },
+      { id: 'q2', projeto_id: 'P', status_planejamento: 'validacao_area', entrega_usuario: '2026-12-14' },
+      { id: 'q3', projeto_id: 'P', status_planejamento: 'em_andamento', entrega: '2026-12-04', entrega_usuario: '2027-01-11' },
+      { id: 'q4', projeto_id: 'P', status_planejamento: 'backlog' },
+      { id: 'q5', projeto_id: 'P', status_planejamento: 'negada' },
+      { id: 'q6', projeto_id: 'OUTRO', status_planejamento: 'backlog' } ] };
+    const atr = (m) => (m.id === 'q3' ? 'atrasado' : m.status_planejamento);
+    const an = TV.andamentoProjeto(pjD, { id: 'P' }, (m) => m.status_planejamento, atr, HOJE_TV);
+    ok(an.total === 4 && an.concluidas === 1 && an.validacao === 1 && an.andamento === 1 && an.afazer === 1 && an.atrasadas === 1 && an.pct === 25 && an.pctVal === 25,
+       'projeto inteiro: todas as demandas dele (sem negada), separadas em concluidas, validacao, andamento e a fazer', JSON.stringify(an));
+    ok(an.inicio === '2026-11-03' && an.fim === '2027-01-11' && an.fonte === 'estimada' && an.situacao === 'com_atrasos',
+       'sem data no projeto: inicio pela 1a demanda, fim estimado pela ultima entrega planejada das abertas; com atrasada, "com atrasos"', JSON.stringify(an));
+    const an2 = TV.andamentoProjeto(pjD, { id: 'P', inicio: '2026-10-01', fim: '2026-12-05' }, (m) => m.status_planejamento, atr, HOJE_TV);
+    const pes = TV.pessoasDaSprint([{ dev: 'Ana' }, { dev: 'Bia / Ana' }, { dev: '' }, { dev: 'Caio' }]);
+    ok(pes.map((x) => x.nome + x.n).join() === 'Ana2,Bia1,Caio1', 'quem trabalha no projeto na sprint: os devs das tasks da flag (dupla conta para os dois), de quem tem mais', JSON.stringify(pes));
+    ok(an2.fim === '2026-12-05' && an2.fonte === 'projeto' && an2.situacao === 'atrasado', 'data final do projeto vencida com demanda aberta: atrasado', JSON.stringify(an2));
+    const TVT = fs.readFileSync('axis-tela-tv.js', 'utf8');
+    ok(/data-tv="atualizar"/.test(TVT) && /H\.recarregar \? H\.recarregar\(\)/.test(TVT) && /var REDESENHO_MS = 5 \* 60 \* 1000;/.test(TVT),
+       'TV: botao Atualizar (rele a base na hora) e redesenho a cada 5 min para o que depende do relogio');
+    // AS TVS SAO CONFIGURADAS NO SISTEMA (perfis na chave `tvs`), e o sistema forca a recarga.
+    ok(TV.perfisDaTv({}).length === 1 && TV.perfilDaTv({}, 'qualquer').id === 'padrao' && TV.perfilDaTv({}, '').formato === 'projetos',
+       'TV: sem nada configurado existe a TV principal, e id desconhecido cai nela');
+    const sv = TV.salvarPerfilTv([], { nome: 'TV da Sala', trilha: 'dados_bi', formato: 'unico', projetos: ['p1', 'p2'] }, 'Ana', '2026-12-10T10:00:00Z');
+    ok(sv.ok && sv.perfil.id === 'tv-da-sala' && sv.perfil.trilha === 'dados_bi' && sv.perfil.por === 'Ana', 'TV nova: id pelo nome, guarda time, formato, projetos e quem alterou', JSON.stringify(sv.perfil));
+    ok(!TV.salvarPerfilTv(sv.lista, { nome: 'tv da sala', trilha: '', formato: 'unico', projetos: [] }).ok &&
+       !TV.salvarPerfilTv([], { nome: 'X', trilha: '', formato: 'unico', projetos: ['a', 'b', 'c', 'd', 'e'] }).ok &&
+       !TV.salvarPerfilTv([], { nome: 'X', trilha: 'outro', formato: 'unico', projetos: [] }).ok && !TV.salvarPerfilTv([], { nome: '', trilha: '', formato: 'unico', projetos: [] }).ok,
+       'TV: recusa nome repetido, mais de 4 projetos, time invalido e nome vazio');
+    const fz = TV.forcarTv(sv.lista, '*', '2026-12-10T11:00:00Z', 'Ana');
+    ok(fz.ok && fz.n === 2 && TV.perfisDaTv({ tvs: fz.lista }).every((t) => t.forcar_em === '2026-12-10T11:00:00Z'), 'forcar em todas: marca a TV principal e as cadastradas');
+    ok(TV.deveRecarregar('', { forcar_em: '2026-12-10T11:00:00Z' }) && !TV.deveRecarregar('2026-12-10T11:00:00Z', { forcar_em: '2026-12-10T11:00:00Z' }) && !TV.deveRecarregar(null, { forcar_em: 'x' }),
+       'a TV recarrega so quando a marca muda depois de aberta');
+    // Ordem e tabela escolhidas no painel (10/12): a sequencia vale para a tabela e o Gantt; tabela vazia = automatica.
+    const gs = [{ id: 'a', total: 9 }, { id: 'b', total: 8 }, { id: 'c', total: 7 }, { id: 'd', total: 6 }];
+    ok(TV.ordenaProjetos(gs, ['c', 'a']).map((g) => g.id).join('') === 'cabd' && TV.ordenaProjetos(gs, ['c', 'a'], ['a', 'd']).map((g) => g.id).join('') === 'ad' &&
+       TV.ordenaProjetos(gs, []).map((g) => g.id).join('') === 'abcd', 'ordem do painel: os da sequencia primeiro, o resto depois pelo tamanho; a tabela recorta pelos marcados');
+    const so = TV.salvarPerfilTv([], { nome: 'TV X', trilha: '', formato: 'projetos', projetos: ['a'], tabela: ['c', 'a', 'c'], ordem: ['c', 'a', 'b'] }, 'Ana', '2026-12-10T12:00:00Z');
+    ok(so.ok && so.perfil.tabela.join() === 'c,a' && so.perfil.ordem.join() === 'c,a,b', 'o perfil guarda a tabela e a ordem, sem repetir', JSON.stringify(so.perfil));
+    ok(!TV.excluirPerfilTv(fz.lista, 'padrao').ok && TV.excluirPerfilTv(fz.lista, 'tv-da-sala').lista.length === 1, 'a TV principal nao se exclui; as outras sim');
+    const TVT2 = fs.readFileSync('axis-tela-tv.js', 'utf8'), CFG2 = fs.readFileSync('axis-tela-configuracoes.js', 'utf8');
+    ok(/var pf = perfilDaTv\(ctx\.D, idDaRota\(ctx\)\);/.test(TVT2) && /deveRecarregar\(_forcarVisto\[pf\.id\], pf\)/.test(TVT2) &&
+       (TVT2.match(/localStorage/g) || []).length === 2 && /function lerPessoal\(\)/.test(TVT2),
+       'a TV gerenciada le o perfil da base pela rota e recarrega com a marca de forcar; o navegador so guarda o painel pessoal');
+    ok(/id: 'tv', rotulo: 'TV da sprint', real: true/.test(CFG2) && /aba === 'tv' \? secTv\(ctx\)/.test(CFG2) && /r\.raiz = \{ tvs: r\.lista \};/.test(CFG2),
+       'Configuracoes tem o painel TV da sprint, que grava a chave tvs da base');
+    // Dois modos: TV gerenciada (link/id, perfil da base) e painel pessoal (#tv logado e a aba Sprint dos Paineis, escolhas no navegador).
+    const PNT = fs.readFileSync('axis-tela-paineis.js', 'utf8');
+    ok(/function ehPessoal\(ctx\) \{ return !!ctx\.embutido \|\| \(!!AX\.APP\.token && !AX\.APP\.visao && !idDaRota\(ctx\)\); \}/.test(TVT2) &&
+       /var CHAVE_PESSOAL = 'axis\.tv\.pessoal';/.test(TVT2) && /if \(!pf\.pessoal\) \{/.test(TVT2),
+       'modo pessoal: #tv logado sem id (e a aba embutida) guarda as escolhas no navegador; so a TV gerenciada obedece ao perfil e ao forcar');
+    ok(/\{ id: 'sprint', rotulo: 'Sprint', href: '#paineis\/sprint' \}/.test(PNT) && /if \(ctx\.aba === 'sprint'\) return raiz\.AXIS_TV_PAINEL/.test(PNT),
+       'Paineis tem a aba Sprint, com o painel da sprint no modo pessoal');
+    const APPt = fs.readFileSync('axis-app.js', 'utf8'), AXH2 = fs.readFileSync('axis.html', 'utf8');
+    ok(/function abreNaVisao\(id\) \{ return id === 'planejamento' \|\| !!\(APP\.telas\[id\] && APP\.telas\[id\]\.visao\); \}/.test(APPt) && /if \(t && t\.cheia\) \{/.test(APPt),
+       'o app desenha a tela cheia e abre no link sem login as telas que declaram visao');
+    ok(/<script src="axis-tela-tv\.js\?v=[0-9a-f]+"><\/script>/.test(AXH2) && /href="#tv"/.test(fs.readFileSync('axis-tela-sprints.js', 'utf8')),
+       'a TV carrega no app e a aba Sprint atual tem o botao Modo TV');
   }
 
   Promise.all(pendentes).then(() => {

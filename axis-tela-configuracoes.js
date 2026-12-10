@@ -196,6 +196,10 @@
   function linkVisualizacao(origem, chave) {
     return String(origem || '') + 'gantt.html?view=' + VIEW_KEY + (chave ? '&k=' + encodeURIComponent(chave) : '');
   }
+  /* O LINK DA TV (10/12/2026): a TV da sprint em tela cheia, so leitura, sem login. */
+  function linkTv(origem, chave) {
+    return String(origem || '') + 'axis.html?view=' + VIEW_KEY + (chave ? '&k=' + encodeURIComponent(chave) : '') + '#tv';
+  }
   /* O MESMO LINK NO APP (PRD RF-32): abre o Planejamento so leitura, sem login. */
   function linkPlanejamento(origem, chave) {
     return String(origem || '') + 'axis.html?view=' + VIEW_KEY + (chave ? '&k=' + encodeURIComponent(chave) : '') + '#planejamento';
@@ -219,7 +223,7 @@
 
   var REGRAS_CFG = { temaSalvar: temaSalvar, temaJuntar: temaJuntar, temaExcluir: temaExcluir, juntaDevEm: juntaDevEm,
                      devsJuntar: devsJuntar, devTirar: devTirar, devIncluir: devIncluir, naLista: naLista,
-                     perfilCom: perfilCom, linkVisualizacao: linkVisualizacao, linkPlanejamento: linkPlanejamento, VIEW_KEY: VIEW_KEY, STATUS_BLOQUEIO: STATUS_BLOQUEIO,
+                     perfilCom: perfilCom, linkVisualizacao: linkVisualizacao, linkPlanejamento: linkPlanejamento, linkTv: linkTv, VIEW_KEY: VIEW_KEY, STATUS_BLOQUEIO: STATUS_BLOQUEIO,
                      contaNova: contaNova, emailSugerido: emailSugerido, DOMINIO: DOMINIO };
   if (typeof module !== 'undefined' && module.exports) { module.exports = REGRAS_CFG; return; }
   raiz.AXIS_CFG = REGRAS_CFG;
@@ -254,6 +258,9 @@
       { id: 'api', rotulo: 'API e integrações', real: true, href: '#api' },
       { id: 'widget', rotulo: 'Widget', real: false },
       { id: 'espelho', rotulo: 'Base no banco (D1)', real: true }
+    ] },
+    { grp: 'APRESENTAÇÃO', itens: [
+      { id: 'tv', rotulo: 'TV da sprint', real: true }
     ] },
     { grp: 'SEGURANÇA', itens: [
       { id: 'auditoria', rotulo: 'Auditoria', real: true }
@@ -899,6 +906,7 @@
     var chave = raiz.VIEW_CHAVE || chaveView.valor || '';
     return '<section class="pn"><div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><h2 class="h2">Link de visualização sem login</h2>' +
       '<span class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btnp" data-cfg-acao="link-plan">' + ico('clipboard') + ' Copiar link do Planejamento</button>' +
+      '<a class="btn" href="#configuracoes/tv" title="Cada TV tem o seu link e a sua configuração">' + ico('present') + ' Links das TVs</a>' +
       '<button type="button" class="btn" data-cfg-acao="link-view">' + ico('clipboard') + ' Link do Gantt antigo</button></span></div>' +
       '<span class="note">Abre o Planejamento em modo somente leitura, sem pedir senha — para quem acompanha e não tem conta. O link do Gantt antigo segue valendo para quem já o tem. Quem tem conta entra aqui pelo perfil Consulta, com nome.' +
       (chave || chaveView.valor === null ? '' : ' <span style="color:var(--wn-t)">A chave de leitura (VIEW_CHAVE) não está configurada no Worker: com a trava de leitura ligada, o link abre sem dados.</span>') + '</span></section>';
@@ -1287,6 +1295,13 @@
       return gravaRaiz(function (base) { return devsJuntar(base, v.de, v.para); }, function (r) { return Object.keys(r.patch).length + ' demanda(s) agora são de "' + v.para + '".'; });
     },
 
+    'link-tv': async function () {
+      var chave = await chaveDoLink();
+      if (!chave) { H.toast('A chave de leitura (VIEW_CHAVE) não está configurada no Worker: o link abriria sem dados.', 'erro'); return; }
+      var link = linkTv(location.origin + location.pathname.replace(/[^\/]*$/, ''), chave);
+      try { await navigator.clipboard.writeText(link); H.toast('Link da TV copiado!'); }
+      catch (_) { await caixa({ titulo: 'Copie o link', campos: [{ nome: 'link', rotulo: 'Link da TV da sprint (somente leitura)', valor: link }], ok: 'Fechar' }); }
+    },
     'link-plan': async function () {
       var chave = await chaveDoLink();
       if (!chave) { H.toast('A chave de leitura (VIEW_CHAVE) não está configurada no Worker: o link abriria sem dados.', 'erro'); return; }
@@ -1737,6 +1752,192 @@
   }
 
   // ════════════════════════════════════════════════════════════════════════
+  // TV DA SPRINT — as TVs e o que cada uma mostra (axis-tela-tv.js, 10/12/2026)
+  // ════════════════════════════════════════════════════════════════════════
+  /* "Mudando no sistema deve alterar na TV; forcar a atualizacao no sistema
+     deve forcar na TV." Cada TV e um perfil na chave do topo `tvs` da base:
+     time, formato do Gantt e ate 4 projetos. A TV rele a base a cada 30 s, entao
+     o que se salva aqui chega sozinho; "Forcar atualizacao" marca `forcar_em` e
+     a TV recarrega a pagina inteira ao ver a marca nova. */
+  function TVM() { return raiz.AXIS_TV || null; }
+  function tvEfetiva(m) {
+    var e = H.colunaDe(m);
+    return raiz.PRAZO && raiz.PRAZO.estaAtrasada && raiz.PRAZO.estaAtrasada(m, e, H.hoje()) ? 'atrasado' : e;
+  }
+  function tvQuando(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    if (isNaN(d)) return '';
+    var p2 = function (n) { return (n < 10 ? '0' : '') + n; };
+    return p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + ' às ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+  }
+  function cssTv() {
+    if (document.getElementById('css-cfg-tv')) return;
+    var st = document.createElement('style');
+    st.id = 'css-cfg-tv';
+    st.textContent = [
+      '.axa .tvc{padding:16px;display:flex;flex-direction:column;gap:12px}',
+      '.axa .tvc-hd{display:flex;align-items:center;gap:10px;flex-wrap:wrap}',
+      '.axa .tvc-hd input.in{font-weight:700;font-size:15px;max-width:320px}',
+      '.axa .tvc-hd .dir{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}',
+      '.axa .tvc-cp{display:grid;grid-template-columns:repeat(2,minmax(0,220px));gap:10px}',
+      '.axa .tvc-cp label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--tx3)}',
+      '.axa .tvc-ord{display:flex;flex-direction:column;border:1px solid var(--bd2);border-radius:10px;overflow:hidden}',
+      '.axa .tvo{display:grid;grid-template-columns:76px minmax(0,1fr) 72px 60px 60px;align-items:center;gap:8px;padding:6px 10px;border-top:1px solid var(--bd);font-size:13px}',
+      '.axa .tvo:first-child{border-top:0}.axa .tvo-cab{font-size:11px;color:var(--tx3);text-transform:uppercase;letter-spacing:.05em;background:var(--sf2)}',
+      '.axa .tvo .mv{display:flex;gap:4px}.axa .tvo .mv .btns{min-width:30px;height:28px;padding:0;justify-content:center}',
+      '.axa .tvo .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.axa .tvo .n{font-family:var(--font-mono);color:var(--tx3)}',
+      '.axa .tvo label{display:flex;justify-content:center}.axa .tvo label.off{opacity:.4}',
+      '.axa .tvc-pj{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:4px 12px}',
+      '.axa .tvc-pj label{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;font-size:13px;cursor:pointer}',
+      '.axa .tvc-pj label:hover{background:var(--sf2)}.axa .tvc-pj label.off{opacity:.45;cursor:not-allowed}',
+      '.axa .tvc-pj .n{margin-left:auto;font-family:var(--font-mono);font-size:12px;color:var(--tx3)}',
+      '.axa .tvc-st{font-size:12px;color:var(--tx3);display:flex;gap:16px;flex-wrap:wrap}',
+      '@container app (max-width: 760px){.axa .tvc-cp{grid-template-columns:minmax(0,1fr)}.axa .tvc-hd .dir{margin-left:0}}'
+    ].join('\n');
+    document.head.appendChild(st);
+  }
+
+  function cartaoTv(pf, D, r, edita) {
+    var T = TVM(), S = raiz.SPRINTPO;
+    var x = r && S ? T.dadosDaTv(D, r, { SP: S, CAP: raiz.CAPACIDADE, etapa: H.colunaDe, efetiva: tvEfetiva, hoje: H.hoje(), trilha: pf.trilha }) : { projetos: [] };
+    var marc = {};
+    (pf.projetos || []).forEach(function (id) { marc[id] = true; });
+    var nMarc = x.projetos.filter(function (g) { return marc[g.id]; }).length;
+    var cheio = nMarc >= T.MAX_PROJETOS;
+    var dis = edita ? '' : ' disabled';
+    var opt = function (v, rot, sel) { return '<option value="' + esc(v) + '"' + (v === sel ? ' selected' : '') + '>' + esc(rot) + '</option>'; };
+    var times = [['', 'Todos os times (Tecnologia)'], ['tecnologia', 'Desenvolvimento'], ['dados_bi', 'Dados/BI'], ['sales_ops', 'Sales Ops']];
+    var foraDaSprint = (pf.projetos || []).filter(function (id) { return !x.projetos.some(function (g) { return g.id === id; }); }).length;
+    return '<section class="pn tvc" data-tv-id="' + esc(pf.id) + '">' +
+      '<div class="tvc-hd">' + ico('present') +
+        '<input class="in" data-tv-campo="nome" value="' + esc(pf.nome) + '" maxlength="60" aria-label="Nome da TV"' + dis + '>' +
+        (pf.id === 'padrao' ? '<span class="chip tl">principal</span>' : '') +
+        '<span class="dir">' +
+          '<button type="button" class="btn" data-cfg-acao="tv-link">' + ico('clipboard') + ' Copiar link</button>' +
+          '<a class="btn" href="#tv/' + encodeURIComponent(pf.id) + '" target="_blank" rel="noopener" title="Prévia: exatamente o que esta TV mostra">' + ico('external') + ' Abrir</a>' +
+          (edita ? '<button type="button" class="btn" data-cfg-acao="tv-forcar" title="A TV recarrega a página em até 30 segundos">' + ico('refresh') + ' Forçar atualização</button>' : '') +
+          (edita && pf.id !== 'padrao' ? '<button type="button" class="btn perigo" data-cfg-acao="tv-excluir">' + ico('trash') + '</button>' : '') +
+        '</span></div>' +
+      '<div class="tvc-cp">' +
+        '<label>Time<select class="in" data-tv-campo="trilha"' + dis + '>' + times.map(function (t) { return opt(t[0], t[1], pf.trilha); }).join('') + '</select></label>' +
+
+      '</div>' +
+      /* OS PROJETOS EM SEQUENCIA (pedido de 10/12): a ordem vale para a tabela
+         "Conclusao dos projetos foco" e para o Gantt; cada um entra ou nao na
+         tabela (nenhum marcado = automatico) e no Gantt (ate 4). */
+      (function () {
+        var tab = {};
+        (pf.tabela || []).forEach(function (id) { tab[id] = true; });
+        var nTab = x.projetos.filter(function (g) { return tab[g.id]; }).length;
+        var ordem = T.ordenaProjetos(x.projetos, pf.ordem);
+        return '<div><div class="row" style="justify-content:space-between;margin-bottom:6px;flex-wrap:wrap;gap:6px"><b style="font-size:13px">Projetos — ordem, tabela e Gantt</b>' +
+          '<span class="note" data-tv-conta>Gantt: ' + nMarc + ' de ' + T.MAX_PROJETOS + (nMarc ? '' : ' (sem marcar: os 4 com mais demandas)') +
+          ' · Tabela: ' + (nTab ? nTab + ' projeto(s)' : 'automática (todos da sprint)') + '</span></div>' +
+          (ordem.length ? '<div class="tvc-ord"><div class="tvo tvo-cab"><span></span><span>Projeto</span><span>Na sprint</span><span>Tabela</span><span>Gantt</span></div>' +
+            ordem.map(function (g, i) {
+              var on = !!marc[g.id], off = !on && cheio;
+              return '<div class="tvo" data-tv-ord="' + esc(g.id) + '">' +
+                '<span class="mv">' + (edita ? '<button type="button" class="btns" data-tv-mover="cima" title="Subir"' + (i ? '' : ' disabled') + '>↑</button>' +
+                  '<button type="button" class="btns" data-tv-mover="baixo" title="Descer"' + (i < ordem.length - 1 ? '' : ' disabled') + '>↓</button>' : '') + '</span>' +
+                '<span class="nm">' + esc(g.codigo ? g.codigo + ' · ' : '') + esc(g.nome) + '</span>' +
+                '<span class="n">' + g.total + '</span>' +
+                '<label><input type="checkbox" data-tv-tab="' + esc(g.id) + '"' + (tab[g.id] ? ' checked' : '') + dis + '></label>' +
+                '<label class="' + (off ? 'off' : '') + '"><input type="checkbox" data-tv-proj="' + esc(g.id) + '"' + (on ? ' checked' : '') + (off || !edita ? ' disabled' : '') + '></label></div>';
+            }).join('') + '</div>' : '<span class="note">Nenhum projeto com demanda na sprint atual deste time.</span>') +
+          (foraDaSprint ? '<span class="note">' + foraDaSprint + ' projeto(s) marcado(s) sem demanda nesta sprint: ficam guardados e voltam a aparecer quando tiverem.</span>' : '') +
+          '</div>';
+      })() +
+      '<div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:10px"><span class="tvc-st">' +
+        (pf.atualizado_em ? '<span>Alterada em ' + esc(tvQuando(pf.atualizado_em)) + (pf.por ? ' por ' + esc(pf.por) : '') + '</span>' : '<span>Ainda com a configuração padrão</span>') +
+        (pf.forcar_em ? '<span>Última atualização forçada em ' + esc(tvQuando(pf.forcar_em)) + (pf.forcado_por ? ' por ' + esc(pf.forcado_por) : '') + '</span>' : '') +
+      '</span>' + (edita ? '<button type="button" class="btnp" data-cfg-acao="tv-salvar">Salvar</button>' : '') + '</div>' +
+      '</section>';
+  }
+
+  function secTv(ctx) {
+    cssTv();
+    if (!TVM()) return H.vazio('alert', 'axis-tela-tv.js não carregou', 'Recarregue a página.');
+    var D = ctx.D || {}, edita = H.pode('configurar');
+    var perfis = TVM().perfisDaTv(D);
+    var acoes = edita ? '<button type="button" class="btn" data-cfg-acao="tv-forcar-todas" title="Todas as TVs recarregam em até 30 segundos">' + ico('refresh') + ' Forçar atualização em todas</button>' +
+      '<button type="button" class="btnp" data-cfg-acao="tv-nova">' + ico('plus') + ' Nova TV</button>' : '';
+    return cab('TV da sprint',
+      'Cada TV abre por um link próprio, sem login, e mostra o que estiver configurado aqui: o time, o formato do Gantt e até 4 projetos. ' +
+      'O que você salvar chega à TV em até 30 segundos; "Forçar atualização" faz a TV recarregar a página inteira. ' + esc(H.plural(perfis.length, 'TV', 'TVs')) + '.', acoes) +
+      perfis.map(function (pf) { return cartaoTv(TVM().perfilDaTv(D, pf.id), D, H.sprintAtual(), edita); }).join('');
+  }
+
+  function tvDoCartao(el) {
+    var c = el.closest('[data-tv-id]');
+    if (!c) return null;
+    var campo = function (k) { var i = c.querySelector('[data-tv-campo="' + k + '"]'); return i ? i.value : ''; };
+    return { id: c.getAttribute('data-tv-id'), nome: campo('nome'), trilha: campo('trilha'), formato: campo('formato'),
+             projetos: [].map.call(c.querySelectorAll('[data-tv-proj]:checked'), function (i) { return i.getAttribute('data-tv-proj'); }),
+             tabela: [].map.call(c.querySelectorAll('[data-tv-tab]:checked'), function (i) { return i.getAttribute('data-tv-tab'); }),
+             ordem: [].map.call(c.querySelectorAll('[data-tv-ord]'), function (r) { return r.getAttribute('data-tv-ord'); }) };
+  }
+  function quemTv() { var e = raiz.AXIS_APP.APP.eu; return (e && (e.nome || e.login)) || 'admin'; }
+  function gravaTvs(fn, msg) {
+    return gravaRaiz(function (base) {
+      var r = fn(base.tvs || []);
+      if (r && r.ok) r.raiz = { tvs: r.lista };
+      return r;
+    }, msg);
+  }
+  /* Os projetos marcados que nao estao na sprint atual (sem demanda agora)
+     ficam guardados: a tela so lista os da sprint, e salvar nao pode apaga-los. */
+  function comGuardados(x) {
+    var T = TVM(), D = D0();
+    var antes = T.perfilDaTv(D, x.id).projetos || [];
+    var r = H.sprintAtual(), S = raiz.SPRINTPO;
+    var naSprint = r && S ? T.dadosDaTv(D, r, { SP: S, CAP: raiz.CAPACIDADE, etapa: H.colunaDe, efetiva: tvEfetiva, hoje: H.hoje(), trilha: x.trilha }).projetos.map(function (g) { return g.id; }) : [];
+    var guardados = antes.filter(function (id) { return naSprint.indexOf(id) < 0; });
+    x.projetos = x.projetos.concat(guardados.filter(function (id) { return x.projetos.indexOf(id) < 0; })).slice(0, T.MAX_PROJETOS);
+    var pf0 = T.perfilDaTv(D, x.id);
+    var fora = function (id) { return naSprint.indexOf(id) < 0; };
+    x.tabela = (x.tabela || []).concat((pf0.tabela || []).filter(fora));
+    x.ordem = (x.ordem || []).concat((pf0.ordem || []).filter(function (id) { return fora(id) && (x.ordem || []).indexOf(id) < 0; }));
+    return x;
+  }
+
+  CFG_ACOES['tv-salvar'] = function (el) {
+    var x = tvDoCartao(el);
+    if (!x) return;
+    x = comGuardados(x);
+    return gravaTvs(function (l) { return TVM().salvarPerfilTv(l, x, quemTv(), new Date().toISOString()); }, 'TV salva. Ela muda em até 30 segundos.');
+  };
+  CFG_ACOES['tv-nova'] = async function () {
+    var v = await caixa({ titulo: 'Nova TV', texto: 'Cada TV tem o seu link e a sua configuração (time, formato e projetos).',
+      campos: [{ nome: 'nome', rotulo: 'Nome', dica: 'TV da sala, TV de Dados…', obrig: true, max: 60 }], ok: 'Criar',
+      valida: function (x) { var r = TVM().salvarPerfilTv(D0().tvs || [], { nome: x.nome, trilha: '', formato: 'por-projeto', projetos: [] }, '', ''); return r.ok ? '' : { erro: r.erro, campo: 'nome' }; } });
+    if (!v) return;
+    return gravaTvs(function (l) { return TVM().salvarPerfilTv(l, { nome: v.nome, trilha: '', formato: 'por-projeto', projetos: [] }, quemTv(), new Date().toISOString()); },
+      'TV "' + v.nome + '" criada. Copie o link dela para abrir na televisão.');
+  };
+  CFG_ACOES['tv-forcar'] = function (el) {
+    var x = tvDoCartao(el);
+    if (!x) return;
+    return gravaTvs(function (l) { return TVM().forcarTv(l, x.id, new Date().toISOString(), quemTv()); }, 'Pronto: "' + x.nome + '" recarrega em até 30 segundos.');
+  };
+  CFG_ACOES['tv-forcar-todas'] = function () {
+    return gravaTvs(function (l) { return TVM().forcarTv(l, '*', new Date().toISOString(), quemTv()); }, function (r) { return 'Pronto: ' + H.plural(r.n, 'TV recarrega', 'TVs recarregam') + ' em até 30 segundos.'; });
+  };
+  CFG_ACOES['tv-excluir'] = async function (el) {
+    var x = tvDoCartao(el);
+    if (!x || !(await confirma('Excluir "' + x.nome + '"?', 'O link dela passa a abrir a TV principal.', 'Excluir'))) return;
+    return gravaTvs(function (l) { return TVM().excluirPerfilTv(l, x.id); }, 'TV excluída.');
+  };
+  CFG_ACOES['tv-link'] = async function (el) {
+    var x = tvDoCartao(el);
+    var chave = await chaveDoLink();
+    if (!chave) { H.toast('A chave de leitura (VIEW_CHAVE) não está configurada no Worker: o link abriria sem dados.', 'erro'); return; }
+    var link = linkTv(location.origin + location.pathname.replace(/[^\/]*$/, ''), chave) + (x && x.id !== 'padrao' ? '/' + encodeURIComponent(x.id) : '');
+    try { await navigator.clipboard.writeText(link); H.toast('Link de "' + (x ? x.nome : 'TV') + '" copiado!'); }
+    catch (_) { await caixa({ titulo: 'Copie o link', campos: [{ nome: 'link', rotulo: 'Link da TV (somente leitura)', valor: link }], ok: 'Fechar' }); }
+  };
+
+  // ════════════════════════════════════════════════════════════════════════
   // SECOES QUE CHEGAM COM O AXIS COMPLETO
   // ════════════════════════════════════════════════════════════════════════
   /* Cada uma diz o que o prototipo promete e o que o RoadMap faz HOJE no
@@ -1841,6 +2042,7 @@
         : aba === 'auditoria' ? secAuditoria()
         : aba === 'espelho' ? secEspelho(ctx)
         : aba === 'solicitantes' ? secSolicitantes(ctx)
+        : aba === 'tv' ? secTv(ctx)
         : secFutura(aba, ctx);
       return '<div class="cfg">' + nav(aba) + '<div class="view" style="min-width:0">' + corpo + '</div></div>';
     },
@@ -1878,6 +2080,22 @@
           if (vw) vw.innerHTML = secCatalogo(ctx);
           return;
         }
+        var mv = e.target.closest('[data-tv-mover]');
+        if (mv) {
+          var row = mv.closest('[data-tv-ord]'), box = row && row.parentNode;
+          if (row && box) {
+            if (mv.getAttribute('data-tv-mover') === 'cima' && row.previousElementSibling && !row.previousElementSibling.classList.contains('tvo-cab')) box.insertBefore(row, row.previousElementSibling);
+            else if (mv.getAttribute('data-tv-mover') === 'baixo' && row.nextElementSibling) box.insertBefore(row.nextElementSibling, row);
+            var rows = box.querySelectorAll('[data-tv-ord]');
+            [].forEach.call(rows, function (r, k) {
+              var up = r.querySelector('[data-tv-mover="cima"]'), dn = r.querySelector('[data-tv-mover="baixo"]');
+              if (up) up.disabled = k === 0; if (dn) dn.disabled = k === rows.length - 1;
+            });
+            var ct = row.closest('[data-tv-id]').querySelector('[data-cfg-acao="tv-salvar"]');
+            if (ct) ct.textContent = 'Salvar (ordem alterada)';
+          }
+          return;
+        }
         var sf = e.target.closest('[data-cfg-sol-f]');
         if (sf) { solEst.filtro = sf.getAttribute('data-cfg-sol-f'); var vw2 = el.querySelector('.cfg > .view'); if (vw2) vw2.innerHTML = secSolicitantes(ctx); return; }
         var f = e.target.closest('[data-cfg-pes-f]');
@@ -1910,6 +2128,21 @@
         }
       });
       el.addEventListener('change', function (e) {
+        if (e.target.hasAttribute && e.target.hasAttribute('data-tv-proj')) {
+          var cTv = e.target.closest('[data-tv-id]'), maxTv = (raiz.AXIS_TV && raiz.AXIS_TV.MAX_PROJETOS) || 4;
+          var nTv = cTv.querySelectorAll('[data-tv-proj]:checked').length;
+          [].forEach.call(cTv.querySelectorAll('[data-tv-proj]'), function (i) { var off = !i.checked && nTv >= maxTv; i.disabled = off; i.parentNode.classList.toggle('off', off); });
+          var ct = cTv.querySelector('[data-tv-conta]');
+          var nTb = cTv.querySelectorAll('[data-tv-tab]:checked').length;
+          if (ct) ct.textContent = 'Gantt: ' + nTv + ' de ' + maxTv + (nTv ? '' : ' (sem marcar: os 4 com mais demandas)') + ' · Tabela: ' + (nTb ? nTb + ' projeto(s)' : 'automática (todos da sprint)');
+          return;
+        }
+        if (e.target.hasAttribute && e.target.hasAttribute('data-tv-tab')) {
+          var cTb = e.target.closest('[data-tv-id]'), ctb = cTb.querySelector('[data-tv-conta]');
+          var nG = cTb.querySelectorAll('[data-tv-proj]:checked').length, nT = cTb.querySelectorAll('[data-tv-tab]:checked').length;
+          if (ctb) ctb.textContent = 'Gantt: ' + nG + ' de 4' + (nG ? '' : ' (sem marcar: os 4 com mais demandas)') + ' · Tabela: ' + (nT ? nT + ' projeto(s)' : 'automática (todos da sprint)');
+          return;
+        }
         if (e.target.id === 'cfg-sol-csv') { var arq = e.target.files && e.target.files[0]; e.target.value = ''; if (arq) importarSolicitantes(arq); return; }
         if (e.target.id === 'cfg-u-nomedem') roda(CFG_ACOES['u-nomedem'], e.target);
         else if (e.target.id === 'cfg-frente') roda(CFG_ACOES['perfil-frente'], e.target);

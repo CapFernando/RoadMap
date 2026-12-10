@@ -488,7 +488,8 @@
      Item > Historico, a Validacao do PO, o funil dos Paineis e o Inicio leem
      `m.historico`, e a base deixou de leva-lo. O mesmo `lerDados` do admin. */
   function hidrata(j) {
-    return raiz.HISTCLIENTE ? raiz.HISTCLIENTE.hidrata(j, WORKER, APP.token ? { token: APP.token } : {}) : Promise.resolve(j);
+    // No link sem login a trilha vai com a chave do link, como a leitura da base (a TV e o Planejamento).
+    return raiz.HISTCLIENTE ? raiz.HISTCLIENTE.hidrata(j, WORKER, APP.token ? { token: APP.token } : APP.visao && chaveVisao() ? { chave: chaveVisao() } : {}) : Promise.resolve(j);
   }
 
   async function carregar() {
@@ -1268,9 +1269,13 @@
   /* A VISTA SEM LOGIN: so o Planejamento, com uma barra minima (marca, aviso
      de somente leitura, tema e "Entrar"). Qualquer outra rota volta a ele. */
   var _visaoDesenhada = false;
+  /* Pelo link sem login abrem o Planejamento e as telas que declaram
+     `visao: true` (a TV da sprint, 10/12/2026: a TV nao fica presa a uma
+     sessao que vence em 12 horas). */
+  function abreNaVisao(id) { return id === 'planejamento' || !!(APP.telas[id] && APP.telas[id].visao); }
   function desenharVisao(manterRolagem) {
     var r = lerRota();
-    if (r.tela !== 'planejamento') {
+    if (!abreNaVisao(r.tela)) {
       // Clique numa barra (abre o Item) ou link para outra tela: diz por que nao abriu.
       if (APP.D && _visaoDesenhada) toast('Pelo link de visualização só o Planejamento abre. Entre com a sua conta para ver a demanda.');
       try { history.replaceState(null, '', location.pathname + location.search + '#planejamento'); } catch (_) {}
@@ -1278,8 +1283,11 @@
       if (_visaoDesenhada && raizEl.querySelector('.app-visao #vista')) return;
     }
     if (APP.D) _visaoDesenhada = true;
-    var t = APP.telas.planejamento;
-    raizEl.innerHTML = '<div class="app app-visao"><main class="main"><div class="topbar">' +
+    var t = APP.telas[r.tela] || APP.telas.planejamento;
+    if (t.cheia) {
+      // Tela cheia (a TV): sem a barra minima, so a vista.
+      raizEl.innerHTML = '<div class="app bare app-cheia app-visao"><main class="main"><div class="view" id="vista"></div></main></div>';
+    } else raizEl.innerHTML = '<div class="app app-visao"><main class="main"><div class="topbar">' +
       '<span class="tb-logo" style="display:inline-flex"><span class="sb-mark"><img src="axis/marca/axis-leao-branco.png" alt="AXIS" style="width:22px;height:auto;display:block"></span></span>' +
       '<span class="chip in" title="Link de visualização: ninguém grava por aqui">' + ico('eye') + ' Somente leitura</span>' +
       '<span style="flex:1"></span>' +
@@ -1290,7 +1298,7 @@
     if (APP.erroVisao) { vista.innerHTML = vazio('lock', 'Este link de visualização não abre os dados', APP.erroVisao, '<a class="btnp" href="' + esc(location.pathname) + '">Entrar com a minha conta</a>'); return; }
     if (!APP.D || !t) { vista.innerHTML = '<div class="sk" style="height:40px;width:320px;max-width:100%"></div><div class="sk" style="height:420px"></div>'; return; }
     APP.rota = r;
-    document.title = 'Planejamento (somente leitura) — AXIS';
+    document.title = (t.cheia && t.titulo ? t.titulo(r) : 'Planejamento') + ' (somente leitura) — AXIS';
     try {
       var out = t.render(vista, ctx(r));
       if (typeof out === 'string') vista.innerHTML = out;
@@ -1378,6 +1386,22 @@
         return '<a href="' + href + '" class="tab' + (on ? ' on' : '') + '" style="display:inline-flex;align-items:center;text-decoration:none"' + (on ? ' aria-current="page"' : '') + '>' +
           esc(a.rotulo) + (a.n != null ? '<span class="n">' + a.n + '</span>' : '') + '</a>';
       }).join('') + '</nav>';
+    }
+    /* TELA CHEIA (`cheia: true`, a TV da sprint): sem menu, sem barra do topo
+       e sem abas — a vista ocupa a tela inteira. */
+    if (t && t.cheia) {
+      raizEl.innerHTML = '<div class="app bare app-cheia"><main class="main"><div class="view" id="vista"></div></main></div>';
+      var vistaC = raizEl.querySelector('#vista');
+      document.title = (t.titulo ? t.titulo(r) : t.rotulo) + ' — AXIS';
+      try {
+        var outC = t.render(vistaC, ctx(r));
+        if (typeof outC === 'string') vistaC.innerHTML = outC;
+        if (t.depois) t.depois(vistaC, ctx(r));
+      } catch (e) {
+        console.error(e);
+        vistaC.innerHTML = vazio('alert', 'Esta tela não conseguiu ser desenhada', String(e && e.message || e));
+      }
+      return;
     }
     // No celular o rotulo some e fica o "+" (botao de icone, 44 px).
     var novo = pode('gravar') ? '<button type="button" class="btnp tb-novo" data-acao="novo" title="Nova demanda" aria-label="Nova demanda"><span>+ <span class="lbl">Nova demanda</span></span></button>' : '';
