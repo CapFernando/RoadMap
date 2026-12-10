@@ -2385,6 +2385,58 @@ function ehDonoDaSprint(ident) {
  * de quem nao e dono, nasce em `backlog`, sem `inicio` (backlog com inicio no
  * passado vira "em andamento" por `etapa-demanda.js`) e fora de sprint — a
  * sprint ja e zerada por `travaSprintDoPO`. */
+/* ═══ NO MAXIMO 10 NA FILA DO DEV (10/12/2026) ═════════════════════════════
+ *
+ * "Suba um bloqueante para permitir no maximo 10 tasks do dev em backlog,
+ *  aprovacao de requisitos, planning, planejado ou em andamento. Dev nao
+ *  conseguira abrir mais que 10 enquanto nao avancar para validacao da area
+ *  em diante."
+ *
+ * A FILA e o que ainda nao foi entregue: as cinco etapas antes da Validacao da
+ * area, com o dev como responsavel. Epico nao conta (nao tem trabalho proprio,
+ * quem conta sao as subtasks), nem oculta, mesclada ou negada.
+ *
+ * SO PARA QUEM E DEV, e so ao ABRIR: o PM/PO e o analista seguem abrindo e
+ * distribuindo; mover, editar e entregar o que ja existe nunca e barrado, ou o
+ * dev ficaria sem como esvaziar a propria fila. A 11a e recusada; a 10a passa.
+ * Vale nas duas portas de abertura: `dev-publish` (Painel Dev e Axis) e a API
+ * `demanda-nova`. */
+const LIMITE_FILA_DEV = 10;
+const ETAPAS_FILA_DEV = ['backlog', 'levantar_req', 'planning', 'planejado', 'em_andamento'];
+const nomeFilaDev = (s) => String(s || '').trim().toLowerCase();
+function filaDoDev(lista, nome) {
+  const alvo = nomeFilaDev(nome);
+  if (!alvo) return 0;
+  return (lista || []).filter(m => m && !m.oculto && !m.mesclado_em && m.epico !== true &&
+    nomeFilaDev(m.dev) === alvo && ETAPAS_FILA_DEV.includes(String(m.status_planejamento || ''))).length;
+}
+/** As demandas NOVAS deste corpo que levam a fila de um dev alem do limite. */
+function abrindoAlemDaFila(recebido, servidor, papel) {
+  if (String(papel || '') !== 'dev') return [];
+  if (!recebido || !Array.isArray(recebido.melhorias)) return [];
+  const antes = new Set();
+  for (const m of (servidor && servidor.melhorias) || []) if (m && m.id) antes.add(m.id);
+  const porDev = new Map();
+  for (const m of recebido.melhorias) {
+    if (!m || !m.id || antes.has(m.id) || m.oculto || m.epico === true) continue;
+    if (!ETAPAS_FILA_DEV.includes(String(m.status_planejamento || ''))) continue;
+    const k = nomeFilaDev(m.dev);
+    if (!k) continue;
+    if (!porDev.has(k)) porDev.set(k, { dev: String(m.dev).trim(), novas: [] });
+    porDev.get(k).novas.push(m.titulo || m.id);
+  }
+  const presos = [];
+  for (const [k, x] of porDev) {
+    const total = filaDoDev(recebido.melhorias, k);
+    if (total > LIMITE_FILA_DEV) presos.push({ dev: x.dev, total: total - x.novas.length, novas: x.novas });
+  }
+  return presos;
+}
+function detalheFilaDev(dev, naFila) {
+  return dev + ' já tem ' + naFila + ' demandas entre Backlog e Em andamento (o limite é ' + LIMITE_FILA_DEV +
+         '). Leve alguma para a Validação da área antes de abrir outra — ou peça ao PM/PO para abrir ou redistribuir.';
+}
+
 function nascendoForaDoBacklog(recebido, servidor) {
   if (!recebido || !Array.isArray(recebido.melhorias)) return [];
   const antes = new Set();
@@ -8567,6 +8619,14 @@ async function rotear(request, env, _histFila) {
                     409, headers);
       }
 
+      // NO MAXIMO 10 NA FILA DO DEV (10/12/2026) — a mesma regra do `dev-publish`.
+      if (String((ident && ident.papel) || '') === 'dev' && devNome) {
+        const naFila = filaDoDev(atual.melhorias, devNome);
+        if (naFila + 1 > LIMITE_FILA_DEV) {
+          return json({ error: 'limite_fila_dev', limite: LIMITE_FILA_DEV, na_fila: naFila,
+                        detail: detalheFilaDev(devNome, naFila) }, 409, headers);
+        }
+      }
       atual.melhorias.push(nova);
       atribuiCodigos(atual);
       corrigeSemDev(atual);
@@ -10031,6 +10091,12 @@ async function rotear(request, env, _histFila) {
         if (c === undefined) delete m.caso_uso; else m.caso_uso = c;
       }
       const nascidasNoBacklogDev = _donoDev ? [] : nascendoForaDoBacklog(data, antesDev);
+      // NO MAXIMO 10 NA FILA DO DEV (10/12/2026): abrir a 11a e recusado.
+      const alemDaFila = abrindoAlemDaFila(data, antesDev, _papelDev);
+      if (alemDaFila.length) {
+        return json({ error: 'limite_fila_dev', limite: LIMITE_FILA_DEV, demandas: alemDaFila,
+                      detail: alemDaFila.map(p => detalheFilaDev(p.dev, p.total)).join(' ') }, 409, headers);
+      }
       /* A CLASSIFICACAO ANTES DA TRAVA DE ALOCACAO, e a ordem e obrigatoria:
          a trava le `m.tipo` para decidir se Sustentacao passa. Invertido, um
          `evolucao` reclassificado no caminho seria lido como Sustentacao e a
