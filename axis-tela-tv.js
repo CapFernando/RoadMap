@@ -271,18 +271,18 @@
       '.axa .tv-pn{background:rgba(var(--sf-rgb),.72);border:1px solid var(--bd);border-radius:14px;padding:.9em 1.1em;min-width:0;min-height:0;display:flex;flex-direction:column;gap:.6em;overflow:hidden}',
       '.axa .tv-pn>h2{margin:0;font-size:1em;font-weight:700;color:var(--tx2);display:flex;align-items:center;gap:8px;justify-content:space-between}',
       '.axa .tv-pn>h2 .note{font-weight:500;font-size:.85em}',
-      '.axa .tv-kpi{gap:.35em;padding:.7em 1em}',
-      '.axa .tv-kpi .kt{font-size:.8em;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--tx3)}',
+      '.axa .tv-kpi{gap:.3em;padding:.55em .9em}',
+      '.axa .tv-kpi .kt{font-size:.72em;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--tx3)}',
       '.axa .tv-kpi .kv{display:flex;align-items:baseline;gap:.4em}',
-      '.axa .tv-kpi .v{font-family:var(--font-mono);font-weight:700;font-size:2.45em;line-height:1;color:var(--tx)}',
-      '.axa .tv-kpi .u{font-size:1em;color:var(--tx3);font-weight:600}',
-      '.axa .tv-kpi .kb{position:relative;display:flex;height:.45em;border-radius:99px;background:var(--track);overflow:visible}',
+      '.axa .tv-kpi .v{font-family:var(--font-mono);font-weight:700;font-size:1.45em;line-height:1;color:var(--tx)}',
+      '.axa .tv-kpi .u{font-size:.8em;color:var(--tx3);font-weight:600}',
+      '.axa .tv-kpi .kb{position:relative;display:flex;height:.38em;border-radius:99px;background:var(--track);overflow:visible}',
       '.axa .tv-kpi .kb i{display:block;height:100%}.axa .tv-kpi .kb i:first-child{border-radius:99px 0 0 99px}.axa .tv-kpi .kb i:last-of-type{border-radius:0 99px 99px 0}',
       '.axa .tv-kpi .kb .meta{position:absolute;top:-.3em;bottom:-.3em;width:3px;margin-left:-1px;background:var(--tx);border-radius:2px}',
-      '.axa .tv-kpi .ks{display:flex;gap:1.6em;flex-wrap:wrap;margin-top:.1em}',
+      '.axa .tv-kpi .ks{display:flex;gap:1.4em;flex-wrap:wrap}',
       '.axa .tv-kpi .m{display:flex;flex-direction:column;gap:.1em;min-width:0}',
-      '.axa .tv-kpi .ml{font-size:.75em;color:var(--tx3);white-space:nowrap}',
-      '.axa .tv-kpi .mv{font-family:var(--font-mono);font-weight:700;font-size:1.15em;color:var(--tx2);white-space:nowrap}',
+      '.axa .tv-kpi .ml{font-size:.7em;color:var(--tx3);white-space:nowrap}',
+      '.axa .tv-kpi .mv{font-family:var(--font-mono);font-weight:700;font-size:1em;color:var(--tx2);white-space:nowrap}',
       '.axa .tv-kpi .mv small{font-family:var(--font-ui);font-weight:500;font-size:.6em;color:var(--tx3)}',
       '.axa .tv .tc-tx3{color:var(--tx3)}',
       // Cores com prefixo: `.in` e `.ok` ja sao classes do app (o .in e o campo de formulario).
@@ -306,12 +306,12 @@
       '.axa .tv-ps .pod{display:inline-flex;width:1.4em;height:1.4em;border-radius:50%;align-items:center;justify-content:center;font-size:.75em;font-weight:800;margin-right:.35em;background:var(--wn);color:#111}',
       '.axa .tv-ps .atr{color:var(--dg-t);font-size:.8em;margin-left:.3em;font-weight:700}',
       // Gantt
-      '.axa .tv-gt .grade{display:grid;gap:.7em;flex:1;min-height:0}',
+      '.axa .tv-gt .grade{display:grid;gap:1em;flex:1;min-height:0}',
       '.axa .tv-gt .grade.g4{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr}',
       '.axa .tv-gt .grade.g2{grid-template-columns:1fr 1fr}',
       '.axa .tv-gt .grade.g1{grid-template-columns:1fr}',
-      '.axa .gtc{border:1px solid var(--bd3);border-radius:10px;padding:.5em .6em;display:flex;flex-direction:column;gap:.25em;min-height:0;overflow:hidden;background:rgba(var(--sf-rgb),.35)}',
-      '.axa .gtc .hd{display:flex;align-items:baseline;gap:.5em;font-size:.95em;white-space:nowrap;overflow:hidden;flex-shrink:0}',
+      '.axa .gtc{border:1px solid var(--bd3);border-radius:10px;padding:.7em 1em;display:flex;flex-direction:column;gap:.25em;min-height:0;overflow:hidden;background:rgba(var(--sf-rgb),.35)}',
+      '.axa .gtc .hd{display:flex;align-items:baseline;gap:.6em;font-size:1em;margin-bottom:.15em;white-space:nowrap;overflow:hidden;flex-shrink:0}',
       '.axa .gtc>.gt-eixo,.axa .gtc>.gt-ln,.axa .gtc>.gt-mais{flex-shrink:0}',
       '.axa .gtc .hd b{color:var(--ok-t);font-family:var(--font-mono)}',
       '.axa .gtc .hd .nm{overflow:hidden;text-overflow:ellipsis;font-weight:700}',
@@ -320,8 +320,9 @@
       '.axa .gt-eixo .tr{position:relative;height:1.3em;font-size:.75em;color:var(--tx4);font-family:var(--font-mono)}',
       '.axa .gt-eixo .tr span{position:absolute;transform:translateX(-50%);white-space:nowrap}',
       '.axa .gt-ln{font-size:.82em;min-height:1.55em}',
-      '.axa .gt-2l{min-height:2.7em;border-bottom:1px solid var(--bd3)}',
-      '.axa .gt-2l .rt{display:flex;flex-direction:column;gap:.1em;white-space:normal}',
+      '.axa .gt-2l{min-height:3.1em;padding:.3em 0;border-bottom:1px solid var(--bd3);gap:1em}',
+      '.axa .gt-2l .t2 .sep{margin:0 .45em;color:var(--tx4)}',
+      '.axa .gt-2l .rt{display:flex;flex-direction:column;gap:.25em;white-space:normal}',
       '.axa .gt-2l .t1,.axa .gt-2l .t2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.axa .gt-2l .t1{color:var(--tx);font-weight:600}',
       '.axa .gt-2l .t2{font-size:.88em;color:var(--tx3)}.axa .gt-2l .t2 b{color:var(--tx2);font-weight:600}',
@@ -335,7 +336,7 @@
       '.axa .gt-ln .rt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--tx2)}',
       '.axa .gt-ln .rt code{font-family:var(--font-mono);color:var(--tx3);margin-right:.4em}',
       '.axa .gt-ln.pj .rt{font-weight:800;color:var(--tx);font-size:1.05em}',
-      '.axa .gt-ln .tr{position:relative;height:1.05em;background:linear-gradient(90deg,transparent 0,transparent var(--sp-de),rgba(var(--ac-rgb),.07) var(--sp-de),rgba(var(--ac-rgb),.07) var(--sp-ate),transparent var(--sp-ate))}',
+      '.axa .gt-ln .tr{position:relative;height:1.05em;background:linear-gradient(90deg,transparent 0,transparent var(--sp-de),rgba(255,255,255,.045) var(--sp-de),rgba(255,255,255,.045) var(--sp-ate),transparent var(--sp-ate))}',
       '.axa .gt-ln .tr .hj{position:absolute;top:-.3em;bottom:-.3em;width:2px;background:var(--wn);opacity:.85}',
       '.axa .gt-ln .tr .b{position:absolute;top:.12em;bottom:.12em;border-radius:4px;min-width:4px}',
       '.axa .gt-ln .tr .b.b-ok{background:var(--ok)}.axa .gt-ln .tr .b.b-in{background:var(--in)}.axa .gt-ln .tr .b.b-ac{background:var(--ac)}.axa .gt-ln .tr .b.b-dg{background:var(--dg)}',
@@ -488,13 +489,16 @@
       var d = raiz.PRAZO && raiz.PRAZO.diasDeAtraso ? raiz.PRAZO.diasDeAtraso(m, e, H.hoje()) : 0;
       return '<span class="tc-dg">atrasada' + (d ? ' ' + d + 'd' : '') + '</span>';
     }
-    var et = (H.ETAPA_POR_ID && H.ETAPA_POR_ID[e]) || (H.ETAPAS || []).filter(function (x) { return x.id === e; })[0];
-    return '<span class="tc-' + (cor === 'ok' ? 'ok' : cor === 'in' ? 'in' : 'tx3') + '">' + esc(et ? et.rotulo : e) + '</span>';
+    if (cor === 'ok') return '<span class="tc-ok">concluída</span>';
+    if (cor === 'in') return '<span class="tc-in">em validação</span>';
+    return '';   // em andamento e o normal: a barra ja diz, o texto so pesava
   }
   function datasTxt(m) {
     var i = iso(m.inicio), e = iso(m.entrega);
-    var t = (i ? H.dm(i) : 'sem início') + ' → ' + (e ? H.dm(e) : 'sem entrega');
-    var pz = e && raiz.PRAZO && raiz.PRAZO.prazoEfetivo ? iso(raiz.PRAZO.prazoEfetivo(m, e)) : '';
+    if (!i && !e) return 'sem datas';
+    var t = !i ? 'até ' + H.dm(e) : !e ? 'desde ' + H.dm(i) : H.dm(i) + ' → ' + H.dm(e);
+    // O prazo da sprint so aparece quando a entrega gravada ja passou: e ai que ele explica a cor.
+    var pz = e && e < H.hoje() && raiz.PRAZO && raiz.PRAZO.prazoEfetivo ? iso(raiz.PRAZO.prazoEfetivo(m, e)) : '';
     if (pz && pz !== e && H.colunaDe(m) !== 'concluido') t += ' · prazo ' + H.dm(pz);
     return t;
   }
@@ -512,7 +516,7 @@
         '<span class="dv">' + esc(dev) + '</span><span class="dt">' + datasTxt(m) + '</span><span class="st">' + situacaoTxt(m, cor) + '</span>' + trilho(b, tri, cor, dt) + '</div>';
     }
     return '<div class="gt-ln gt-2l" title="' + esc(tit) + '"><span class="rt"><span class="t1"><code>' + esc(m.codigo || '—') + '</code>' + esc(m.titulo || '') + '</span>' +
-      '<span class="t2"><b>' + esc(dev) + '</b> · ' + datasTxt(m) + ' · ' + situacaoTxt(m, cor) + '</span></span>' + trilho(b, tri, cor, dt) + '</div>';
+      '<span class="t2"><b>' + esc(dev) + '</b><span class="sep">·</span>' + datasTxt(m) + (function (st) { return st ? '<span class="sep">·</span>' + st : ''; })(situacaoTxt(m, cor)) + '</span></span>' + trilho(b, tri, cor, dt) + '</div>';
   }
   function linhaProjeto(g, jn, tri, dtDe) {
     var ini = '', fim = '';
@@ -536,7 +540,7 @@
     var leg = '<span class="gt-leg"><span><i style="background:var(--ok)"></i>concluída</span><span><i style="background:var(--in)"></i>em validação</span>' +
       '<span><i style="background:var(--ac)"></i>no prazo</span><span><i style="background:var(--dg)"></i>atrasada</span>' +
       '<span><i style="background:var(--ac);opacity:.38"></i>sem data (estimada)</span>' +
-      '<span><i style="background:var(--wn);width:2px"></i>hoje</span><span><i style="background:rgba(var(--ac-rgb),.25)"></i>sprint</span></span>';
+      '<span><i style="background:var(--wn);width:2px"></i>hoje</span><span><i style="background:rgba(255,255,255,.15)"></i>semana da sprint</span></span>';
     var titulo = '<h2>Projetos foco · ' + esc(fmt === 'unico' ? 'Gantt único' : 'Gantt por projeto') + leg + '</h2>';
     if (!sel.length) return '<section class="tv-pn tv-gt">' + titulo + H.vazio('package', 'Nenhum projeto com demanda nesta sprint', 'As demandas sem projeto aparecem na tabela ao lado.') + '</section>';
     var corM = function (m) { return corDe(m, !!entSet[m.id], efetiva, etapa); };
@@ -563,13 +567,13 @@
       }).join('') + '</div>';
     } else {
       var cls = sel.length >= 3 ? 'g4' : sel.length === 2 ? 'g2' : 'g1';
-      var maxLin = sel.length >= 3 ? Math.max(2, Math.floor((ctxGt.linhas / 2 - 3) / 1.6)) : Math.max(3, Math.floor((ctxGt.linhas - 3) / 1.6));
+      var maxLin = sel.length >= 3 ? Math.max(2, Math.floor((ctxGt.linhas / 2 - 3) / 1.9)) : Math.max(3, Math.floor((ctxGt.linhas - 3) / 1.6));
       if (est.corte) maxLin = Math.min(maxLin, est.corte);
       est.usado = maxLin;
       h = '<div class="grade ' + cls + '">' + sel.map(function (g) {
         var its = ordenaItens(g, entSet, efetiva);
         var jn2 = janela(datasDe(g.itens), f, hoje), tri2 = estiloTrilho(jn2, f, hoje);
-        return '<div class="gtc" style="--gt-rot:' + (sel.length >= 3 ? '55%' : '40%') + '"><div class="hd"><span class="nm">' + esc(g.codigo ? g.codigo + ' · ' : '') + esc(g.nome) + '</span>' +
+        return '<div class="gtc" style="--gt-rot:' + (sel.length >= 3 ? '52%' : '38%') + '"><div class="hd"><span class="nm">' + esc(g.codigo ? g.codigo + ' · ' : '') + esc(g.nome) + '</span>' +
           '<span class="dir"><span><b>' + g.entregues + '</b> entregues</span><span>' + g.faltam + ' faltam</span>' + (g.atrasadas ? '<span class="tc-dg">' + g.atrasadas + ' atrasadas</span>' : '') +
           '<span class="' + corPctT(g.pct) + '">' + g.pct + '%</span></span></div>' + eixoGantt(jn2) +
           its.slice(0, maxLin).map(function (m) { return linhaDemanda(m, jn2, tri2, corM(m), dtDe(m)); }).join('') +
@@ -628,7 +632,7 @@
       (logado ? '<a class="btns" href="#sprints/atual" title="Sair da TV">' + H.ico('x') + '</a>' : '') +
       (est.menuProj ? menuProjetos(x, sel) : '') + '</div></div>';
     // Linhas de Gantt que cabem: o bloco do Gantt tem ~42% da altura e cada linha ~24 px.
-    var linhas = Math.max(8, Math.floor((window.innerHeight || 1080) * 0.42 / 26));
+    var linhas = Math.max(8, Math.floor((window.innerHeight || 1080) * 0.46 / 26));
     return '<div class="tv">' + hd + cartoes(x) + blocoBurn(x) + blocoProjetos(x) + blocoTime(x) +
       blocoGantt(x, sel, pref.formato, { hoje: o.hoje, efetiva: efetiva, etapa: H.colunaDe, linhas: linhas }) + '</div>';
   }
