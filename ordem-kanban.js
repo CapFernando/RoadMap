@@ -54,7 +54,25 @@
  * Quem nao tem a digitada HERDA a entrega do dev, pela regra de
  * `entrega-usuario.js` — entao nenhuma demanda fica sem data de desempate so
  * porque o campo novo ainda nao foi preenchido. A regra vem de la, injetada,
- * para nao existir uma segunda definicao de "qual e a data prometida".        */
+ * para nao existir uma segunda definicao de "qual e a data prometida".
+ *
+ * ───────────────────────────────────────────────────────────────────────────
+ * A PAUSADA VEM ANTES DE TUDO (09/12/2026).
+ *
+ * "Mostrar primeiro as tasks pausadas e logo abaixo as demais, para não entrar
+ *  em esquecimento."
+ *
+ * E a excecao a "atraso e destaque, nao posicao": a pausada nao anda sozinha,
+ * ela depende de alguem destravar (o terceiro, a area, o PO). No fim da coluna,
+ * debaixo das que estao andando, ninguem a ve — e a pausa vira abandono. No
+ * topo, ela fica na frente de quem pode cobrar.
+ *
+ * Dentro das pausadas, e dentro das demais, a escada continua a mesma:
+ * prioridade, data prometida, criacao, id. So o PEDIDO de pausa (ainda nao
+ * aprovado) nao conta: a demanda segue andando ate o ADM aprovar.
+ *
+ * "Pausada" e a regra de `etapa-demanda.js` (`ETAPA.pausada`, o `pausado_em`),
+ * perguntada na hora; sem o modulo carregado, o mesmo teste do campo.        */
 (function (raiz) {
   'use strict';
 
@@ -69,6 +87,13 @@
      comparacao e de string ISO: '9999-12-31' perde de qualquer data real em
      `localeCompare` e nao exige um ramo so para o nulo. */
   var SEM_DATA = '9999-12-31';
+
+  /** ESTA PAUSADA? Pergunta a `etapa-demanda.js`, que e a fonte da regra. */
+  function pausada(m) {
+    var E = raiz && raiz.ETAPA;
+    if (E && typeof E.pausada === 'function') return !!E.pausada(m);
+    return !!(m && String(m.pausado_em || '').trim());
+  }
 
   function texto(v) { return String(v == null ? '' : v).trim().toLowerCase(); }
 
@@ -115,6 +140,9 @@
    *
    *  `prometida` e opcional: passe `ENTREGAUSU.data` onde o modulo existir. */
   function compara(a, b, prometida) {
+    var za = pausada(a), zb = pausada(b);
+    if (za !== zb) return za ? -1 : 1;
+
     var pa = peso(a), pb = peso(b);
     if (pa !== pb) return pa - pb;
 
@@ -143,7 +171,7 @@
   }
 
   var api = { PESO: PESO, SEM_PRIORIDADE: SEM_PRIORIDADE, SEM_DATA: SEM_DATA,
-              peso: peso, dataDe: dataDe, criacao: criacao,
+              peso: peso, dataDe: dataDe, pausada: pausada, criacao: criacao,
               compara: compara, ordena: ordena, rotulo: rotulo };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
