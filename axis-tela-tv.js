@@ -137,8 +137,9 @@
       var veio = deOnde(m), e = o.etapa(m);
       if (veio) roladas++;
       txt(m.dev).split('/').map(txt).filter(Boolean).forEach(function (n) {
-        var a = porNome[n] || (porNome[n] = { nome: n, total: 0, entregues: 0, atrasadas: 0, roladas: 0, de: {}, concluidas: 0, validacao: 0, andamento: 0, afazer: 0 });
+        var a = porNome[n] || (porNome[n] = { nome: n, total: 0, entregues: 0, atrasadas: 0, roladas: 0, de: {}, concluidas: 0, validacao: 0, andamento: 0, afazer: 0, itens: [] });
         a.total++;
+        a.itens.push({ m: m, ent: !!ent, veio: veio, atr: !ent && atrasada(m), etapa: e });
         if (ent) a.entregues++; else if (atrasada(m)) a.atrasadas++;
         if (veio) { a.roladas++; a.de[veio] = (a.de[veio] || 0) + 1; }
         if (e === 'concluido') a.concluidas++;
@@ -479,6 +480,17 @@
       '.axa .tv-ps{display:grid;grid-template-columns:minmax(0,1fr) 4em 3.2em 2.7em;align-items:center;gap:.5em;padding:.26em .5em;border-radius:6px;font-size:.92em}',
       '.axa .tv-ps.p-ok{background:rgba(var(--ok-rgb),.1);color:var(--tx)}.axa .tv-ps.p-ru{background:rgba(var(--dg-rgb),.09);color:var(--tx)}',
       '.axa .tv-ps .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}',
+      '.axa .tv-ps[data-tv-pessoa]{cursor:pointer}.axa .tv-ps[data-tv-pessoa]:hover,.axa .tv-ps[data-tv-pessoa]:focus-visible{outline:1px solid var(--bd3,var(--bd2));outline-offset:-1px}',
+      '.axa .gv.tv-gv{max-width:820px}',
+      '.axa .tv-ficha{display:flex;flex-direction:column;gap:8px;font-size:14px}',
+      '.axa .tv-fh{display:flex;align-items:center;gap:10px}.axa .tv-fh .tv-br{flex:1;height:10px}.axa .tv-fh b{font-family:var(--font-mono);font-size:18px}',
+      '.axa .tv-fns{display:flex;flex-wrap:wrap;gap:6px 16px}.axa .tv-fn{display:inline-flex;align-items:baseline;gap:5px;color:var(--tx3);font-size:13px}.axa .tv-fn b{font-family:var(--font-mono);font-size:16px}',
+      '.axa .tv-fs{margin-top:8px;font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--tx3)}',
+      '.axa .tv-fi{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:8px;background:var(--sf2);color:var(--tx);text-decoration:none}',
+      '.axa a.tv-fi:hover{background:var(--sf4)}',
+      '.axa .tv-fi .tt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.axa .tv-fi .et{width:9.5em;flex-shrink:0;font-size:12px;font-weight:600;white-space:nowrap;text-align:right}.axa .tv-fi .dt{width:3.4em;flex-shrink:0;font-family:var(--font-mono);font-size:12px;color:var(--tx3);text-align:right}',
+      '.axa .tv-fi .sl{font-size:11px;padding:1px 6px;border-radius:5px;white-space:nowrap}',
+      '.axa .tv-fi .sl-rol{color:var(--ac-t);background:rgba(var(--ac-rgb),.14)}.axa .tv-fi .sl-atr{color:var(--dg-t);background:rgba(var(--dg-rgb),.14)}',
       '.axa .tv-ps .num{text-align:right;font-family:var(--font-mono);color:var(--tx3)}',
       '.axa .tv-ps .pc{text-align:right;font-family:var(--font-mono);font-weight:700}',
       '.axa .tv-ps .pod{display:inline-flex;width:1.4em;height:1.4em;border-radius:50%;align-items:center;justify-content:center;font-size:.75em;font-weight:800;margin-right:.35em;background:var(--wn);color:#111}',
@@ -644,13 +656,59 @@
     var tit = p.nome + ': ' + p.entregues + ' de ' + p.total + ' entregues — ' + (p.concluidas || 0) + ' concluídas, ' + (p.validacao || 0) + ' em validação, ' +
       (p.andamento || 0) + ' em andamento, ' + (p.afazer || 0) + ' a fazer' + (p.atrasadas ? '; ' + p.atrasadas + ' atrasada(s)' : '') +
       (p.roladas ? '; ' + p.roladas + ' rolaram de sprint anterior: ' + de : '');
-    return '<div class="tv-ps ' + cls + '" title="' + esc(tit) + '">' +
+    return '<div class="tv-ps ' + cls + '" role="button" tabindex="0" data-tv-pessoa="' + esc(p.nome) + '" title="' + esc(tit + ' — clique para ver as tasks') + '">' +
       '<span class="nm">' + (pos ? '<span class="pod">' + pos + '</span>' : '') + '<span class="psn">' + esc(p.nome) + '</span>' +
         (p.roladas ? '<span class="sl sl-rol">↻' + p.roladas + '</span>' : '') +
         (p.validacao ? '<span class="sl sl-val">' + p.validacao + ' val.</span>' : '') +
         (p.atrasadas ? '<span class="sl sl-atr">' + p.atrasadas + ' atr.</span>' : '') + '</span>' +
       '<span class="tv-br"><i style="width:' + p.pct + '%;background:' + corPct(p.pct) + '"></i></span>' +
       '<span class="num">' + p.entregues + '/' + p.total + '</span><span class="pc ' + corPctT(p.pct) + '">' + p.pct + '%</span></div>';
+  }
+
+  /* O DETALHE DA PESSOA (clique numa linha do placar): o resumo e as tasks
+     dela nesta sprint — em aberto primeiro (atrasadas no topo), depois as
+     entregues. Com login cada task abre o item; no link de visao, so le. */
+  var ORDEM_ETAPA = { em_andamento: 0, planejado: 1, planning: 2, levantar_req: 3, backlog: 4, validacao_area: 5, validacao: 6, concluido: 7 };
+  function rotEtapa(k) {
+    var e = (H.ETAPA_POR_ID && H.ETAPA_POR_ID[k]) || {};
+    return [e.rotulo || k || '—', corT(e.cor)];
+  }
+  // A gaveta mora fora da .tv (no body): as cores vao direto, sem as classes tc-*.
+  function corT(c) { return ({ ac: 'var(--ac-t)', in: 'var(--in-t)', ok: 'var(--ok-t)', wn: 'var(--wn-t)', dg: 'var(--dg-t)', pu: 'var(--pu-t,var(--pu))', tl: 'var(--tl-t,var(--tl))' })[c] || 'var(--tx3)'; }
+  function fichaPessoa(p, comLink) {
+    var S = SP();
+    var rot = function (k) { return S && S.rotuloCurto ? S.rotuloCurto(k) : k; };
+    var dm = function (v) { var d = String(v || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(d) ? H.dm(d) : ''; };
+    var linha = function (it) {
+      var m = it.m, et = rotEtapa(it.etapa);
+      var quando = it.ent ? dm(m.entregue_em || m.primeira_validacao_em) : dm(m.entrega_usuario || m.entrega);
+      var miolo = H.cod(m) + '<span class="tt">' + esc(m.titulo || '') + '</span>' +
+        (it.veio ? '<span class="sl sl-rol" title="Rolou da ' + esc(rot(it.veio)) + '">↻ ' + esc(rot(it.veio)) + '</span>' : '') +
+        (it.atr ? '<span class="sl sl-atr">atrasada</span>' : '') +
+        '<span class="et" style="color:' + et[1] + '">' + esc(et[0]) + '</span>' +
+        '<span class="dt" title="' + (it.ent ? 'Entregue em' : 'Prazo') + '">' + (quando ? esc(quando) : '—') + '</span>';
+      return comLink ? '<a class="tv-fi" href="' + H.hrefItem(m) + '">' + miolo + '</a>' : '<div class="tv-fi">' + miolo + '</div>';
+    };
+    var ord = function (a, b) {
+      return (b.atr - a.atr) || ((ORDEM_ETAPA[a.etapa] == null ? 9 : ORDEM_ETAPA[a.etapa]) - (ORDEM_ETAPA[b.etapa] == null ? 9 : ORDEM_ETAPA[b.etapa])) ||
+        String(a.m.entrega_usuario || a.m.entrega || '9').localeCompare(String(b.m.entrega_usuario || b.m.entrega || '9'));
+    };
+    var itens = p.itens || [];
+    var abertas = itens.filter(function (i) { return !i.ent; }).sort(ord);
+    var entregues = itens.filter(function (i) { return i.ent; }).sort(ord);
+    var de = Object.keys(p.de || {}).sort().reverse().map(function (k) { return esc(rot(k)) + ' (' + p.de[k] + ')'; }).join(', ');
+    var num = function (n, r, c) { return '<span class="tv-fn"><b style="color:' + corT(n ? c : '') + '">' + n + '</b>' + r + '</span>'; };
+    return '<div class="tv-ficha">' +
+      '<div class="tv-fh"><span class="tv-br"><i style="width:' + p.pct + '%;background:' + corPct(p.pct) + '"></i></span>' +
+        '<b style="color:' + corT(p.pct >= 80 ? 'ok' : p.pct >= 50 ? 'wn' : 'dg') + '">' + p.pct + '%</b><span class="note">' + p.entregues + ' de ' + p.total + ' entregues</span></div>' +
+      '<div class="tv-fns">' + num(p.concluidas || 0, 'concluídas', 'ok') + num(p.validacao || 0, 'em validação', 'in') +
+        num(p.andamento || 0, 'em andamento', 'ac') + num(p.afazer || 0, 'a fazer', '') + num(p.atrasadas || 0, 'atrasadas', 'dg') + '</div>' +
+      (p.roladas ? '<div class="note"><span style="color:var(--ac-t)">↻ ' + p.roladas + ' rolaram de sprints anteriores</span> · ' + de + '</div>' : '') +
+      '<div class="tv-fs">Em aberto · ' + abertas.length + '</div>' +
+      (abertas.length ? abertas.map(linha).join('') : '<span class="note">Nada em aberto.</span>') +
+      '<div class="tv-fs">Entregues · ' + entregues.length + '</div>' +
+      (entregues.length ? entregues.map(linha).join('') : '<span class="note">Nenhuma entregue ainda.</span>') +
+      '</div>';
   }
 
   function blocoTime(x) {
@@ -862,7 +920,24 @@
         muda('projetos', atuais);
       }
     };
+    var abrePessoa = function (nome) {
+      var pr = preferencias(ctx);
+      var x = dadosDaTv(ctx.D, H.sprintAtual(), { SP: SP(), CAP: raiz.CAPACIDADE, etapa: H.colunaDe, efetiva: efetiva, hoje: H.hoje(), trilha: pr.trilha });
+      var p = x.emDia.concat(x.precisam).filter(function (q) { return q.nome === nome; })[0];
+      if (!p || !H.gaveta) return;
+      var g = H.gaveta({ titulo: p.nome + ' · Sprint ' + (SP() && SP().rotuloCurto ? SP().rotuloCurto(H.sprintAtual()) : ''), html: fichaPessoa(p, !!AX.APP.token) });
+      if (g && g.el) {
+        g.el.classList.add('tv-gv');
+        g.el.addEventListener('click', function (ev) { if (ev.target.closest('a.tv-fi')) g.fechar(); });
+      }
+    };
+    el.onkeydown = function (e) {
+      var r = e.target.closest && e.target.closest('[data-tv-pessoa]');
+      if (r && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); abrePessoa(r.getAttribute('data-tv-pessoa')); }
+    };
     el.onclick = function (e) {
+      var rp = e.target.closest('[data-tv-pessoa]');
+      if (rp) { abrePessoa(rp.getAttribute('data-tv-pessoa')); return; }
       var b = e.target.closest('[data-tv]');
       if (!b || b.tagName === 'SELECT') return;
       var a = b.getAttribute('data-tv');

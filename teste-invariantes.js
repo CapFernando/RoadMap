@@ -31600,6 +31600,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const ana2 = x2.emDia.concat(x2.precisam).find((p) => p.nome === 'Ana');
     ok(x.roladas === 0 && x2.roladas === 2 && ana2.roladas === 2 && ana2.de['S1-12-2026'] === 2 && ana2.validacao === 1 && ana2.andamento >= 1,
        'placar: por pessoa, quantas rolaram de sprint anterior (e de qual), em validacao e em andamento', JSON.stringify(ana2));
+    ok(ana2.itens.length === ana2.total && ana2.itens.filter((i) => i.veio === 'S1-12-2026').length === 2 && ana2.itens.filter((i) => i.ent).length === ana2.entregues,
+       'detalhe da pessoa (clique no placar): as tasks dela, com de onde rolou e se foi entregue', JSON.stringify(ana2.itens.map((i) => [i.m.id, i.ent, i.veio, i.etapa])));
     ok(JSON.stringify(x.abertosPorEtapa) === JSON.stringify([{ k: 'em_andamento', n: 3 }]) && x.abertosPorEtapa.reduce((t, g) => t + g.n, 0) === x.faltam,
        'faltam por etapa: as em aberto separadas por etapa, somando o total', JSON.stringify(x.abertosPorEtapa));
     const tb = TV.trechosBurn([10, 9, 4, 3], 5);   // ideal: 10, 7.5, 5, 2.5, 0
