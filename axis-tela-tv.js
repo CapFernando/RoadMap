@@ -610,9 +610,24 @@
     var linhas = tb.trechos.map(function (t) {
       return '<path d="M' + X(t.a) + ' ' + Y(t.ra) + ' L' + X(t.b) + ' ' + Y(t.rb) + '" style="stroke:' + COR[t.cor] + ';stroke-width:3;fill:none;stroke-linecap:round"></path>';
     }).join('');
+    /* OS PONTOS DO IDEAL (pedido de 10/12): quanto deveria estar em aberto no
+       fim de cada dia, na linha tracejada — inclusive nos dias que faltam.
+       O rotulo do ideal fica do lado oposto ao do real, para nao encostar:
+       real atras (acima) → real em cima, ideal embaixo; real na frente → o contrario. */
+    var v0 = serie[0].v;
+    var idealEm = function (i) { return n <= 1 ? 0 : Math.round(v0 * (1 - i / (n - 1))); };
+    var realAcima = function (i) { var pt = tb.pontos[i]; return !pt || pt.v >= idealEm(i); };
+    var idealPts = '';
+    for (var ii = 1; ii < n; ii++) {
+      var iv = idealEm(ii), yi = Y(iv);
+      var embaixo = realAcima(ii) && yi + 17 < y1 + 2;
+      idealPts += '<circle cx="' + X(ii) + '" cy="' + yi + '" r="3.5" style="fill:var(--sf,#0c0d10);stroke:var(--tx2);stroke-width:1.6"><title>Ideal ' + esc(ii <= x.dias.length ? H.dm(x.dias[ii - 1]) : '') + ': ' + iv + ' em aberto</title></circle>' +
+        '<text x="' + X(ii) + '" y="' + (embaixo ? yi + 17 : yi - 9) + '" text-anchor="middle">' + iv + '</text>';
+    }
     var pts = tb.pontos.map(function (pt, i) {
+      var cima = i === 0 || realAcima(i);
       return '<circle cx="' + X(i) + '" cy="' + Y(pt.v) + '" r="4.5" style="fill:' + COR[pt.cor] + '"><title>' + esc(serie[i].rot) + ': ' + pt.v + ' em aberto · ideal ' + Math.round(pt.ideal) + '</title></circle>' +
-        '<text x="' + X(i) + '" y="' + (Y(pt.v) - 9) + '" text-anchor="middle" style="fill:var(--tx);font-weight:700">' + pt.v + '</text>';
+        '<text x="' + X(i) + '" y="' + (cima ? Y(pt.v) - 9 : Y(pt.v) + 18) + '" text-anchor="middle" style="fill:var(--tx);font-weight:700">' + pt.v + '</text>';
     }).join('');
     var idealFim = X(n - 1);
     var ult = tb.pontos[tb.pontos.length - 1];
@@ -626,13 +641,14 @@
       '<g style="fill:var(--tx4);font-family:var(--font-mono);font-size:11px">' + rot + '</g>' +
       faixas +
       '<path d="M' + X(0) + ' ' + Y(serie[0].v) + ' L' + idealFim + ' ' + Y(0) + '" style="stroke:var(--tx2);stroke-width:2;stroke-dasharray:7 6;fill:none"></path>' +
+      '<g style="fill:var(--tx3);font-family:var(--font-mono);font-size:11px">' + idealPts + '</g>' +
       linhas +
       '<g style="font-family:var(--font-mono);font-size:12px">' + pts + '</g>' + hojeTxt +
       '<g style="fill:var(--tx3);font-family:var(--font-ui);font-size:11px">' + eixo + '</g></svg>';
   }
 
   function blocoBurn(x) {
-    return '<section class="tv-pn tv-bd"><h2>Burndown da sprint <span class="note">tasks em aberto · <span style="color:var(--ok-t)">■</span> no ritmo · <span style="color:var(--dg-t)">■</span> atrás do ritmo · ┄ ideal</span></h2>' +
+    return '<section class="tv-pn tv-bd"><h2>Burndown da sprint <span class="note">tasks em aberto · <span style="color:var(--ok-t)">■</span> no ritmo · <span style="color:var(--dg-t)">■</span> atrás do ritmo · ┄○ ideal do dia</span></h2>' +
       (x.dias.length ? svgBurn(x) : H.vazio('chart', 'Sem dias úteis nesta sprint', '')) + '</section>';
   }
 
