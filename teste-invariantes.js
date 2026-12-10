@@ -31615,19 +31615,28 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(jn.de >= '2026-10-10' && jn.ate >= '2026-12-12', 'janela do Gantt: com a sprint dentro e no maximo 60 dias para tras', JSON.stringify(jn));
     const b = TV.barra({ inicio: '2025-01-01', entrega: '2026-12-15' }, jn);
     ok(b && b.cortaIni && !b.cortaFim && b.left === 0 && b.width > 0, 'barra comecando antes da janela sai cortada no inicio', JSON.stringify(b));
-    ok(TV.barra({}, jn) === null && TV.corDe({}, true, () => '', () => 'concluido') === 'ok' && TV.corDe({}, false, () => 'atrasado', () => '') === 'dg',
-       'sem datas nao desenha barra; cores: concluida verde, atrasada vermelha');
-    // Datas da barra: sem inicio, a entrada na sprint (ou o 1o dia); sem entrega, o dia entregue ou o fim da sprint; estimada marcada.
-    const dg1 = TV.datasGantt({ inicio: '2026-12-01', entrega: '2026-12-04' }, f, () => '');
-    const dg2 = TV.datasGantt({ sprint_po_em: '2026-12-08' }, f, () => '');
-    const dg3 = TV.datasGantt({}, f, () => '2026-12-09');
-    ok(!dg1.estimada && dg1.inicio === '2026-12-01' && dg2.estimada && dg2.inicio === '2026-12-08' && dg2.entrega === f.ate && dg3.inicio === f.de && dg3.entrega === '2026-12-09',
-       'Gantt: datas que faltam ganham substituto (entrada na sprint, dia entregue, fim da sprint) e a barra sai marcada como estimada', JSON.stringify([dg1, dg2, dg3]));
+    ok(TV.barra({}, jn) === null, 'sem datas nao desenha barra');
+    // O ANDAMENTO DO PROJETO INTEIRO (linha do tempo dos projetos, 10/12/2026).
+    const pjD = { melhorias: [
+      { id: 'q1', projeto_id: 'P', status_planejamento: 'concluido', concluido_em: '2026-12-01', inicio: '2026-11-03' },
+      { id: 'q2', projeto_id: 'P', status_planejamento: 'validacao_area', entrega_usuario: '2026-12-14' },
+      { id: 'q3', projeto_id: 'P', status_planejamento: 'em_andamento', entrega: '2026-12-04', entrega_usuario: '2027-01-11' },
+      { id: 'q4', projeto_id: 'P', status_planejamento: 'backlog' },
+      { id: 'q5', projeto_id: 'P', status_planejamento: 'negada' },
+      { id: 'q6', projeto_id: 'OUTRO', status_planejamento: 'backlog' } ] };
+    const atr = (m) => (m.id === 'q3' ? 'atrasado' : m.status_planejamento);
+    const an = TV.andamentoProjeto(pjD, { id: 'P' }, (m) => m.status_planejamento, atr, HOJE_TV);
+    ok(an.total === 4 && an.concluidas === 1 && an.validacao === 1 && an.andamento === 1 && an.afazer === 1 && an.atrasadas === 1 && an.pct === 25 && an.pctVal === 25,
+       'projeto inteiro: todas as demandas dele (sem negada), separadas em concluidas, validacao, andamento e a fazer', JSON.stringify(an));
+    ok(an.inicio === '2026-11-03' && an.fim === '2027-01-11' && an.fonte === 'estimada' && an.situacao === 'com_atrasos',
+       'sem data no projeto: inicio pela 1a demanda, fim estimado pela ultima entrega planejada das abertas; com atrasada, "com atrasos"', JSON.stringify(an));
+    const an2 = TV.andamentoProjeto(pjD, { id: 'P', inicio: '2026-10-01', fim: '2026-12-05' }, (m) => m.status_planejamento, atr, HOJE_TV);
+    ok(an2.fim === '2026-12-05' && an2.fonte === 'projeto' && an2.situacao === 'atrasado', 'data final do projeto vencida com demanda aberta: atrasado', JSON.stringify(an2));
     const TVT = fs.readFileSync('axis-tela-tv.js', 'utf8');
     ok(/data-tv="atualizar"/.test(TVT) && /H\.recarregar \? H\.recarregar\(\)/.test(TVT) && /var REDESENHO_MS = 5 \* 60 \* 1000;/.test(TVT),
        'TV: botao Atualizar (rele a base na hora) e redesenho a cada 5 min para o que depende do relogio');
     // AS TVS SAO CONFIGURADAS NO SISTEMA (perfis na chave `tvs`), e o sistema forca a recarga.
-    ok(TV.perfisDaTv({}).length === 1 && TV.perfilDaTv({}, 'qualquer').id === 'padrao' && TV.perfilDaTv({}, '').formato === 'por-projeto',
+    ok(TV.perfisDaTv({}).length === 1 && TV.perfilDaTv({}, 'qualquer').id === 'padrao' && TV.perfilDaTv({}, '').formato === 'projetos',
        'TV: sem nada configurado existe a TV principal, e id desconhecido cai nela');
     const sv = TV.salvarPerfilTv([], { nome: 'TV da Sala', trilha: 'dados_bi', formato: 'unico', projetos: ['p1', 'p2'] }, 'Ana', '2026-12-10T10:00:00Z');
     ok(sv.ok && sv.perfil.id === 'tv-da-sala' && sv.perfil.trilha === 'dados_bi' && sv.perfil.por === 'Ana', 'TV nova: id pelo nome, guarda time, formato, projetos e quem alterou', JSON.stringify(sv.perfil));

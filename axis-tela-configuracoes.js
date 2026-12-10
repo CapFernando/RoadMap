@@ -1815,7 +1815,7 @@
         '</span></div>' +
       '<div class="tvc-cp">' +
         '<label>Time<select class="in" data-tv-campo="trilha"' + dis + '>' + times.map(function (t) { return opt(t[0], t[1], pf.trilha); }).join('') + '</select></label>' +
-        '<label>Formato do Gantt<select class="in" data-tv-campo="formato"' + dis + '>' + T.FORMATOS.map(function (f) { return opt(f.k, f.rot, pf.formato); }).join('') + '</select></label>' +
+
       '</div>' +
       '<div><div class="row" style="justify-content:space-between;margin-bottom:4px"><b style="font-size:13px">Projetos no Gantt</b>' +
         '<span class="note" data-tv-conta>' + nMarc + ' de ' + T.MAX_PROJETOS + (nMarc ? '' : ' — sem marcar, a TV mostra os 4 com mais demandas na sprint') + '</span></div>' +
