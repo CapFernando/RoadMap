@@ -282,6 +282,8 @@ const LIMITES = {
   'demanda-atualizar': { max: 30, janela: 60 },
   'demanda-entregar':  { max: 20, janela: 60 },
   'demanda-homologar': { max: 30, janela: 60 },
+  // O teste manda uma mensagem de verdade: freio para um clique repetido nao virar rajada.
+  'avisos-teste':   { max: 5, janela: 60 },
   // Trocar senha exige a senha atual: sem limite, o campo viraria oraculo para
   // adivinhar a senha de quem deixou a sessao aberta.
   'senha-alterar':     { max: 10, janela: 300 },
@@ -5411,6 +5413,308 @@ async function esteiraDispara(env, codigos, fetchFn) {
   return r.status;
 }
 
+/* ═══ AVISOS AO TIME DE PRODUTO PELA MENSAGERIA DA V2 (10/12/2026) ═════════
+ *
+ * "Toda solicitacao de pausa, toda justificativa poderia chegar mensagem para
+ * o time de produto." Quem entrega e o modulo `notification` do com.audax (a
+ * mensageria do Augusto): WhatsApp, Teams, e-mail e notificacao interna, todos
+ * pelo mesmo `POST /message`. Quem escolhe o canal e a CONTA de envio (`sender`
+ * ou `channel_account_id`), e o destino e o publico (`audience`); aqui nada
+ * sabe de WhatsApp ou Teams.
+ *
+ * COMO O WORKER PROVA QUEM E (ADR-042 do com.audax): client `svc-roadmap` no
+ * Keycloak, com service account, papel `axcred/message-sender` e um par de
+ * chaves EC P-256. O token sai por `client_credentials` com JWT assinado e preso
+ * a chave (DPoP), e cada pedido leva uma prova assinada que cobre metodo,
+ * caminho, token, query e corpo. Nenhuma senha: a chave privada fica no secret
+ * MENSAGERIA_CHAVE e o com.audax so conhece a publica. Sem os secrets, nada sai
+ * e a tela de Configuracoes diz o que falta.
+ *
+ * O QUE VIRA AVISO sai da mesma fila do historico que alimenta o dash e a
+ * esteira: so gravacao que terminou bem gera aviso. A justificativa do git nao
+ * passa pelo historico, e a rota dela poe o aviso na fila direto.
+ *
+ * A CONFIGURACAO MORA NO D1, e nao na base: a base e gravada inteira pelo
+ * Painel Dev, e quem recebe o aviso nao pode ser trocado por um dev. So admin
+ * le e grava (`avisos-config`). Cada tentativa vai para `aviso_envio`, que e o
+ * que a tela mostra como "ultimos avisos". */
+const AVISO_EVENTOS = {
+  pausa_pedida:      'Pedido de pausa',
+  justificativa_git: 'Justificativa de entrega sem código no git',
+  validacao_pmpo:    'Demanda chegou na Validação PM/PO',
+};
+const AVISO_TIPOS_DESTINO = ['GROUP', 'DIRECT', 'DEPARTMENT', 'PHONE'];
+const MENSAGERIA_URL_PADRAO = 'https://axcredv2-api.audaxcapitalsa.com.br/message';
+const MENSAGERIA_TOKEN_URL_PADRAO = 'https://accounts.audaxcapitalsa.com.br/realms/audax/protocol/openid-connect/token';
+const AXIS_URL = 'https://capfernando.github.io/RoadMap/axis.html';
+
+function avisoConfigPadrao() {
+  return { ligado: false, sender: '', channel_account_id: '',
+           destino: { type: 'GROUP', group_id: '', ids: [], department: '', phone: '' },
+           eventos: { pausa_pedida: true, justificativa_git: true, validacao_pmpo: false },
+           atualizado_em: '', por: '' };
+}
+
+/** O que veio da tela, limpo e conferido. Devolve { cfg } ou { erro }. */
+function avisoConfigNormaliza(v) {
+  const p = avisoConfigPadrao();
+  const x = v && typeof v === 'object' ? v : {};
+  const d = x.destino && typeof x.destino === 'object' ? x.destino : {};
+  const cfg = {
+    ligado: x.ligado === true,
+    sender: String(x.sender || '').trim().slice(0, 60),
+    channel_account_id: String(x.channel_account_id || '').trim().slice(0, 40),
+    destino: {
+      type: AVISO_TIPOS_DESTINO.includes(String(d.type)) ? String(d.type) : p.destino.type,
+      group_id: String(d.group_id || '').trim().slice(0, 255),
+      ids: (Array.isArray(d.ids) ? d.ids : String(d.ids || '').split(/[\s,;]+/))
+        .map(s => String(s || '').trim()).filter(Boolean).slice(0, 50),
+      department: String(d.department || '').trim().slice(0, 255),
+      phone: String(d.phone || '').replace(/[^\d+]/g, '').slice(0, 32),
+    },
+    eventos: {},
+  };
+  for (const k of Object.keys(AVISO_EVENTOS)) {
+    cfg.eventos[k] = x.eventos && typeof x.eventos === 'object' ? x.eventos[k] === true : p.eventos[k];
+  }
+  if (cfg.channel_account_id && !/^[0-9a-f-]{36}$/i.test(cfg.channel_account_id)) {
+    return { erro: 'A conta de envio (channel_account_id) é um UUID, como 0198f0c0-2222-7000-8000-bbbbbbbbbbbb.' };
+  }
+  if (cfg.ligado) {
+    if (!!cfg.sender === !!cfg.channel_account_id) {
+      return { erro: 'Informe só um: o apelido do número de WhatsApp (sender) ou a conta de envio (channel_account_id).' };
+    }
+    const t = cfg.destino.type;
+    if (t === 'GROUP' && !cfg.destino.group_id) return { erro: 'Informe o id do grupo que recebe os avisos.' };
+    if (t === 'DIRECT' && !cfg.destino.ids.length) return { erro: 'Informe os ids das pessoas (cadastro da v2) que recebem os avisos.' };
+    if (t === 'DEPARTMENT' && !cfg.destino.department) return { erro: 'Informe o departamento que recebe os avisos.' };
+    if (t === 'PHONE' && cfg.destino.phone.replace(/\D/g, '').length < 10) return { erro: 'Informe o telefone com DDD.' };
+  }
+  return { cfg };
+}
+
+/** O `audience` do POST /message, so com os campos do tipo escolhido. */
+function avisoAudiencia(destino) {
+  const t = destino.type;
+  if (t === 'GROUP') return { type: t, group_id: destino.group_id };
+  if (t === 'DIRECT') return { type: t, ids: destino.ids };
+  if (t === 'DEPARTMENT') return { type: t, department: destino.department };
+  return { type: 'PHONE', phone: destino.phone };
+}
+
+/** Os eventos desta requisicao: da fila do historico e do que a rota pos direto. */
+function avisosDaFila(fila) {
+  const fora = [];
+  const visto = new Set();
+  const poe = (tipo, id, codigo, quem) => {
+    const k = tipo + ':' + id;
+    if (!id || visto.has(k)) return;
+    visto.add(k);
+    fora.push({ tipo, id, codigo: String(codigo || ''), quem: String(quem || '') });
+  };
+  (fila || []).forEach(x => {
+    const e = x && x.entrada;
+    if (!x || !x.id || !e || !Array.isArray(e.mudancas)) return;
+    const cod = (x.resumo && x.resumo.codigo) || '';
+    for (const c of e.mudancas) {
+      if (!c) continue;
+      if (c.campo === 'pausa_pedido' && String(c.para || '') !== '') poe('pausa_pedida', x.id, cod, e.quem);
+      if (c.campo === 'status_planejamento' && String(c.para) === 'validacao') poe('validacao_pmpo', x.id, cod, e.quem);
+    }
+  });
+  ((fila && fila.avisos) || []).forEach(a => a && poe(a.tipo, a.id, a.codigo, a.quem));
+  return fora;
+}
+
+/** O texto do aviso, montado do card como ficou gravado. */
+function avisoTexto(ev, m) {
+  const cod = (m && m.codigo) || ev.codigo || '';
+  const cab = AVISO_EVENTOS[ev.tipo] + (cod ? ' · ' + cod : '');
+  const lin = [cab, String((m && m.titulo) || '').slice(0, 200)];
+  if (m && m.dev) lin.push('Dev: ' + m.dev);
+  if (ev.tipo === 'pausa_pedida') {
+    const p = (m && m.pausa_pedido) || {};
+    lin.push('Pedido por: ' + (p.por || ev.quem || '—'));
+    lin.push('Motivo: ' + String(p.motivo || (m && m.pausa_motivo) || '—').slice(0, 600));
+    lin.push('A pausa só vale depois da aprovação do produto.');
+  } else if (ev.tipo === 'justificativa_git') {
+    const j = (m && m.git_justificativa) || {};
+    lin.push('Por: ' + (j.por || ev.quem || '—'));
+    lin.push('Justificativa: ' + String(j.texto || '—').slice(0, 600));
+    lin.push('Aprove ou recuse no card.');
+  } else if (ev.tipo === 'validacao_pmpo') {
+    lin.push('Movida por: ' + (ev.quem || '—'));
+  } else if (ev.tipo === 'teste') {
+    lin.length = 0;
+    lin.push('Teste dos avisos do RoadMap/Axis', 'Se esta mensagem chegou, os avisos ao time de produto estão funcionando.', 'Enviado por: ' + (ev.quem || 'admin'));
+  }
+  if (cod) lin.push(AXIS_URL + '#item/' + encodeURIComponent(cod));
+  return lin.filter(Boolean).join('\n');
+}
+
+/** Falta algum secret? Devolve os nomes, para a tela dizer o que pedir. */
+function mensageriaFaltando(env) {
+  const f = [];
+  if (!String((env && env.MENSAGERIA_CLIENT_ID) || '').trim()) f.push('MENSAGERIA_CLIENT_ID');
+  if (!String((env && env.MENSAGERIA_CHAVE) || '').trim()) f.push('MENSAGERIA_CHAVE');
+  return f;
+}
+
+// ─── Assinatura (WebCrypto, sem biblioteca) ──────────────────────────────
+function b64urlBytes(bytes) {
+  let s = '';
+  const b = new Uint8Array(bytes);
+  for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function b64urlTexto(t) { return b64urlBytes(new TextEncoder().encode(t)); }
+async function sha256B64url(t) {
+  return b64urlBytes(await crypto.subtle.digest('SHA-256', typeof t === 'string' ? new TextEncoder().encode(t) : t));
+}
+
+let _mensageriaChave = null;   // { pem, privada, jwk, kid } — por isolate
+let _mensageriaToken = null;   // { token, expira (ms) }
+
+async function mensageriaChave(env) {
+  const pem = String(env.MENSAGERIA_CHAVE || '').trim();
+  if (_mensageriaChave && _mensageriaChave.pem === pem) return _mensageriaChave;
+  const corpo = pem.replace(/-----[^-]+-----/g, '').replace(/\\n/g, '').replace(/\s+/g, '');
+  const der = Uint8Array.from(atob(corpo), c => c.charCodeAt(0));
+  const privada = await crypto.subtle.importKey('pkcs8', der, { name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']);
+  const j = await crypto.subtle.exportKey('jwk', privada);
+  const jwk = { kty: 'EC', crv: 'P-256', x: j.x, y: j.y };
+  // RFC 7638: membros obrigatorios em ordem alfabetica, sem espaco.
+  const kid = await sha256B64url('{"crv":"P-256","kty":"EC","x":"' + j.x + '","y":"' + j.y + '"}');
+  _mensageriaChave = { pem, privada, jwk, kid };
+  return _mensageriaChave;
+}
+
+async function jwtEs256(chave, header, claims) {
+  const ent = b64urlTexto(JSON.stringify(header)) + '.' + b64urlTexto(JSON.stringify(claims));
+  const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, chave.privada, new TextEncoder().encode(ent));
+  return ent + '.' + b64urlBytes(sig);   // WebCrypto ja devolve r||s, o formato do JWS
+}
+
+/** Prova DPoP de um pedido (RFC 9449 + os hashes de query e corpo da v2). */
+async function provaDpop(chave, metodo, url, token, corpo, nonce) {
+  const at = url.indexOf('?');
+  const claims = { jti: crypto.randomUUID(), htm: metodo, htu: at < 0 ? url : url.slice(0, at),
+                   iat: Math.floor(Date.now() / 1000) };
+  if (token) {
+    claims.ath = await sha256B64url(token);
+    claims.query_sha256 = await sha256B64url(at < 0 ? '' : url.slice(at + 1));
+    claims.body_sha256 = await sha256B64url(corpo || '');
+  }
+  if (nonce) claims.nonce = nonce;
+  return jwtEs256(chave, { typ: 'dpop+jwt', alg: 'ES256', jwk: chave.jwk }, claims);
+}
+
+async function mensageriaToken(env, fetchFn) {
+  if (_mensageriaToken && _mensageriaToken.expira - Date.now() > 30000) return _mensageriaToken.token;
+  const chave = await mensageriaChave(env);
+  const tokenUrl = String(env.MENSAGERIA_TOKEN_URL || MENSAGERIA_TOKEN_URL_PADRAO).trim();
+  const cliente = String(env.MENSAGERIA_CLIENT_ID).trim();
+  const agora = Math.floor(Date.now() / 1000);
+  let nonce = '';
+  for (let tent = 0; tent < 2; tent++) {
+    const assertion = await jwtEs256(chave, { alg: 'ES256', typ: 'JWT', kid: chave.kid },
+      { iss: cliente, sub: cliente, aud: tokenUrl.replace(/\/protocol\/openid-connect\/token$/, ''),
+        jti: crypto.randomUUID(), iat: agora, exp: agora + 60 });
+    const form = new URLSearchParams({ grant_type: 'client_credentials', client_id: cliente,
+      client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer', client_assertion: assertion });
+    const r = await (fetchFn || fetch)(tokenUrl, { method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', DPoP: await provaDpop(chave, 'POST', tokenUrl, '', '', nonce) },
+      body: form.toString() });
+    const t = await r.text();
+    let j = {}; try { j = JSON.parse(t); } catch (_) {}
+    // Keycloak pode pedir um nonce na prova: repete uma vez com ele.
+    if (r.status === 400 && j.error === 'use_dpop_nonce' && r.headers.get('DPoP-Nonce') && !nonce) { nonce = r.headers.get('DPoP-Nonce'); continue; }
+    if (!r.ok || !j.access_token) throw new Error('token: HTTP ' + r.status + ' ' + String(j.error_description || j.error || t).slice(0, 160));
+    _mensageriaToken = { token: j.access_token, expira: Date.now() + (Number(j.expires_in) || 300) * 1000 };
+    return j.access_token;
+  }
+  throw new Error('token: o Keycloak pediu nonce duas vezes');
+}
+
+/** Um POST /message. Devolve { ok, status, id, detalhe }. */
+async function mensageriaEnvia(env, cfg, texto, chaveIdem, fetchFn) {
+  const url = String(env.MENSAGERIA_URL || MENSAGERIA_URL_PADRAO).trim();
+  const corpo = JSON.stringify(Object.assign(
+    cfg.sender ? { sender: cfg.sender } : { channel_account_id: cfg.channel_account_id },
+    { body: texto, audience: avisoAudiencia(cfg.destino) }));
+  const chave = await mensageriaChave(env);
+  for (let tent = 0; tent < 2; tent++) {
+    const token = await mensageriaToken(env, fetchFn);
+    const r = await (fetchFn || fetch)(url, { method: 'POST', body: corpo,
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': chaveIdem,
+                 Authorization: 'DPoP ' + token, DPoP: await provaDpop(chave, 'POST', url, token, corpo, '') } });
+    const t = await r.text();
+    if (r.status === 401 && tent === 0) { _mensageriaToken = null; continue; }   // token recusado: pede outro uma vez
+    let j = {}; try { j = JSON.parse(t); } catch (_) {}
+    const dado = j.data || j;
+    return { ok: r.status === 202 || r.status === 200, status: r.status, id: String((dado && dado.id) || ''),
+             detalhe: r.ok ? '' : String((j.errors && JSON.stringify(j.errors)) || j.message || t).slice(0, 300) };
+  }
+  return { ok: false, status: 401, id: '', detalhe: 'token recusado duas vezes' };
+}
+
+async function avisoTabelas(db) {
+  await db.batch([
+    db.prepare('CREATE TABLE IF NOT EXISTS aviso_config (chave TEXT PRIMARY KEY, corpo TEXT NOT NULL)'),
+    db.prepare(`CREATE TABLE IF NOT EXISTS aviso_envio (em TEXT NOT NULL, evento TEXT NOT NULL, codigo TEXT,
+      situacao TEXT NOT NULL, status INTEGER, mensagem_id TEXT, detalhe TEXT)`),
+  ]);
+}
+async function avisoConfigLer(db) {
+  await avisoTabelas(db);
+  const r = await db.prepare("SELECT corpo FROM aviso_config WHERE chave = 'produto'").first();
+  if (!r) return avisoConfigPadrao();
+  try { return Object.assign(avisoConfigPadrao(), JSON.parse(r.corpo)); } catch (_) { return avisoConfigPadrao(); }
+}
+async function avisoRegistra(db, ev, codigo, res) {
+  try {
+    await db.prepare('INSERT INTO aviso_envio (em, evento, codigo, situacao, status, mensagem_id, detalhe) VALUES (?,?,?,?,?,?,?)')
+      .bind(new Date().toISOString(), ev, codigo || '', res.situacao, res.status || null, res.id || '', res.detalhe || '').run();
+    // So os 500 mais novos: e um quadro de conferencia, nao um arquivo.
+    await db.prepare('DELETE FROM aviso_envio WHERE rowid NOT IN (SELECT rowid FROM aviso_envio ORDER BY em DESC LIMIT 500)').run();
+  } catch (e) { console.log('aviso-registro: ' + ((e && e.message) || e)); }
+}
+
+/** Manda os avisos desta requisicao. Roda depois da resposta (waitUntil). */
+async function avisosDispara(env, eventos, fetchFn) {
+  const db = env.POKER_DB;
+  const cfg = await avisoConfigLer(db);
+  const valem = eventos.filter(ev => cfg.ligado && cfg.eventos[ev.tipo]);
+  if (!valem.length) return { enviados: 0 };
+  const falta = mensageriaFaltando(env);
+  if (falta.length) {
+    for (const ev of valem) await avisoRegistra(db, ev.tipo, ev.codigo, { situacao: 'nao_enviado', detalhe: 'Falta configurar no Worker: ' + falta.join(', ') });
+    return { enviados: 0 };
+  }
+  // O card como ficou gravado: o texto do aviso sai dele (motivo, quem pediu).
+  let base = { melhorias: [] };
+  try {
+    const r = await ghCliente(env)('contents/' + FILE_PATH + '?raw=' + Date.now(), { headers: { Accept: 'application/vnd.github.raw' } });
+    if (r.ok) base = JSON.parse(await r.text());
+  } catch (_) {}
+  const porId = new Map((base.melhorias || []).map(m => [m && m.id, m]));
+  let enviados = 0;
+  for (const ev of valem) {
+    const m = porId.get(ev.id) || null;
+    const marca = ev.tipo === 'pausa_pedida' ? String((m && m.pausa_pedido && m.pausa_pedido.em) || '')
+      : ev.tipo === 'justificativa_git' ? String((m && m.git_justificativa && (m.git_justificativa.em + (m.git_justificativa.texto || '').length)) || '')
+      : String((m && m.validacao_area_em) || '') + hojeBR();
+    try {
+      const r = await mensageriaEnvia(env, cfg, avisoTexto(ev, m), 'roadmap:' + ev.tipo + ':' + ev.id + ':' + marca, fetchFn);
+      if (r.ok) enviados++;
+      await avisoRegistra(db, ev.tipo, (m && m.codigo) || ev.codigo, { situacao: r.ok ? 'enviado' : 'falhou', status: r.status, id: r.id, detalhe: r.detalhe });
+    } catch (e) {
+      await avisoRegistra(db, ev.tipo, (m && m.codigo) || ev.codigo, { situacao: 'falhou', detalhe: String((e && e.message) || e).slice(0, 300) });
+    }
+  }
+  return { enviados };
+}
+
 export default {
   /* A FILA DO HISTORICO E POR REQUISICAO. As rotas recolhem as entradas novas
      ao gravar (`textoDaBase`); elas so vao para o D1 se a rota terminou bem —
@@ -5443,6 +5747,18 @@ export default {
         const tarefa = esteiraDispara(env, codigos)
           .then(st => console.log(JSON.stringify({ acao: 'esteira-disparo', ok: true, ms: Date.now() - t0, status: st, codigos })))
           .catch(e => console.log(JSON.stringify({ acao: 'esteira-disparo', ok: false, ms: Date.now() - t0, codigos, motivo: String((e && e.message) || e) })));
+        if (ctx && ctx.waitUntil) ctx.waitUntil(tarefa); else await tarefa;
+      }
+    }
+    /* OS AVISOS AO TIME DE PRODUTO (mensageria da v2): mesma condicao do
+       dash. Pedido de pausa, justificativa do git e chegada na Validacao PM/PO. */
+    if ((_histFila.length || (_histFila.avisos && _histFila.avisos.length)) && env.POKER_DB && resp && resp.status >= 200 && resp.status < 300) {
+      const evAv = avisosDaFila(_histFila);
+      if (evAv.length) {
+        const t0 = Date.now();
+        const tarefa = avisosDispara(env, evAv)
+          .then(r => console.log(JSON.stringify({ acao: 'avisos-produto', ok: true, ms: Date.now() - t0, eventos: evAv.length, enviados: r.enviados })))
+          .catch(e => console.log(JSON.stringify({ acao: 'avisos-produto', ok: false, ms: Date.now() - t0, motivo: String((e && e.message) || e) })));
         if (ctx && ctx.waitUntil) ctx.waitUntil(tarefa); else await tarefa;
       }
     }
@@ -7863,6 +8179,8 @@ async function rotear(request, env, _histFila) {
           if (conflitoDeSha(putJ.status, t) && tentJ < GRAVA_TENTATIVAS - 1) continue;   // outra tela gravou: rele e reaplica
           return json({ error: 'Falha ao salvar', detail: t.slice(0, 200) }, 502, headers);
         }
+        // Justificativa nova espera o produto: vira aviso (a decisao nao).
+        if (!decidirJ) (_histFila.avisos = _histFila.avisos || []).push({ tipo: 'justificativa_git', id: alvoJ.id, codigo: alvoJ.codigo || '', quem: quemJ });
         return json({ ok: true, codigo: alvoJ.codigo || '', git_justificativa: alvoJ.git_justificativa }, 200, headers);
       }
     }
@@ -9117,6 +9435,53 @@ async function rotear(request, env, _histFila) {
            FROM uso_antiga x LEFT JOIN usuario u ON u.id = x.usuario_id
           WHERE x.em >= ? GROUP BY x.usuario_id, x.pagina ORDER BY ultima DESC LIMIT 500`).bind(desde).all();
       return json({ ok: true, dias, linhas: r.results || [] }, 200, headers);
+    }
+
+    /* ═══ AVISOS AO TIME DE PRODUTO: CONFIGURACAO, TESTE E REGISTRO ═══════
+     * So admin. `avisos-config` com op ler/gravar; `avisos-teste` manda uma
+     * mensagem agora (mesmo desligado, para conferir antes de ligar);
+     * `avisos-log` devolve as ultimas tentativas. Ver AVISO_EVENTOS. */
+    if (body.action === 'avisos-config' || body.action === 'avisos-teste' || body.action === 'avisos-log') {
+      if (!env.POKER_DB) return json({ error: 'indisponivel', detail: 'O banco (D1) do Worker nao esta ligado.' }, 503, headers);
+      const permAvP = await exigePapel(env, body, ['admin'], headers);
+      if (permAvP.recusa) return permAvP.recusa;
+      const quemAvP = (permAvP.ident.usuario && (permAvP.ident.usuario.nome || permAvP.ident.usuario.login)) || 'admin';
+      const dbAv = env.POKER_DB;
+      const estado = async () => ({
+        config: await avisoConfigLer(dbAv),
+        eventos: AVISO_EVENTOS,
+        faltando: mensageriaFaltando(env),
+        url: String(env.MENSAGERIA_URL || MENSAGERIA_URL_PADRAO),
+        token_url: String(env.MENSAGERIA_TOKEN_URL || MENSAGERIA_TOKEN_URL_PADRAO),
+        cliente: String(env.MENSAGERIA_CLIENT_ID || ''),
+      });
+      if (body.action === 'avisos-log') {
+        await avisoTabelas(dbAv);
+        const r = await dbAv.prepare('SELECT em, evento, codigo, situacao, status, mensagem_id, detalhe FROM aviso_envio ORDER BY em DESC LIMIT 50').all();
+        return json({ ok: true, linhas: r.results || [] }, 200, headers);
+      }
+      if (body.action === 'avisos-teste') {
+        const n = avisoConfigNormaliza(Object.assign({}, body.config || await avisoConfigLer(dbAv), { ligado: true }));
+        if (n.erro) return json({ error: 'config', detail: n.erro }, 400, headers);
+        const falta = mensageriaFaltando(env);
+        if (falta.length) return json({ error: 'credencial', detail: 'Falta configurar no Worker: ' + falta.join(', ') + '.' }, 409, headers);
+        let r;
+        try { r = await mensageriaEnvia(env, n.cfg, avisoTexto({ tipo: 'teste', quem: quemAvP }, null), 'roadmap:teste:' + crypto.randomUUID()); }
+        catch (e) { r = { ok: false, status: 0, id: '', detalhe: String((e && e.message) || e).slice(0, 300) }; }
+        await avisoRegistra(dbAv, 'teste', '', { situacao: r.ok ? 'enviado' : 'falhou', status: r.status, id: r.id, detalhe: r.detalhe });
+        if (!r.ok) return json({ error: 'envio', status: r.status, detail: r.detalhe || ('A mensageria respondeu ' + r.status) }, 502, headers);
+        return json({ ok: true, mensagem_id: r.id }, 200, headers);
+      }
+      if (String(body.op || 'ler') === 'gravar') {
+        const n = avisoConfigNormaliza(body.config);
+        if (n.erro) return json({ error: 'config', detail: n.erro }, 400, headers);
+        n.cfg.atualizado_em = new Date().toISOString();
+        n.cfg.por = quemAvP;
+        await avisoTabelas(dbAv);
+        await dbAv.prepare("INSERT INTO aviso_config (chave, corpo) VALUES ('produto', ?) ON CONFLICT(chave) DO UPDATE SET corpo = excluded.corpo")
+          .bind(JSON.stringify(n.cfg)).run();
+      }
+      return json(Object.assign({ ok: true }, await estado()), 200, headers);
     }
 
     /* ═══ AVISOS LIDOS (PRD RF-07) ════════════════════════════════════════

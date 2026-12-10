@@ -31332,6 +31332,57 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(F.abrindoAlemDaFila(novaAtual, mistoServ, 'dev', SA).length === 1, 'fila do dev: na sprint atual (ou sem sprint) segue a trava');
   }
 
+  /* ═══ AVISOS AO TIME DE PRODUTO PELA MENSAGERIA DA V2 (10/12/2026) ═══
+   * Pedido de pausa e justificativa do git viram mensagem pelo POST /message do
+   * com.audax, com token e prova DPoP assinados pela chave do Worker. */
+  {
+    const ini = W.indexOf('const AVISO_EVENTOS'), fim = W.indexOf('export default {');
+    ok(ini > 0 && fim > ini, 'avisos: o bloco existe no Worker, antes do export');
+    const AV = new Function('FILE_PATH', 'hojeBR', 'ghCliente', W.slice(ini, fim) +
+      '\nreturn { mensageriaEnvia, avisoConfigNormaliza, avisosDaFila, avisoTexto, mensageriaFaltando };')('data/melhorias.json', () => '2026-12-10', null);
+    const fila = [{ id: 'a1', resumo: { codigo: 'AX-1' }, entrada: { quem: 'Ana', mudancas: [
+      { campo: 'pausa_pedido', de: '', para: '[object Object]' }, { campo: 'status_planejamento', de: 'validacao_area', para: 'validacao' }] } },
+      { id: 'a3', resumo: { codigo: 'AX-3' }, entrada: { quem: 'Adm', mudancas: [{ campo: 'pausa_pedido', de: 'x', para: '' }] } }];
+    fila.avisos = [{ tipo: 'justificativa_git', id: 'a2', codigo: 'AX-2', quem: 'Bia' }];
+    const evs = AV.avisosDaFila(fila).map(e => e.tipo + ':' + e.codigo).join();
+    ok(evs === 'pausa_pedida:AX-1,validacao_pmpo:AX-1,justificativa_git:AX-2', 'avisos: pausa pedida, chegada no PM/PO e justificativa viram evento; pedido apagado (aprovado) nao', evs);
+    ok(!!AV.avisoConfigNormaliza({ ligado: true, sender: 'a', channel_account_id: '0198f0c0-2222-7000-8000-bbbbbbbbbbbb', destino: { type: 'GROUP', group_id: 'g' } }).erro &&
+       !!AV.avisoConfigNormaliza({ ligado: true, sender: 'a', destino: { type: 'DIRECT' } }).erro &&
+       !AV.avisoConfigNormaliza({ ligado: true, sender: 'a', destino: { type: 'DIRECT', ids: '12, 34' } }).erro,
+       'avisos: so uma conta de envio, e o destino do tipo escolhido e obrigatorio');
+    const tx = AV.avisoTexto({ tipo: 'pausa_pedida', codigo: 'AX-1' }, { codigo: 'AX-1', titulo: 'T', pausa_pedido: { por: 'Ana', motivo: 'Aguardando o banco' } });
+    ok(/Pedido de pausa · AX-1/.test(tx) && /Motivo: Aguardando o banco/.test(tx) && /axis\.html#item\/AX-1/.test(tx), 'avisos: o texto diz o que e, o motivo e o link do card');
+    ok(AV.mensageriaFaltando({}).join() === 'MENSAGERIA_CLIENT_ID,MENSAGERIA_CHAVE', 'avisos: sem os secrets nada sai, e a tela sabe o que falta');
+    pendentes.push((async () => {
+      const cr = require('crypto');
+      const { privateKey, publicKey } = cr.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+      const jwk = publicKey.export({ format: 'jwk' });
+      const h = t => cr.createHash('sha256').update(t).digest('base64url');
+      const confere = (jwt) => { const [a, b, s] = jwt.split('.'); return { ok: cr.verify('sha256', Buffer.from(a + '.' + b), { key: publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(s, 'base64url')), hd: JSON.parse(Buffer.from(a, 'base64url')), c: JSON.parse(Buffer.from(b, 'base64url')) }; };
+      const vistos = [];
+      const fake = async (url, o) => {
+        if (/\/token$/.test(url)) {
+          const ca = confere(new URLSearchParams(o.body).get('client_assertion'));
+          vistos.push(ca.ok && ca.hd.kid === h(JSON.stringify({ crv: 'P-256', kty: 'EC', x: jwk.x, y: jwk.y })) && ca.c.iss === 'svc-roadmap' && confere(o.headers.DPoP).ok);
+          return new Response(JSON.stringify({ access_token: 'TK', expires_in: 300 }), { status: 200 });
+        }
+        const p = confere(o.headers.DPoP);
+        vistos.push(p.ok && p.c.ath === h('TK') && p.c.body_sha256 === h(o.body) && p.c.query_sha256 === h('') && p.c.htm === 'POST' &&
+                    o.headers.Authorization === 'DPoP TK' && !p.hd.jwk.d && o.headers['Idempotency-Key'] === 'k1');
+        return new Response(JSON.stringify({ data: { id: 'm1' } }), { status: 202 });
+      };
+      const cfg = AV.avisoConfigNormaliza({ ligado: true, sender: 'produto', destino: { type: 'GROUP', group_id: 'g' } }).cfg;
+      const r = await AV.mensageriaEnvia({ MENSAGERIA_CLIENT_ID: 'svc-roadmap', MENSAGERIA_CHAVE: privateKey.export({ type: 'pkcs8', format: 'pem' }) }, cfg, 'oi', 'k1', fake);
+      ok(r.ok && r.id === 'm1' && vistos.length === 2 && vistos.every(Boolean), 'avisos: token por JWT assinado e cada pedido com prova DPoP que a v2 confere (ADR-042)', JSON.stringify({ r, vistos }));
+    })());
+    ok(/const evAv = avisosDaFila\(_histFila\);/.test(W) && /avisosDispara\(env, evAv\)/.test(W) && /if \(ctx && ctx\.waitUntil\) ctx\.waitUntil\(tarefa\); else await tarefa;\s*\}\s*\}\s*\/\* A GRAVACAO DUPLA/.test(W),
+       'avisos: saem depois da resposta, so de gravacao que terminou bem');
+    ok((W.match(/acao: 'avisos-produto'/g) || []).length === 2 && !/acao: avisos-produto/.test(W), 'avisos: o log do envio leva o nome entre aspas (sem elas, vira conta e a tarefa estoura)');
+    ok(/if \(!decidirJ\) \(_histFila\.avisos = _histFila\.avisos \|\| \[\]\)\.push\(\{ tipo: 'justificativa_git'/.test(W), 'avisos: a justificativa nova entra na fila (a decisao nao)');
+    ok(/body\.action === 'avisos-config'[\s\S]{0,400}?exigePapel\(env, body, \['admin'\], headers\)/.test(W) && /INSERT INTO aviso_config/.test(W),
+       'avisos: a configuracao e so do admin e mora no D1, fora da base que o Painel Dev grava');
+  }
+
   /* ═══ HOMOLOGAR PELA EVIDENCIA (10/12/2026) ═══
    * O product-gate le o print/e-mail de aceite anexado e registra a homologacao.
    * Na Validacao da area a demanda segue ao PM/PO, mas so pelas mesmas travas. */
