@@ -281,6 +281,7 @@ const LIMITES = {
   'validacao-pendentes': { max: 60, janela: 60 },
   'demanda-atualizar': { max: 30, janela: 60 },
   'demanda-entregar':  { max: 20, janela: 60 },
+  'demanda-homologar': { max: 30, janela: 60 },
   // Trocar senha exige a senha atual: sem limite, o campo viraria oraculo para
   // adivinhar a senha de quem deixou a sessao aberta.
   'senha-alterar':     { max: 10, janela: 300 },
@@ -6767,7 +6768,7 @@ async function rotear(request, env, _histFila) {
      * Ha invariante conferindo que todo `body.action` tratado dentro deste bloco
      * esta nesta lista. */
     if (['demandas-minhas', 'demanda-consultar', 'demanda-procurar',
-         'demanda-atualizar', 'demanda-entregar', 'validacao-pendentes']
+         'demanda-atualizar', 'demanda-entregar', 'demanda-homologar', 'validacao-pendentes']
         .includes(body.action)) {
       const perm = await exigePapel(env, body, ['dev', 'admin'], headers);
       if (perm.recusa) return perm.recusa;
@@ -7223,6 +7224,7 @@ async function rotear(request, env, _histFila) {
 
       const mudou = [];
       let msg = '';
+      let homologResp = null;   // `demanda-homologar`: se seguiu para o PM/PO e, se nao, por que
 
       if (body.action === 'demanda-atualizar') {
         /* A ETAPA COMO ELA CHEGOU, guardada antes de qualquer campo ser
@@ -7643,6 +7645,67 @@ async function rotear(request, env, _histFila) {
               (eu || 'api');
       }
 
+      /* ═══ HOMOLOGACAO PELA EVIDENCIA DO USUARIO (10/12/2026) ═══════════════
+       *
+       * "Implemente no product-gate aprovacao automatica caso tenha anexado
+       *  evidencias da aprovacao do usuario (email validado, conversa de whats)."
+       *
+       * O product-gate le o anexo e decide (ADR 0006 de la); aqui so se grava,
+       * com as travas de sempre. SO O PM/PO (a conta do product-gate e admin):
+       * homologar em nome do usuario nao e gesto de dev.
+       *
+       * A homologacao guarda o anexo usado como prova (`evidencia`). Com
+       * `avancar`, a demanda sai da Validacao da area para a Validacao PM/PO —
+       * mas so se as travas deixarem: dependencia aberta e codigo fora da main
+       * seguram, e ai a homologacao fica gravada e o motivo volta na resposta,
+       * para o product-gate dizer ao dev o que falta. Concluir continua fora. */
+      if (body.action === 'demanda-homologar') {
+        if (!ehAdm) {
+          return json({ error: 'papel', detail: 'Registrar homologacao pela API e do PM/PO (a conta do product-gate).' }, 403, headers);
+        }
+        if (![HOMOLOG_AREA, 'validacao'].includes(etapaAtual)) {
+          return json({ error: 'etapa', detail: 'So se homologa na Validacao da area ou na Validacao PM/PO.' }, 409, headers);
+        }
+        const hb = (body.homologacao && typeof body.homologacao === 'object') ? body.homologacao : {};
+        const quemH = limpaTexto(hb.quem, 120);
+        if (!quemH) {
+          return json({ error: 'homologacao', detail: 'Informe "homologacao.quem": quem aprovou a entrega.' }, 400, headers);
+        }
+        const evH = (hb.evidencia && typeof hb.evidencia === 'object')
+          ? { anexo: limpaTexto(hb.evidencia.anexo, 200), canal: limpaTexto(hb.evidencia.canal, 30) } : null;
+        if (!evH || !evH.anexo) {
+          return json({ error: 'evidencia', detail: 'Informe "homologacao.evidencia.anexo": o anexo do card que prova o aceite.' }, 400, headers);
+        }
+        if (!(m.anexos || []).some(a => a && String(a.nome || '') === evH.anexo)) {
+          return json({ error: 'evidencia', detail: 'O anexo "' + evH.anexo + '" nao esta no card.' }, 400, headers);
+        }
+        m.homologacao = { quem: quemH, em: new Date().toISOString(), ok: true,
+                          obs: limpaTexto(hb.obs, 300), evidencia: evH, por: eu || 'product-gate' };
+        mudou.push('homologacao');
+        let avancou = false, motivoAv = '';
+        if (body.avancar === true && etapaAtual === HOMOLOG_AREA) {
+          const abertasH = vinAbertos(atual.melhorias, m.id);
+          if (abertasH.length) {
+            motivoAv = 'a dependência ' + (abertasH[0].codigo || abertasH[0].titulo || '') + ' ainda está aberta';
+          } else {
+            m.status_planejamento = 'validacao';
+            m.status = 'iniciada';
+            const tg = await travaGit(env, atual, base);
+            if (tg.erro) motivoAv = 'não foi possível conferir o GitHub agora; a próxima rodada tenta de novo';
+            else if (tg.presos && tg.presos.length) {
+              motivoAv = tg.presos[0].falta === 'main'
+                ? 'o código ainda não foi mergeado na main (a Validação PM/PO pede o merge)'
+                : 'não achei branch nem PR com o código da demanda';
+            }
+            if (motivoAv) m.status_planejamento = HOMOLOG_AREA;
+            else { avancou = true; mudou.push('enviada para validacao'); }
+          }
+        }
+        homologResp = { avancou, motivo: motivoAv };
+        msg = 'chore: ' + (m.codigo || m.id) + ' homologada pela evidencia' +
+              (avancou ? ' e enviada ao PM/PO' : '') + ' por ' + (eu || 'api');
+      }
+
       /* ═══ A POS-CONDICAO DA CONCLUIDA ═══════════════════════════════════
        *
        * Vale para TODO campo do objeto — inclusive os que ainda nao existem no
@@ -7706,7 +7769,7 @@ async function rotear(request, env, _histFila) {
         const t = await put.text();
         return json({ error: 'Falha ao salvar', detail: t.slice(0, 200) }, 502, headers);
       }
-      return json({ ok: true, alterado: mudou,
+      return json({ ok: true, alterado: mudou, ...(homologResp || {}),
                     demanda: devVisao((atual.melhorias || []).find(x => x.id === alvo.id) || m,
                                       atual.temas || [], atual.melhorias || []) }, 200, headers);
     }
