@@ -1318,7 +1318,7 @@
      o retrato `antes`; aqui nao ha o que devolver. `a` = { sprint: rotulo, ou
      '' para tirar }. O patch leva so os cinco campos que o repasse mexe e que
      mudaram. */
-  var CAMPOS_SPRINT = ['sprint_po', 'sprint_po_em', 'sprint_po_por', 'sprint_po_historico', 'entrega_usuario'];
+  var CAMPOS_SPRINT = ['sprint_po', 'sprint_po_em', 'sprint_po_por', 'sprint_po_historico', 'entrega_usuario', 'fechado_fora_do_prazo'];
   function sprint(m, a, c) {
     var SP = mod(c, 'SPRINTPO');
     if (!SP) return falha('sprint.js não carregado');
@@ -1332,6 +1332,8 @@
     var patch = {};
     CAMPOS_SPRINT.forEach(function (k) { if (JSON.stringify(x[k]) !== JSON.stringify(m[k])) patch[k] = x[k] === undefined ? null : x[k]; });
     var msg = !alvo ? 'Voltou para o backlog, fora da sprint.'
+      : r.ancorada ? 'Esta demanda já foi para validação: ficou na ' + x.sprint_po + ', a sprint da entrega' +
+          (x.fechado_fora_do_prazo ? ' (fechada — entra fora do prazo, sem mexer no fechamento).' : '.')
       : r.entrouAtrasada ? 'Repassada para ' + alvo + ' — entrou ATRASADA (' + r.pulos + (r.pulos === 1 ? ' pulo' : ' pulos') + ').'
       : 'Repassada para ' + alvo + '.';
     return { ok: true, patch: patch, msg: msg, entrouAtrasada: !!r.entrouAtrasada, pulos: r.pulos || 0 };

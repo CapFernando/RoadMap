@@ -24272,7 +24272,14 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const fSet  = corpo(W, 'function fechadasNoServidor(servidor) {');
     ok(!!fFech && !!fApag && !!fSet, 'a trava da sprint fechada existe no Worker');
     if (fFech && fApag && fSet) {
-      const WF = new Function(fSet + '\n' + fFech + '\n' + fApag +
+      /* A sprint da entrega entra mesmo fechada (10/12/2026): a trava passou a
+         perguntar `sprintDaEntregaW`, que precisa do calendario do Worker. */
+      const fEnt = ["const ETAPAS_JA_ENTREGUES = ['validacao_area', 'validacao', 'concluido'];",
+        corpo(W, 'function feriadosISO(data) {'), corpo(W, 'function diasUteis(de, ate, feriados) {'),
+        corpo(W, 'function feriadosSetW(data) {'), corpo(W, 'function segundaDaSemana(') || '',
+        corpo(W, 'function sprintsDoMesW(ano, mes, fer) {'), corpo(W, 'function sprintDaDataW(dia, fer) {'),
+        corpo(W, 'function diaUtilAteW(d, fer) {'), corpo(W, 'function sprintDaEntregaW(m, fer) {')].join('\n');
+      const WF = new Function(fEnt + '\n' + fSet + '\n' + fFech + '\n' + fApag +
         '\nreturn { mexeu: mexeuEmSprintFechada, apagou: fechamentoApagado };')();
       /* O FIXTURE PRECISA DO CARIMBO DE FECHAMENTO. `dados.sprints` passou a
          guardar TAMBEM o inicio da sprint, entao "existe entrada" deixou de
@@ -31330,6 +31337,50 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(F.abrindoAlemDaFila(novaOutra, mistoServ, 'dev', SA).length === 0, 'fila do dev: abrir/assumir uma de outra sprint passa');
     const novaAtual = { melhorias: [...misto, { id: 'n1', dev: 'Ana Dev', status_planejamento: 'backlog' }, { id: 'n2', dev: 'Ana Dev', status_planejamento: 'backlog', sprint_po: SA }] };
     ok(F.abrindoAlemDaFila(novaAtual, mistoServ, 'dev', SA).length === 1, 'fila do dev: na sprint atual (ou sem sprint) segue a trava');
+  }
+
+  /* ═══ O QUADRO E A CONTA DA SPRINT (10/12/2026) ═══
+   * "Existe uma discrepancia entre os dados da Sprint com o filtro do quadro."
+   * A conta e pela primeira ida para validacao; o quadro, pela sprint do PO. */
+  {
+    const S = require('./sprint.js');
+    const dados = { feriados: [], sprints: [{ rotulo: 'S1-12-2026', iniciada_em: '2026-12-01', em: '2026-12-06', carry: [] },
+                                            { rotulo: 'S2-12-2026', iniciada_em: '2026-12-07' }] };
+    const opts = { dados };
+    // 1) ja entregue fica na sprint da entrega; aberta repassa normal
+    const ent = { id: 'a', codigo: 'AX-1', status_planejamento: 'concluido', primeira_validacao_em: '2026-12-04', concluido_em: '2026-12-07', sprint_po: '' };
+    const r1 = S.repassar(ent, 'S2-12-2026', 'Mateus', '2026-12-07', opts);
+    ok(r1.ok && r1.ancorada && ent.sprint_po === 'S1-12-2026' && ent.fechado_fora_do_prazo && ent.fechado_fora_do_prazo.sprint === 'S1-12-2026',
+       'quadro x conta: concluida que foi para validacao na S1-12 fica na S1-12 (fechada: entra fora do prazo)', JSON.stringify(r1));
+    const aberta = { id: 'b', status_planejamento: 'em_andamento', primeira_validacao_em: '2026-12-04', sprint_po: '' };
+    ok(S.repassar(aberta, 'S2-12-2026', 'Mateus', '2026-12-07', opts).ok && aberta.sprint_po === 'S2-12-2026',
+       'quadro x conta: devolvida (aberta de novo) repassa normalmente');
+    // fora do prazo: segue como estava no fechamento (entregue para validacao), sem a aprovacao
+    const fech = S.fechamentoEm(dados);
+    ok(S.situacaoNaSprint(ent, 'S1-12-2026', 'concluido', [], fech) === 'aguardando' &&
+       S.situacaoNaSprint(Object.assign({}, ent, { fechado_fora_do_prazo: null }), 'S1-12-2026', 'concluido', [], fech) === 'entregue',
+       'quadro x conta: a conclusao fora do prazo fica fora da contagem do fechamento (so a marcada)');
+    // 4) devolvida e levada para a sprint aberta depois da entrega conta nela
+    const dev = { id: 'c', status_planejamento: 'em_andamento', primeira_validacao_em: '2026-11-27', sprint_po: 'S2-12-2026',
+                  sprint_po_historico: [{ sprint: 'S4-11-2026', em: '2026-11-23' }, { sprint: 'S2-12-2026', em: '2026-12-06' }] };
+    ok(S.situacaoNaSprint(dev, 'S2-12-2026', 'em_andamento', [], fech) === 'em_curso' &&
+       S.situacaoNaSprint(Object.assign({}, dev, { status_planejamento: 'validacao' }), 'S2-12-2026', 'validacao', [], fech) === 'aguardando',
+       'quadro x conta: devolvida levada para a sprint aberta conta nela como aberta, e entregue de novo como entrega');
+    const cedo = { id: 'd', status_planejamento: 'validacao', primeira_validacao_em: '2026-12-08', sprint_po: 'S3-12-2026',
+                   sprint_po_historico: [{ sprint: 'S3-12-2026', em: '2026-12-01' }] };
+    ok(S.situacaoNaSprint(cedo, 'S3-12-2026', 'validacao', [], fech) === null,
+       'quadro x conta: planejada para a S3 e entregue antes conta so na sprint da entrega (sem contar duas vezes)');
+    const oc = S.ondeConta(dados, { id: 'e', status_planejamento: 'validacao', primeira_validacao_em: '2026-12-04', sprint_po: 'S2-12-2026',
+      sprint_po_historico: [{ sprint: 'S2-12-2026', em: '2026-12-01' }] }, (m) => m.status_planejamento);
+    ok(oc && oc.sprint === 'S1-12-2026', 'quadro x conta: o card diz em que sprint conta quando nao e a do quadro', JSON.stringify(oc));
+    // Worker: a mesma regra, e a fechada aceita so a sprint da entrega
+    ok(/const sprintsAncoradas = ancoraSprintNaEntrega\(data, antesPub\);\s*const emFechada = mexeuEmSprintFechada\(data, antesPub\);/.test(W) &&
+       /if \(fechadas\.has\(nova\) && !fechadas\.has\(orig\) && sprintDaEntregaW\(m, ferF\) === nova\) continue;/.test(W) &&
+       /m\.fechado_fora_do_prazo = \{ sprint: ent,/.test(W),
+       'quadro x conta: o Worker ancora antes da trava da fechada, que libera so a sprint da entrega, com o registro fora do prazo');
+    const Q = fs.readFileSync('axis-tela-quadro.js', 'utf8'), SPT = fs.readFileSync('axis-tela-sprints.js', 'utf8');
+    ok(/SPRINTPO\.ondeConta\(AX\.APP\.D, m, H\.colunaDe\)/.test(Q) && /h \+= blocoOndeConta\(D, r, p, tr\);/.test(SPT),
+       'quadro x conta: o Kanban marca o card e a Sprint lista a diferenca');
   }
 
   /* ═══ AVISOS AO TIME DE PRODUTO PELA MENSAGERIA DA V2 (10/12/2026) ═══

@@ -1656,18 +1656,82 @@
     }
     var ida = sprintDaIdaValidacao(m, feriados, fech);
     if (ida === r) {
+      /* FECHADA FORA DO PRAZO (10/12/2026): "quando a sprint estiver fechada e
+         tiver item dela, fechar sem comprometer o fechamento — item da sprint X,
+         fechado fora do prazo, fica fora da contagem do fechamento". Vale para a
+         demanda que ENTROU na sprint fechada pela sprint da entrega (o registro
+         `fechado_fora_do_prazo`, carimbado ao entrar): ela segue contando como
+         estava no fechamento — entregue para validacao —, e a conclusao depois
+         dele nao soma fechada nem pontos na sprint fechada. */
+      if (e === 'concluido' && concluidaForaDoPrazo(m, r)) return 'aguardando';
       if (e === 'concluido') return 'entregue';
       /* Devolvida para ajuste já não está em validação: volta a ser item em
          aberto da sprint (regra de 06/11 — "em validação conta como entrega"). */
       return (e === 'validacao' || e === 'validacao_area') ? 'aguardando' : 'em_curso';
     }
     if (!esteveNaSprint(m, r)) return null;
-    if (ida) return chaveOrdem(ida) < chaveOrdem(r) ? null : 'saiu';
+    /* DEVOLVIDA E LEVADA PARA ESTA SPRINT (10/12/2026): "conta como item em
+       aberto; quando for entregue de novo, conta como entregue aqui, sem somar
+       nova entrega". A AX-1126 foi para validacao em 27/11, voltou, rolou ate a
+       S2-12 em andamento e nao aparecia em sprint nenhuma como aberta. O sinal e
+       ter ENTRADO nesta sprint DEPOIS da primeira ida: demanda ja entregue nao
+       recebe sprint posterior (`sprintDaEntregaFeita`, `repassar` e o Worker), entao
+       so entra assim quem foi reaberta. A data da entrega nao muda. */
+    /* So em sprint ABERTA: sprint fechada e fechada, e o numero apresentado nao muda depois. */
+    if (ida && chaveOrdem(ida) < chaveOrdem(r)) {
+      return doPO(m) === r && !(fech && fech[r]) && entrouDepoisDaEntrega(m, r) ? situacaoPelaEtapa(e) : null;
+    }
+    if (ida) return 'saiu';
     if (doPO(m) !== r) return 'saiu';
     if (e === 'concluido') return 'entregue';   // concluída direto, sem passar por validação
     // Na validação sem data nenhuma (dado antigo, de antes dos carimbos): já saiu da mão do dev.
     if (e === 'validacao' || e === 'validacao_area') return 'aguardando';
     return 'em_curso';
+  }
+
+  /** Entrou na sprint fechada `r` pela sprint da entrega (`fechado_fora_do_prazo`)? */
+  function concluidaForaDoPrazo(m, r) {
+    var f = (m || {}).fechado_fora_do_prazo;
+    return !!f && typeof f === 'object' && txt(f.sprint) === txt(r);
+  }
+  function situacaoPelaEtapa(e) {
+    return e === 'concluido' ? 'entregue' : (e === 'validacao' || e === 'validacao_area') ? 'aguardando' : 'em_curso';
+  }
+  /** Entrou na sprint `r` depois do dia da primeira ida para validacao? */
+  function entrouDepoisDaEntrega(m, r) {
+    var d = primeiraIdaValidacao(m);
+    if (!d) return false;
+    var dela = entradas(m).filter(function (x) { return txt(x.sprint) === r; });
+    var em = dela.length ? iso(dela[dela.length - 1].em) : iso((m || {}).sprint_po_em);
+    return !!em && em > d;
+  }
+
+  /** A SPRINT DA ENTREGA DE QUEM JA SAIU DA MAO DO DEV (10/12/2026): em
+   *  validacao (area ou PM/PO) ou concluida, e a sprint da primeira ida para
+   *  validacao; '' se a demanda esta aberta, nao tem data ou tem o registro de
+   *  "lancado fora do prazo". Uma demanda assim nao recebe sprint POSTERIOR a
+   *  essa (`repassar`, e o Worker em `ancoraSprintNaEntrega`): senao o quadro a
+   *  mostra numa sprint e a conta a poe em outra. */
+  function sprintDaEntregaFeita(m, feriados) {
+    var e = txt((m || {}).status_planejamento);
+    if (e !== 'validacao_area' && e !== 'validacao' && e !== 'concluido') return '';
+    var lf = (m || {}).lancado_fora_do_prazo;
+    if (lf && typeof lf === 'object' && txt(lf.sprint)) return '';
+    return sprintDaIdaValidacao(m, feriados, null);
+  }
+
+  /** ONDE ESTA DEMANDA CONTA, quando nao e na sprint do quadro (a do PO).
+   *  { sprint, dia } ou null. E o que o Kanban e a tela da Sprint mostram
+   *  para a diferenca entre "esta no quadro" e "conta aqui" nao ser surpresa. */
+  function ondeConta(dados, m, etapaDe) {
+    var r = doPO(m);
+    if (!r || !m || ehEpico(m)) return null;
+    var fer = (dados || {}).feriados || [], fech = fechamentoEm(dados);
+    var e = etapaDe ? etapaDe(m) : txt(m.status_planejamento);
+    if (e === 'negada' || !sprintNoRegimeDeEntrega(r, fer)) return null;
+    if (situacaoNaSprint(m, r, e, fer, fech)) return null;
+    var ida = sprintDaIdaValidacao(m, fer, fech);
+    return ida && ida !== r ? { sprint: ida, dia: primeiraIdaValidacao(m) } : null;
   }
 
   /** As demandas que contam nesta sprint pela regra nova — as que estiveram
@@ -2028,14 +2092,21 @@
     if (!rotuloValido(s)) {
       return { ok: false, erro: 'Sprint inválida ("' + s + '"). O formato é S1-11-2026.' };
     }
+    /* JA ENTREGUE FICA NA SPRINT DA ENTREGA (10/12/2026) — ver `sprintDaEntregaFeita`.
+       O pedido de uma sprint posterior vira a sprint da ida para validacao. */
+    var pedida = s, ent = sprintDaEntregaFeita(m, feriadosDe(opts));
+    if (ent && chaveOrdem(s) > chaveOrdem(ent)) s = ent;
     if (doPO(m) === s) {
-      return { ok: false, erro: 'Esta demanda já está na sprint ' + s + '.' };
+      return { ok: false, erro: s !== pedida
+        ? 'Esta demanda já foi para validação em ' + rotuloCurto(s) + ' e já está nessa sprint: entrega conta na sprint em que saiu da mão do dev.'
+        : 'Esta demanda já está na sprint ' + s + '.' };
     }
     /* NEM ENTRA NEM SAI DE SPRINT FECHADA — os dois lados do movimento.
        Checar só o destino deixaria a demanda ESCAPAR de uma sprint fechada, e
        o número que foi apresentado mudaria por subtração em vez de soma. */
     var fech = fechadasDe(opts);
-    if (fech.indexOf(s) >= 0) {
+    // A sprint da entrega entra mesmo fechada: a demanda ja contava la, o numero nao muda.
+    if (fech.indexOf(s) >= 0 && s !== ent) {
       return { ok: false, erro: 'A sprint ' + rotuloCurto(s) + ' está fechada. ' +
                                 'Escolha uma sprint aberta.' };
     }
@@ -2044,15 +2115,22 @@
                                 ', que já foi fechada — ela não sai mais de lá.' };
     }
     var h = historico(m).slice();
-    h.push({ sprint: s, em: iso(hoje), por: txt(quem) });
+    var entrada = { sprint: s, em: iso(hoje), por: txt(quem) };
+    if (s !== pedida) { entrada.pedida = pedida; entrada.motivo = 'Já entregue: fica na sprint da ida para validação'; }
+    if (fech.indexOf(s) >= 0) {
+      entrada.motivo = 'Já entregue: fechada fora do prazo da ' + rotuloCurto(s);
+      m.fechado_fora_do_prazo = { sprint: s, em: iso(hoje), por: txt(quem), pedida: pedida };
+    }
+    h.push(entrada);
     m.sprint_po = s;
     m.sprint_po_em = iso(hoje);
     m.sprint_po_por = txt(quem);
     m.sprint_po_historico = h;
+    if (s !== pedida) return { ok: true, ancorada: true, pedida: pedida, entrouAtrasada: false, pulos: h.length - 1 };
     // A entrega ao usuário vai para a segunda depois da sprint — ver `entregaDaSprint`.
-    var ent = entregaDaSprint(s, feriadosDe(opts));
-    if (ent) m.entrega_usuario = ent;
-    return { ok: true, entrouAtrasada: h.length > 1, pulos: h.length - 1, entrega: ent };
+    var entU = entregaDaSprint(s, feriadosDe(opts));
+    if (entU) m.entrega_usuario = entU;
+    return { ok: true, entrouAtrasada: h.length > 1, pulos: h.length - 1, entrega: entU };
   }
 
   /** O PM/PO TIRA a demanda da sprint — ela volta para o backlog.
@@ -2212,7 +2290,7 @@
     primeiraIdaValidacao: primeiraIdaValidacao,
     sprintDaIdaValidacao: sprintDaIdaValidacao, fechamentoEm: fechamentoEm, sprintsAnteriores: sprintsAnteriores,
     sprintNoRegimeDeEntrega: sprintNoRegimeDeEntrega,
-    situacaoNaSprint: situacaoNaSprint,
+    situacaoNaSprint: situacaoNaSprint, sprintDaEntregaFeita: sprintDaEntregaFeita, concluidaForaDoPrazo: concluidaForaDoPrazo, ondeConta: ondeConta,
     situacaoComPausa: situacaoComPausa,
     demandasDaSprintPorEntrega: demandasDaSprintPorEntrega,
     naArea: naArea,

@@ -374,6 +374,44 @@
     var t = SP().TRILHAS.filter(function (x) { return x.k === k; })[0];
     return t ? t.nome : k;
   }
+  /* O QUADRO x A CONTA (10/12/2026): "existe uma discrepancia entre os dados
+     da Sprint e o filtro do quadro pela sprint". A conta e pela primeira ida
+     para validacao; o quadro, pela sprint do PO. As duas listas dizem quais
+     demandas fazem a diferenca, para o numero ser conferivel. */
+  function blocoOndeConta(D, r, p, tr) {
+    var S = SP();
+    if (!S.ondeConta || !p || !p.regraEntrega) return '';
+    var noQuadro = ((D || {}).melhorias || []).filter(function (m) {
+      return m && !m.oculto && !m.mesclado_em && S.naSprint(m, r) && S.daTrilha(m, tr);
+    }).map(function (m) { return { m: m, oc: S.ondeConta(D, m, H.colunaDe) }; }).filter(function (x) { return x.oc; });
+    var outra = function (m) { return S.doPO(m) !== r; };
+    var aqui = [].concat(p.itens.validados, p.itens.aguardando, p.itens.pausadas, p.itens.emCurso).filter(outra);
+    var levadas = (p.itens.saiu || []).filter(outra);
+    var forasDoPrazo = ((D || {}).melhorias || []).filter(function (m) {
+      var f = m && m.fechado_fora_do_prazo;
+      return f && typeof f === 'object' && f.sprint === r && S.daTrilha(m, tr);
+    });
+    if (!noQuadro.length && !aqui.length && !levadas.length && !forasDoPrazo.length) return '';
+    var link = function (m, nota) {
+      return '<a class="mono" href="#item/' + encodeURIComponent(m.codigo || m.id) + '" title="' + esc((m.titulo || '') + (nota ? ' — ' + nota : '')) + '">' + esc(m.codigo || '—') + '</a>';
+    };
+    var linha = function (titulo, explica, itens) {
+      return itens.length ? '<div style="display:flex;flex-direction:column;gap:4px"><span style="font-weight:700">' + esc(titulo) + ' · ' + itens.length + '</span>' +
+        '<span class="note" style="font-size:11.5px">' + explica + '</span><span style="display:flex;flex-wrap:wrap;gap:6px 10px">' + itens.join('') + '</span></div>' : '';
+    };
+    return '<section class="sp-pn" style="display:flex;flex-direction:column;gap:12px"><div class="hh"><h2 class="h2">O quadro e a conta</h2>' +
+      '<span class="note" style="font-size:11.5px">por que o Kanban filtrado nesta sprint mostra outro número</span></div>' +
+      linha('No quadro desta sprint, mas contadas em outra', 'Já tinham ido para validação antes: a entrega conta na sprint da primeira ida.',
+        noQuadro.map(function (x) { return link(x.m, 'conta na ' + x.oc.sprint + ' (foi para validação em ' + H.dm(x.oc.dia) + ')') + ' <span class="note">→ ' + esc(S.rotuloCurto(x.oc.sprint)) + '</span>'; })) +
+      linha('Contadas aqui, mas com outra sprint (ou nenhuma) no quadro', 'Foram para validação nesta sprint: a entrega conta aqui, mesmo marcadas para outra.',
+        aqui.map(function (m) { var s = S.doPO(m); return link(m, s ? 'no quadro da ' + s : 'sem sprint no quadro') + ' <span class="note">' + esc(s ? S.rotuloCurto(s) : 'sem sprint') + '</span>'; })) +
+      linha('Contadas aqui como não entregues, já levadas para outra sprint', 'Estavam nesta sprint e transbordaram no fechamento: seguem pesando aqui.',
+        levadas.map(function (m) { var s = S.doPO(m); return link(m, s ? 'hoje na ' + s : 'hoje sem sprint') + ' <span class="note">' + esc(s ? S.rotuloCurto(s) : 'sem sprint') + '</span>'; })) +
+      linha('Fechadas fora do prazo', 'Itens desta sprint que entraram depois do fechamento: a conclusão fica fora da contagem do fechamento.',
+        forasDoPrazo.map(function (m) { return link(m, 'fechada fora do prazo'); })) +
+      '</section>';
+  }
+
   function htmlTrilhas(D, r) {
     var atual = trilha(D);
     var ops = [{ k: '', nome: 'Todos' }].concat(SP().TRILHAS.map(function (t) { return { k: t.k, nome: nomeTrilha(t.k) }; }));
@@ -805,6 +843,7 @@
       }).join('') + (temDupla ? '<span class="note" style="font-size:11.5px">Demanda de dupla conta para os dois.</span>' : '')
       : H.vazio('users', 'Ninguém nesta sprint ainda', 'O PM/PO repassa as demandas pela aba Planning ou pelo campo Sprint do card.')) + '</section>';
     h += '<div class="sp-2">' + blocoBd + blocoPp + '</div>';
+    h += blocoOndeConta(D, r, p, tr);
 
     // Backlog da sprint, por dev, com o direcionar (o etapa e a gravada, como no admin).
     var admDir = AX.APP.papel === 'admin';
