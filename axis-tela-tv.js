@@ -11,17 +11,15 @@
    Os projetos sao marcados num checkbox (ate quatro) e a escolha fica no
    navegador da TV. Tambem dao para vir na rota: #tv/unico/EP-008,EP-009.
 
-   AS CONTAS SAO AS DO SISTEMA, e nao uma terceira versao: o total, as
-   entregues e a sprint de cada demanda vem de `SPRINTPO.placarDaSprint` e
-   `rankingDaSprint` (a mesma regra da aba Sprints: em validacao conta como
-   entregue, a entrega conta na sprint da flag enquanto ela esta aberta,
-   replanejada sai da conta). Aqui so se arruma para a TV:
+   A CONTA E PELA FLAG (decisao de 10/12/2026): tasks na sprint = demandas
+   marcadas nesta sprint, sem as negadas — o mesmo numero do Kanban e do
+   painel do Grafana. Entregue = concluida, em validacao ou pausada (a regra
+   do placar). A aba Sprints continua com o placar, que conta cada entrega na
+   sprint da primeira ida para validacao. Aqui:
      - Faltam = total - entregues; atrasada e a que esta com o prazo vencido
        (`H.etapaDe` = 'atrasado');
-     - Dentro x fora: o placar ja soma na sprint o que foi entregue no periodo
-       sem estar nela (o "regime de entrega"). A TV separa como o Grafana:
-       dentro = esteve na sprint (flag ou historico); fora = o resto do que o
-       placar conta. Total, %, burndown, projetos e time sao do que e de dentro;
+     - Fora da sprint = o que o placar conta como entregue nesta sprint sem
+       estar marcado nela (sem sprint, ou de outra sprint);
      - Meta de hoje = total x dias uteis ja corridos / dias uteis da sprint;
        Parcial = entregues / meta de hoje (o "ritmo esperado");
      - Burndown = tasks em aberto no fim de cada dia (total - entregues ate o
@@ -54,13 +52,28 @@
     var SP = o.SP, CAP = o.CAP, hoje = o.hoje, tr = o.trilha || '';
     var fer = (D && D.feriados) || [];
     var f = SP.faixaDaSprint(r, fer);
+    /* PELA FLAG (10/12/2026, decisao do usuario): a TV conta o que esta marcado
+       nesta sprint, como o Kanban e o painel do Grafana — sem as negadas. O
+       placar do sistema conta a entrega na sprint da PRIMEIRA ida para
+       validacao, e com isso tirava da TV 21 tasks com a flag desta sprint (11
+       delas em andamento, de volta da validacao). Entregue = concluida, em
+       validacao (area ou PM/PO) ou pausada, a mesma regra do placar. */
+    var ENTREGUE = ['concluido', 'validacao', 'validacao_area'];
+    var ehEntregue = function (m) {
+      var e = o.etapa(m);
+      return ENTREGUE.indexOf(e) >= 0 || (!!iso(m.pausado_em) && e !== 'negada');
+    };
+    var naFlag = ((D && D.melhorias) || []).filter(function (m) {
+      return m && !m.oculto && !m.mesclado_em && SP.doPO(m) === r && SP.daTrilha(m, tr) && o.etapa(m) !== 'negada' &&
+             !(SP.livreDeSprint && SP.livreDeSprint(m));
+    });
+    var itEnt = naFlag.filter(ehEntregue);
+    var itAbe = naFlag.filter(function (m) { return !ehEntregue(m); });
+    // Fora da sprint: o que o placar conta como entregue nesta sprint sem estar marcado nela.
     var p = SP.placarDaSprint(D, r, o.etapa, tr);
-    var dentro = function (m) { return SP.esteveNaSprint(m, r); };
-    var entTodas = [].concat(p.itens.validados || [], p.itens.aguardando || [], p.itens.pausadas || []);
-    var itEnt = entTodas.filter(dentro);
-    var foraLista = entTodas.filter(function (m) { return !dentro(m); });
-    var itAbe = [].concat(p.itens.emCurso || [], p.itens.saiu || []).filter(dentro);
-    var total = itEnt.length + itAbe.length;
+    var foraLista = [].concat(p.itens.validados || [], p.itens.aguardando || [], p.itens.pausadas || [])
+      .filter(function (m) { return SP.doPO(m) !== r; });
+    var total = naFlag.length;
     var entregues = itEnt.length;
     var atrasada = function (m) { return o.efetiva(m) === 'atrasado'; };
     var atrasadas = itAbe.filter(atrasada).length;
@@ -73,13 +86,15 @@
 
     // Dia da entrega de cada entregue: pausada pela pausa, o resto pelo dev.
     var diaEnt = function (m) {
-      if (iso(m.pausado_em) && (p.itens.pausadas || []).indexOf(m) >= 0) return iso(m.pausado_em);
+      if (iso(m.pausado_em) && ENTREGUE.indexOf(o.etapa(m)) < 0) return iso(m.pausado_em);
       return (CAP && CAP.diaDaEntrega ? CAP.diaDaEntrega(m) : '') || iso(m.primeira_validacao_em) || iso(m.entregue_em) || iso(m.concluido_em);
     };
     var burn = dias.filter(function (d) { return d <= hoje; }).map(function (d) {
       var feitas = itEnt.filter(function (m) { var e = diaEnt(m); return e && e <= d; }).length;
       return { d: d, aberto: total - feitas };
     });
+    // O inicio desconta o que ja chegou entregue (foi para validacao antes da sprint).
+    var jaEntregues = f ? itEnt.filter(function (m) { var e = diaEnt(m); return e && e < f.de; }).length : 0;
 
     // Projetos: o que esta na sprint, por projeto; sem projeto numa linha so.
     var projs = {};
@@ -134,7 +149,7 @@
       pctTotal: total ? Math.round(entregues / total * 100) : 0,
       meta: meta, ritmo: corte, pctParcial: meta ? Math.min(100, Math.round(entregues / meta * 100)) : (total ? 100 : 0),
       faltamMeta: Math.max(0, meta - entregues),
-      dias: dias, burn: burn, projetos: projetos, semProjeto: semProjeto,
+      dias: dias, burn: burn, inicioAberto: total - jaEntregues, projetos: projetos, semProjeto: semProjeto,
       emDia: emDia, precisam: precisam, itensAbertos: itAbe, itensEntregues: itEnt
     };
   }
@@ -408,7 +423,7 @@
     var eixo = '<text x="' + X(0) + '" y="240" text-anchor="middle">início</text>' + x.dias.map(function (d, i) {
       return '<text x="' + X(i + 1) + '" y="240" text-anchor="middle">' + dsem[H.data(d).getDay()] + ' ' + d.slice(8, 10) + '/' + d.slice(5, 7) + '</text>';
     }).join('');
-    var serie = [{ v: x.total, rot: 'início' }].concat(x.burn.map(function (b) { return { v: b.aberto, rot: H.dm(b.d) }; }));
+    var serie = [{ v: x.inicioAberto != null ? x.inicioAberto : x.total, rot: 'início' }].concat(x.burn.map(function (b) { return { v: b.aberto, rot: H.dm(b.d) }; }));
     var area = 'M' + X(0) + ' ' + Y(0) + serie.map(function (s, i) { return ' L' + X(i) + ' ' + Y(s.v); }).join('') + ' L' + X(serie.length - 1) + ' ' + Y(0) + ' Z';
     var linha = serie.map(function (s, i) { return (i ? 'L' : 'M') + X(i) + ' ' + Y(s.v); }).join(' ');
     var pts = serie.map(function (s, i) {
@@ -421,7 +436,7 @@
       '<path d="' + grade + '" style="stroke:var(--bd);stroke-width:1;fill:none"></path>' +
       '<g style="fill:var(--tx4);font-family:var(--font-mono);font-size:11px">' + rot + '</g>' +
       '<path d="' + area + '" style="fill:rgba(var(--ok-rgb),.28);stroke:none"></path>' +
-      '<path d="M' + X(0) + ' ' + Y(x.total) + ' L' + idealFim + ' ' + Y(0) + '" style="stroke:var(--tx2);stroke-width:2;stroke-dasharray:7 6;fill:none"></path>' +
+      '<path d="M' + X(0) + ' ' + Y(serie[0].v) + ' L' + idealFim + ' ' + Y(0) + '" style="stroke:var(--tx2);stroke-width:2;stroke-dasharray:7 6;fill:none"></path>' +
       '<path d="' + linha + '" style="stroke:var(--ok);stroke-width:3;fill:none;stroke-linejoin:round"></path>' +
       '<g style="fill:var(--ok-t);font-family:var(--font-mono);font-size:12px">' + pts + '</g>' + hojeTxt +
       '<g style="fill:var(--tx3);font-family:var(--font-ui);font-size:11px">' + eixo + '</g></svg>';

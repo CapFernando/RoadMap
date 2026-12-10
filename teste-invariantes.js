@@ -31570,6 +31570,16 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        'projetos foco: por projeto, do que esta na sprint; sem projeto numa linha so', JSON.stringify(x.projetos.map((g) => [g.codigo, g.entregues, g.faltam, g.pct])));
     ok(x.emDia.length === 0 && x.precisam.map((p) => p.nome).join() === 'Bia,Ana' && x.precisam.find((p) => p.nome === 'Bia').atrasadas === 1,
        'placar do time: abaixo do ritmo vai para "precisam entregar", com as atrasadas de cada um', JSON.stringify(x.precisam));
+    // PELA FLAG (10/12/2026): volta da validacao da sprint anterior conta como aberta aqui; negada nao conta.
+    const D2 = Object.assign({}, D, { melhorias: ms.concat([
+      base('8', { primeira_validacao_em: '2026-12-03', entregue_em: '2026-12-03', sprint_po_historico: [{ sprint: 'S1-12-2026', em: '2026-11-27' }, { sprint: R, em: '2026-12-04' }] }),
+      base('9', { status_planejamento: 'concluido', primeira_validacao_em: '2026-12-02', entregue_em: '2026-12-02', sprint_po_historico: [{ sprint: 'S1-12-2026', em: '2026-11-27' }, { sprint: R, em: '2026-12-04' }] }),
+      base('10', { status_planejamento: 'negada' }),
+    ]) });
+    const x2 = TV.dadosDaTv(D2, R, { SP: SPt, CAP: CAPt, etapa, efetiva, hoje: HOJE_TV, trilha: '' });
+    ok(x2.total === 7 && x2.faltam === 4 && x2.entregues === 3 && x2.inicioAberto === 6,
+       'pela flag: a que voltou da validacao da sprint anterior conta como aberta, a concluida que chegou entregue conta como entregue (e sai do inicio do burndown), a negada fica fora',
+       JSON.stringify({ t: x2.total, f: x2.faltam, e: x2.entregues, ini: x2.inicioAberto }));
     // Escolha dos projetos: ate 4, pelo id ou pelo codigo; sem escolha, os de mais demandas.
     const ps = ['a', 'b', 'c', 'd', 'e'].map((k, i) => ({ id: k, codigo: 'EP-00' + i, total: 10 - i }));
     ok(TV.escolhidos(ps, []).map((g) => g.id).join('') === 'abcd' && TV.escolhidos(ps, ['EP-004', 'b', 'zzz']).map((g) => g.id).join('') === 'eb' &&
