@@ -273,7 +273,10 @@
      rele a cada 30 s —, entao a mudanca chega sozinha. `forcar_em` novo faz a
      TV recarregar a pagina inteira (e pegar a versao nova do sistema). */
   var TRILHAS_TV = ['', 'tecnologia', 'dados_bi', 'sales_ops'];
-  var PADRAO_TV = { id: 'padrao', nome: 'TV principal', trilha: '', formato: 'projetos', projetos: [], forcar_em: '' };
+  /* `ordem` = a sequencia dos projetos (vale para a tabela e para o Gantt);
+     `tabela` = os que entram na "Conclusao dos projetos foco" (vazio =
+     automatico); `projetos` = os do Gantt (ate 4). */
+  var PADRAO_TV = { id: 'padrao', nome: 'TV principal', trilha: '', formato: 'projetos', projetos: [], tabela: [], ordem: [], forcar_em: '' };
   function perfisDaTv(D) {
     var l = Array.isArray(D && D.tvs) ? D.tvs.filter(function (t) { return t && txt(t.id); }) : [];
     if (!l.some(function (t) { return t.id === 'padrao'; })) l = [Object.assign({}, PADRAO_TV)].concat(l);
@@ -282,7 +285,8 @@
   function perfilDaTv(D, id) {
     var l = perfisDaTv(D);
     var t = l.filter(function (x) { return x.id === txt(id); })[0] || l.filter(function (x) { return x.id === 'padrao'; })[0];
-    return Object.assign({}, PADRAO_TV, t, { projetos: Array.isArray(t.projetos) ? t.projetos.slice(0, MAX_PROJETOS) : [] });
+    return Object.assign({}, PADRAO_TV, t, { projetos: Array.isArray(t.projetos) ? t.projetos.slice(0, MAX_PROJETOS) : [],
+      tabela: Array.isArray(t.tabela) ? t.tabela.slice() : [], ordem: Array.isArray(t.ordem) ? t.ordem.slice() : [] });
   }
   function slugTv(nome) {
     return String(nome || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'tv';
@@ -304,7 +308,9 @@
     }
     if (base.some(function (t) { return t.id !== id && txt(t.nome).toLowerCase() === nome.toLowerCase(); })) return { ok: false, erro: 'Já existe uma TV com esse nome.', campo: 'nome' };
     var antes = base.filter(function (t) { return t.id === id; })[0] || (id === 'padrao' ? Object.assign({}, PADRAO_TV) : null);
+    var lista_ = function (v) { return (Array.isArray(v) ? v : []).map(txt).filter(function (k, i, a) { return k && a.indexOf(k) === i; }); };
     var novo = Object.assign({}, antes || {}, { id: id, nome: nome, trilha: txt(x.trilha), formato: txt(x.formato), projetos: proj,
+                                                 tabela: lista_(x.tabela), ordem: lista_(x.ordem),
                                                  atualizado_em: agora, por: txt(quem) });
     if (!('forcar_em' in novo)) novo.forcar_em = '';
     var achou = false;
@@ -332,6 +338,16 @@
   /** A TV deve recarregar? `vista` = a marca que ela viu ao abrir. */
   function deveRecarregar(vista, perfil) { return vista != null && txt(perfil && perfil.forcar_em) !== txt(vista); }
 
+  /* A SEQUENCIA ESCOLHIDA NO PAINEL: os projetos na `ordem` do perfil (os que
+     nao estao nela vem depois, pelo tamanho); `filtro` (lista de ids) recorta,
+     e vazio deixa todos. */
+  function ordenaProjetos(projetos, ordem, filtro) {
+    var ix = function (g) { var i = (ordem || []).indexOf(g.id); return i < 0 ? 1e6 : i; };
+    var l = (projetos || []).filter(function (g) { return !(filtro && filtro.length) || filtro.indexOf(g.id) >= 0; });
+    return l.map(function (g, i) { return { g: g, i: i }; })
+      .sort(function (a, b) { return ix(a.g) - ix(b.g) || a.i - b.i; }).map(function (x) { return x.g; });
+  }
+
   /** Quem tem task do projeto nesta sprint (`itens` = as da flag): [{ nome, n }], de quem tem mais. */
   function pessoasDaSprint(itens) {
     var c = {};
@@ -340,7 +356,7 @@
       .sort(function (a, b) { return b.n - a.n || a.nome.localeCompare(b.nome, 'pt-BR'); });
   }
 
-  var api = { dadosDaTv: dadosDaTv, trechosBurn: trechosBurn, andamentoProjeto: andamentoProjeto, pessoasDaSprint: pessoasDaSprint, perfisDaTv: perfisDaTv, perfilDaTv: perfilDaTv, salvarPerfilTv: salvarPerfilTv,
+  var api = { dadosDaTv: dadosDaTv, trechosBurn: trechosBurn, andamentoProjeto: andamentoProjeto, pessoasDaSprint: pessoasDaSprint, ordenaProjetos: ordenaProjetos, perfisDaTv: perfisDaTv, perfilDaTv: perfilDaTv, salvarPerfilTv: salvarPerfilTv,
               excluirPerfilTv: excluirPerfilTv, forcarTv: forcarTv, deveRecarregar: deveRecarregar, slugTv: slugTv, TRILHAS_TV: TRILHAS_TV, escolhidos: escolhidos, janela: janela, barra: barra, MAX_PROJETOS: MAX_PROJETOS, FORMATOS: FORMATOS };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
   raiz.AXIS_TV = api;
@@ -384,7 +400,8 @@
                trilha: TRILHAS_TV.indexOf(v.trilha) >= 0 ? v.trilha : '' };
     }
     var pf = perfilDaTv(ctx.D, idDaRota(ctx));
-    return { pessoal: false, id: pf.id, nome: pf.nome, formato: pf.formato, projetos: pf.projetos, trilha: pf.trilha, forcar_em: pf.forcar_em };
+    return { pessoal: false, id: pf.id, nome: pf.nome, formato: pf.formato, projetos: pf.projetos, trilha: pf.trilha, forcar_em: pf.forcar_em,
+             tabela: pf.tabela, ordem: pf.ordem };
   }
 
   // ═══ CSS ═════════════════════════════════════════════════════════════════
@@ -462,15 +479,17 @@
       '.axa .pjl .sit{flex-shrink:0;font-size:.75em;font-weight:700;padding:.15em .6em;border-radius:99px;border:1px solid currentColor}',
       '.axa .pjl .l3{font-size:.82em;color:var(--tx2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.axa .pjl .l3 b{font-weight:600}',
       '.axa .pjl .l2{font-size:.82em;color:var(--tx3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.axa .pjl .l2 b{color:var(--tx2);font-weight:600}.axa .pjl .l2 .sep{margin:0 .4em;color:var(--tx4)}',
-      '.axa .pjl>.tr{position:relative;height:3.1em;background:linear-gradient(90deg,transparent 0,transparent var(--sp-de),rgba(var(--ac-rgb),.10) var(--sp-de),rgba(var(--ac-rgb),.10) var(--sp-ate),transparent var(--sp-ate))}',
+      '.axa .pjl>.tr{position:relative;height:2.2em;background:linear-gradient(90deg,transparent 0,transparent var(--sp-de),rgba(var(--ac-rgb),.10) var(--sp-de),rgba(var(--ac-rgb),.10) var(--sp-ate),transparent var(--sp-ate))}',
       '.axa .pjl>.tr .hj{position:absolute;top:0;bottom:0;width:2px;background:var(--wn);z-index:2}',
-      '.axa .pjb{position:absolute;top:.35em;height:1.35em;border-radius:6px;background:rgba(255,255,255,.12);display:flex;overflow:hidden}',
+      '.axa .pjb{position:absolute;top:50%;transform:translateY(-50%);height:1.25em;border-radius:6px;background:rgba(255,255,255,.12);display:flex;overflow:hidden}',
       '.axa .pjb.aberta{-webkit-mask-image:linear-gradient(90deg,#000 80%,transparent);mask-image:linear-gradient(90deg,#000 80%,transparent)}',
       '.axa .pjb.atrasada{box-shadow:inset 0 0 0 2px var(--dg)}',
       '.axa .pjb i{display:block;height:100%}.axa .pjb i.ok{background:var(--ok)}.axa .pjb i.va{background:var(--in)}',
-      '.axa .pjb .pct{position:absolute;left:.5em;top:50%;transform:translateY(-50%);font-family:var(--font-mono);font-size:.8em;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.6)}',
-      '.axa .pjl .dts,.axa .pjl .dtf{position:absolute;top:2.05em;font-size:.72em;color:var(--tx3);white-space:nowrap;font-family:var(--font-mono)}',
-      '.axa .pjl .dtf{transform:translateX(-100%)}',
+      '.axa .pjl .dt{position:absolute;top:50%;font-size:.78em;color:var(--tx2);white-space:nowrap;font-family:var(--font-mono);z-index:3}',
+      '.axa .pjl .dt-dir{transform:translate(.7em,-50%)}',
+      '.axa .pjl .dt-esq{transform:translate(calc(-100% - .7em),-50%)}',
+      '.axa .pjl .dt-den{transform:translate(.6em,-50%);color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.8)}',
+      '.axa .pjl .pctx{flex-shrink:0;font-family:var(--font-mono);font-size:.85em;font-weight:700}',
       '.axa .tv .tc-ok.sit,.axa .tv .tc-dg.sit,.axa .tv .tc-wn.sit{background:rgba(255,255,255,.03)}',
       '.axa .tv-mp{position:absolute;right:0;top:calc(100% + 6px);z-index:30;background:var(--sf);border:1px solid var(--bd2);border-radius:12px;padding:10px;width:min(440px,90vw);max-height:60vh;overflow:auto;box-shadow:0 20px 50px rgba(0,0,0,.45);font-size:13px}',
       '.axa .tv-mp label{display:flex;align-items:center;gap:8px;padding:6px 6px;border-radius:8px;cursor:pointer}',
@@ -583,7 +602,7 @@
   }
 
   function blocoProjetos(x) {
-    var linhas = x.projetos.concat(x.semProjeto ? [x.semProjeto] : []);
+    var linhas = x.projetosTabela ? x.projetosTabela.slice() : x.projetos.concat(x.semProjeto ? [x.semProjeto] : []);
     return '<section class="tv-pn tv-pj"><h2>Conclusão dos projetos foco na sprint</h2>' +
       (linhas.length ? '<table class="tv-tb"><thead><tr><th>Projeto</th><th class="num">Entregues</th><th class="num">Faltam</th><th>% entregue</th><th class="num"></th></tr></thead><tbody>' +
         linhas.slice(0, est.tbLim || 8).map(function (g) {
@@ -647,13 +666,20 @@
       var ini = a.inicio || (f ? f.de : hoje), fimB = a.fim || jn.ate;
       var left = pc(ini), width = Math.max(1.5, pc(fimB) - left);
       var semFim = !a.fim;
-      var fimTxt = a.fim ? (a.fonte === 'estimada' ? 'fim estimado ' : a.fonte === 'concluido' ? 'concluído em ' : 'fim ') + H.dm(a.fim) : 'sem data final';
+      /* UM ROTULO SO DE DATAS, onde houver espaco (sem sobrepor a barra curta,
+         a linha de hoje nem outro rotulo): a direita do fim; se nao cabe, a
+         esquerda do inicio; se a barra ocupa a linha, dentro dela. */
+      var datas = (a.inicio ? H.dm(a.inicio) : '?') + ' → ' + (a.fim ? H.dm(a.fim) : 'sem data final') +
+        (a.fim && a.fonte === 'estimada' ? ' (estimado)' : a.fonte === 'concluido' ? ' (concluído)' : '');
+      var fimPc = Math.min(100, left + width);
+      var lado = 100 - fimPc >= 24 ? 'dir' : left >= 24 ? 'esq' : 'den';
+      var rotDatas = '<span class="dt dt-' + lado + (a.situacao === 'atrasado' ? ' tc-dg' : '') + '" style="' +
+        'left:' + (lado === 'dir' ? fimPc : left) + '%">' + esc(datas) + '</span>';
       var barra = '<div class="pjb' + (semFim ? ' aberta' : '') + (a.situacao === 'atrasado' ? ' atrasada' : '') + '" style="left:' + left + '%;width:' + width + '%">' +
-        '<i class="ok" style="width:' + a.pct + '%"></i><i class="va" style="width:' + a.pctVal + '%"></i>' +
-        '<b class="pct">' + a.pct + '%</b></div>';
+        '<i class="ok" style="width:' + a.pct + '%"></i><i class="va" style="width:' + a.pctVal + '%"></i></div>';
       return '<div class="pjl">' +
         '<div class="inf"><div class="l1"><span class="nm">' + esc(g.codigo ? g.codigo + ' · ' : '') + esc(g.nome) + '</span>' +
-          '<span class="sit tc-' + sit[1] + '">' + esc(sit[0]) + '</span></div>' +
+          '<span class="sit tc-' + sit[1] + '">' + esc(sit[0]) + '</span><span class="pctx ' + (a.pct >= 80 ? 'tc-ok' : a.pct >= 50 ? 'tc-wn' : 'tc-tx3') + '">' + a.pct + '% concluído</span></div>' +
           '<div class="l2"><span>' + a.total + ' demandas</span><span class="sep">·</span><span class="tc-ok">' + a.concluidas + ' concluídas</span>' +
             (a.validacao ? '<span class="sep">·</span><span class="tc-in">' + a.validacao + ' em validação</span>' : '') +
             (a.andamento ? '<span class="sep">·</span><span class="tc-ac">' + a.andamento + ' em andamento</span>' : '') +
@@ -668,9 +694,7 @@
             return '<div class="l3" title="' + esc(tit) + '"><span class="tc-tx3">Na sprint · ' + g.total + ' task' + (g.total === 1 ? '' : 's') + ' ·</span> ' +
               ps.map(function (x) { return '<b>' + esc(x.nome) + '</b>'; }).join(', ') + '</div>';
           })() + '</div>' +
-        '<div class="tr" style="--sp-de:' + spDe + '%;--sp-ate:' + spAte + '%"><span class="hj" style="left:' + hojePc + '%"></span>' + barra +
-          '<span class="dts" style="left:' + left + '%">' + (a.inicio ? 'início ' + H.dm(a.inicio) : '') + '</span>' +
-          '<span class="dtf' + (a.situacao === 'atrasado' ? ' tc-dg' : '') + '" style="left:' + Math.min(100, left + width) + '%">' + fimTxt + '</span></div>' +
+        '<div class="tr" style="--sp-de:' + spDe + '%;--sp-ate:' + spAte + '%"><span class="hj" style="left:' + hojePc + '%"></span>' + barra + rotDatas + '</div>' +
         '</div>';
     }).join('');
     return '<section class="tv-pn tv-gt">' + titulo + '<div class="pjls">' + eixoProjetos(jn) + corpo + '</div></section>';
@@ -706,7 +730,10 @@
     if (chaveCorte !== est.chaveCorte) { est.chaveCorte = chaveCorte; est.corte = 0; est.tbLim = 0; }
     var o = { SP: S, CAP: raiz.CAPACIDADE, etapa: H.colunaDe, efetiva: efetiva, hoje: H.hoje(), trilha: pref.trilha };
     var x = dadosDaTv(D, r, o);
-    var sel = escolhidos(x.projetos, pref.projetos);
+    // A sequencia e a selecao da tabela vem do perfil (TV gerenciada); no painel pessoal, automatico.
+    if (pref.ordem && pref.ordem.length) x.projetos = ordenaProjetos(x.projetos, pref.ordem);
+    if (pref.tabela && pref.tabela.length) { x.projetosTabela = ordenaProjetos(x.projetos, pref.ordem, pref.tabela); x.semProjetoNaTabela = false; }
+    var sel = ordenaProjetos(escolhidos(x.projetos, pref.projetos), pref.ordem);
     var f = x.faixa;
     var nomeTr = !pref.trilha ? 'Tecnologia' : pref.trilha === 'tecnologia' ? 'Desenvolvimento' : ((S.TRILHAS.filter(function (t) { return t.k === pref.trilha; })[0] || {}).nome || pref.trilha);
     var sit = S.situacaoDaSprint(D, r);

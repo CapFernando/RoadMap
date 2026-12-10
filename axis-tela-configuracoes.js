@@ -1782,6 +1782,12 @@
       '.axa .tvc-hd .dir{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}',
       '.axa .tvc-cp{display:grid;grid-template-columns:repeat(2,minmax(0,220px));gap:10px}',
       '.axa .tvc-cp label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--tx3)}',
+      '.axa .tvc-ord{display:flex;flex-direction:column;border:1px solid var(--bd2);border-radius:10px;overflow:hidden}',
+      '.axa .tvo{display:grid;grid-template-columns:76px minmax(0,1fr) 72px 60px 60px;align-items:center;gap:8px;padding:6px 10px;border-top:1px solid var(--bd);font-size:13px}',
+      '.axa .tvo:first-child{border-top:0}.axa .tvo-cab{font-size:11px;color:var(--tx3);text-transform:uppercase;letter-spacing:.05em;background:var(--sf2)}',
+      '.axa .tvo .mv{display:flex;gap:4px}.axa .tvo .mv .btns{min-width:30px;height:28px;padding:0;justify-content:center}',
+      '.axa .tvo .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.axa .tvo .n{font-family:var(--font-mono);color:var(--tx3)}',
+      '.axa .tvo label{display:flex;justify-content:center}.axa .tvo label.off{opacity:.4}',
       '.axa .tvc-pj{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:4px 12px}',
       '.axa .tvc-pj label{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;font-size:13px;cursor:pointer}',
       '.axa .tvc-pj label:hover{background:var(--sf2)}.axa .tvc-pj label.off{opacity:.45;cursor:not-allowed}',
@@ -1817,15 +1823,31 @@
         '<label>Time<select class="in" data-tv-campo="trilha"' + dis + '>' + times.map(function (t) { return opt(t[0], t[1], pf.trilha); }).join('') + '</select></label>' +
 
       '</div>' +
-      '<div><div class="row" style="justify-content:space-between;margin-bottom:4px"><b style="font-size:13px">Projetos no Gantt</b>' +
-        '<span class="note" data-tv-conta>' + nMarc + ' de ' + T.MAX_PROJETOS + (nMarc ? '' : ' — sem marcar, a TV mostra os 4 com mais demandas na sprint') + '</span></div>' +
-        (x.projetos.length ? '<div class="tvc-pj">' + x.projetos.map(function (g) {
-          var on = !!marc[g.id], off = !on && cheio;
-          return '<label class="' + (off ? 'off' : '') + '"><input type="checkbox" data-tv-proj="' + esc(g.id) + '"' + (on ? ' checked' : '') + (off || !edita ? ' disabled' : '') + '>' +
-            '<span>' + esc(g.codigo ? g.codigo + ' · ' : '') + esc(g.nome) + '</span><span class="n" title="demandas na sprint">' + g.total + '</span></label>';
-        }).join('') + '</div>' : '<span class="note">Nenhum projeto com demanda na sprint atual deste time.</span>') +
-        (foraDaSprint ? '<span class="note">' + foraDaSprint + ' projeto(s) marcado(s) sem demanda nesta sprint: ficam guardados e voltam a aparecer quando tiverem.</span>' : '') +
-      '</div>' +
+      /* OS PROJETOS EM SEQUENCIA (pedido de 10/12): a ordem vale para a tabela
+         "Conclusao dos projetos foco" e para o Gantt; cada um entra ou nao na
+         tabela (nenhum marcado = automatico) e no Gantt (ate 4). */
+      (function () {
+        var tab = {};
+        (pf.tabela || []).forEach(function (id) { tab[id] = true; });
+        var nTab = x.projetos.filter(function (g) { return tab[g.id]; }).length;
+        var ordem = T.ordenaProjetos(x.projetos, pf.ordem);
+        return '<div><div class="row" style="justify-content:space-between;margin-bottom:6px;flex-wrap:wrap;gap:6px"><b style="font-size:13px">Projetos — ordem, tabela e Gantt</b>' +
+          '<span class="note" data-tv-conta>Gantt: ' + nMarc + ' de ' + T.MAX_PROJETOS + (nMarc ? '' : ' (sem marcar: os 4 com mais demandas)') +
+          ' · Tabela: ' + (nTab ? nTab + ' projeto(s)' : 'automática (todos da sprint)') + '</span></div>' +
+          (ordem.length ? '<div class="tvc-ord"><div class="tvo tvo-cab"><span></span><span>Projeto</span><span>Na sprint</span><span>Tabela</span><span>Gantt</span></div>' +
+            ordem.map(function (g, i) {
+              var on = !!marc[g.id], off = !on && cheio;
+              return '<div class="tvo" data-tv-ord="' + esc(g.id) + '">' +
+                '<span class="mv">' + (edita ? '<button type="button" class="btns" data-tv-mover="cima" title="Subir"' + (i ? '' : ' disabled') + '>↑</button>' +
+                  '<button type="button" class="btns" data-tv-mover="baixo" title="Descer"' + (i < ordem.length - 1 ? '' : ' disabled') + '>↓</button>' : '') + '</span>' +
+                '<span class="nm">' + esc(g.codigo ? g.codigo + ' · ' : '') + esc(g.nome) + '</span>' +
+                '<span class="n">' + g.total + '</span>' +
+                '<label><input type="checkbox" data-tv-tab="' + esc(g.id) + '"' + (tab[g.id] ? ' checked' : '') + dis + '></label>' +
+                '<label class="' + (off ? 'off' : '') + '"><input type="checkbox" data-tv-proj="' + esc(g.id) + '"' + (on ? ' checked' : '') + (off || !edita ? ' disabled' : '') + '></label></div>';
+            }).join('') + '</div>' : '<span class="note">Nenhum projeto com demanda na sprint atual deste time.</span>') +
+          (foraDaSprint ? '<span class="note">' + foraDaSprint + ' projeto(s) marcado(s) sem demanda nesta sprint: ficam guardados e voltam a aparecer quando tiverem.</span>' : '') +
+          '</div>';
+      })() +
       '<div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:10px"><span class="tvc-st">' +
         (pf.atualizado_em ? '<span>Alterada em ' + esc(tvQuando(pf.atualizado_em)) + (pf.por ? ' por ' + esc(pf.por) : '') + '</span>' : '<span>Ainda com a configuração padrão</span>') +
         (pf.forcar_em ? '<span>Última atualização forçada em ' + esc(tvQuando(pf.forcar_em)) + (pf.forcado_por ? ' por ' + esc(pf.forcado_por) : '') + '</span>' : '') +
@@ -1851,7 +1873,9 @@
     if (!c) return null;
     var campo = function (k) { var i = c.querySelector('[data-tv-campo="' + k + '"]'); return i ? i.value : ''; };
     return { id: c.getAttribute('data-tv-id'), nome: campo('nome'), trilha: campo('trilha'), formato: campo('formato'),
-             projetos: [].map.call(c.querySelectorAll('[data-tv-proj]:checked'), function (i) { return i.getAttribute('data-tv-proj'); }) };
+             projetos: [].map.call(c.querySelectorAll('[data-tv-proj]:checked'), function (i) { return i.getAttribute('data-tv-proj'); }),
+             tabela: [].map.call(c.querySelectorAll('[data-tv-tab]:checked'), function (i) { return i.getAttribute('data-tv-tab'); }),
+             ordem: [].map.call(c.querySelectorAll('[data-tv-ord]'), function (r) { return r.getAttribute('data-tv-ord'); }) };
   }
   function quemTv() { var e = raiz.AXIS_APP.APP.eu; return (e && (e.nome || e.login)) || 'admin'; }
   function gravaTvs(fn, msg) {
@@ -1870,6 +1894,10 @@
     var naSprint = r && S ? T.dadosDaTv(D, r, { SP: S, CAP: raiz.CAPACIDADE, etapa: H.colunaDe, efetiva: tvEfetiva, hoje: H.hoje(), trilha: x.trilha }).projetos.map(function (g) { return g.id; }) : [];
     var guardados = antes.filter(function (id) { return naSprint.indexOf(id) < 0; });
     x.projetos = x.projetos.concat(guardados.filter(function (id) { return x.projetos.indexOf(id) < 0; })).slice(0, T.MAX_PROJETOS);
+    var pf0 = T.perfilDaTv(D, x.id);
+    var fora = function (id) { return naSprint.indexOf(id) < 0; };
+    x.tabela = (x.tabela || []).concat((pf0.tabela || []).filter(fora));
+    x.ordem = (x.ordem || []).concat((pf0.ordem || []).filter(function (id) { return fora(id) && (x.ordem || []).indexOf(id) < 0; }));
     return x;
   }
 
@@ -2052,6 +2080,22 @@
           if (vw) vw.innerHTML = secCatalogo(ctx);
           return;
         }
+        var mv = e.target.closest('[data-tv-mover]');
+        if (mv) {
+          var row = mv.closest('[data-tv-ord]'), box = row && row.parentNode;
+          if (row && box) {
+            if (mv.getAttribute('data-tv-mover') === 'cima' && row.previousElementSibling && !row.previousElementSibling.classList.contains('tvo-cab')) box.insertBefore(row, row.previousElementSibling);
+            else if (mv.getAttribute('data-tv-mover') === 'baixo' && row.nextElementSibling) box.insertBefore(row.nextElementSibling, row);
+            var rows = box.querySelectorAll('[data-tv-ord]');
+            [].forEach.call(rows, function (r, k) {
+              var up = r.querySelector('[data-tv-mover="cima"]'), dn = r.querySelector('[data-tv-mover="baixo"]');
+              if (up) up.disabled = k === 0; if (dn) dn.disabled = k === rows.length - 1;
+            });
+            var ct = row.closest('[data-tv-id]').querySelector('[data-cfg-acao="tv-salvar"]');
+            if (ct) ct.textContent = 'Salvar (ordem alterada)';
+          }
+          return;
+        }
         var sf = e.target.closest('[data-cfg-sol-f]');
         if (sf) { solEst.filtro = sf.getAttribute('data-cfg-sol-f'); var vw2 = el.querySelector('.cfg > .view'); if (vw2) vw2.innerHTML = secSolicitantes(ctx); return; }
         var f = e.target.closest('[data-cfg-pes-f]');
@@ -2089,7 +2133,14 @@
           var nTv = cTv.querySelectorAll('[data-tv-proj]:checked').length;
           [].forEach.call(cTv.querySelectorAll('[data-tv-proj]'), function (i) { var off = !i.checked && nTv >= maxTv; i.disabled = off; i.parentNode.classList.toggle('off', off); });
           var ct = cTv.querySelector('[data-tv-conta]');
-          if (ct) ct.textContent = nTv + ' de ' + maxTv + (nTv ? '' : ' — sem marcar, a TV mostra os 4 com mais demandas na sprint');
+          var nTb = cTv.querySelectorAll('[data-tv-tab]:checked').length;
+          if (ct) ct.textContent = 'Gantt: ' + nTv + ' de ' + maxTv + (nTv ? '' : ' (sem marcar: os 4 com mais demandas)') + ' · Tabela: ' + (nTb ? nTb + ' projeto(s)' : 'automática (todos da sprint)');
+          return;
+        }
+        if (e.target.hasAttribute && e.target.hasAttribute('data-tv-tab')) {
+          var cTb = e.target.closest('[data-tv-id]'), ctb = cTb.querySelector('[data-tv-conta]');
+          var nG = cTb.querySelectorAll('[data-tv-proj]:checked').length, nT = cTb.querySelectorAll('[data-tv-tab]:checked').length;
+          if (ctb) ctb.textContent = 'Gantt: ' + nG + ' de 4' + (nG ? '' : ' (sem marcar: os 4 com mais demandas)') + ' · Tabela: ' + (nT ? nT + ' projeto(s)' : 'automática (todos da sprint)');
           return;
         }
         if (e.target.id === 'cfg-sol-csv') { var arq = e.target.files && e.target.files[0]; e.target.value = ''; if (arq) importarSolicitantes(arq); return; }

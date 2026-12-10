@@ -31650,6 +31650,12 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(fz.ok && fz.n === 2 && TV.perfisDaTv({ tvs: fz.lista }).every((t) => t.forcar_em === '2026-12-10T11:00:00Z'), 'forcar em todas: marca a TV principal e as cadastradas');
     ok(TV.deveRecarregar('', { forcar_em: '2026-12-10T11:00:00Z' }) && !TV.deveRecarregar('2026-12-10T11:00:00Z', { forcar_em: '2026-12-10T11:00:00Z' }) && !TV.deveRecarregar(null, { forcar_em: 'x' }),
        'a TV recarrega so quando a marca muda depois de aberta');
+    // Ordem e tabela escolhidas no painel (10/12): a sequencia vale para a tabela e o Gantt; tabela vazia = automatica.
+    const gs = [{ id: 'a', total: 9 }, { id: 'b', total: 8 }, { id: 'c', total: 7 }, { id: 'd', total: 6 }];
+    ok(TV.ordenaProjetos(gs, ['c', 'a']).map((g) => g.id).join('') === 'cabd' && TV.ordenaProjetos(gs, ['c', 'a'], ['a', 'd']).map((g) => g.id).join('') === 'ad' &&
+       TV.ordenaProjetos(gs, []).map((g) => g.id).join('') === 'abcd', 'ordem do painel: os da sequencia primeiro, o resto depois pelo tamanho; a tabela recorta pelos marcados');
+    const so = TV.salvarPerfilTv([], { nome: 'TV X', trilha: '', formato: 'projetos', projetos: ['a'], tabela: ['c', 'a', 'c'], ordem: ['c', 'a', 'b'] }, 'Ana', '2026-12-10T12:00:00Z');
+    ok(so.ok && so.perfil.tabela.join() === 'c,a' && so.perfil.ordem.join() === 'c,a,b', 'o perfil guarda a tabela e a ordem, sem repetir', JSON.stringify(so.perfil));
     ok(!TV.excluirPerfilTv(fz.lista, 'padrao').ok && TV.excluirPerfilTv(fz.lista, 'tv-da-sala').lista.length === 1, 'a TV principal nao se exclui; as outras sim');
     const TVT2 = fs.readFileSync('axis-tela-tv.js', 'utf8'), CFG2 = fs.readFileSync('axis-tela-configuracoes.js', 'utf8');
     ok(/var pf = perfilDaTv\(ctx\.D, idDaRota\(ctx\)\);/.test(TVT2) && /deveRecarregar\(_forcarVisto\[pf\.id\], pf\)/.test(TVT2) &&
