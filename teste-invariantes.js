@@ -31579,6 +31579,11 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const x2 = TV.dadosDaTv(D2, R, { SP: SPt, CAP: CAPt, etapa, efetiva, hoje: HOJE_TV, trilha: '' });
     ok(x.valPO === 1 && x.valArea === 0 && x.concluidas === 1 && x.valPO + x.valArea === x.emValidacao,
        'entregues separados: concluidas, validacao PM/PO e validacao da area', JSON.stringify({ c: x.concluidas, po: x.valPO, area: x.valArea }));
+    ok(JSON.stringify(x.abertosPorEtapa) === JSON.stringify([{ k: 'em_andamento', n: 3 }]) && x.abertosPorEtapa.reduce((t, g) => t + g.n, 0) === x.faltam,
+       'faltam por etapa: as em aberto separadas por etapa, somando o total', JSON.stringify(x.abertosPorEtapa));
+    const tb = TV.trechosBurn([10, 9, 4, 3], 5);   // ideal: 10, 7.5, 5, 2.5, 0
+    ok(tb.pontos.map((p) => p.cor).join() === 'ok,dg,ok,dg' && tb.trechos.length === 5 && tb.trechos[1].cor === 'dg' && tb.trechos[2].cor === 'ok',
+       'burndown: acima do ideal e vermelho, no ideal ou abaixo e verde, e o trecho que cruza o ideal e cortado no cruzamento', JSON.stringify(tb.trechos.map((t) => [t.a, t.b, t.cor])));
     ok(x2.total === 7 && x2.faltam === 4 && x2.entregues === 3 && x2.inicioAberto === 6,
        'pela flag: a que voltou da validacao da sprint anterior conta como aberta, a concluida que chegou entregue conta como entregue (e sai do inicio do burndown), a negada fica fora',
        JSON.stringify({ t: x2.total, f: x2.faltam, e: x2.entregues, ini: x2.inicioAberto }));

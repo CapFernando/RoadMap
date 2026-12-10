@@ -144,6 +144,16 @@
       concluidas: itEnt.filter(function (m) { return o.etapa(m) === 'concluido'; }).length,
       emValidacao: itEnt.filter(function (m) { var e = o.etapa(m); return e === 'validacao' || e === 'validacao_area'; }).length,
       valArea: itEnt.filter(function (m) { return o.etapa(m) === 'validacao_area'; }).length,
+      // As em aberto por etapa, da mais perto da entrega para a mais longe.
+      abertosPorEtapa: (function () {
+        var ORDEM = ['em_andamento', 'planejado', 'planning', 'levantar_req', 'backlog'];
+        var c = {};
+        itAbe.forEach(function (m) { var e = o.etapa(m); c[e] = (c[e] || 0) + 1; });
+        return Object.keys(c).sort(function (a, b) {
+          var ia = ORDEM.indexOf(a), ib = ORDEM.indexOf(b);
+          return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || c[b] - c[a];
+        }).map(function (k) { return { k: k, n: c[k] }; });
+      })(),
       valPO: itEnt.filter(function (m) { return o.etapa(m) === 'validacao'; }).length,
       pausadas: itEnt.filter(function (m) { var e = o.etapa(m); return e !== 'concluido' && e !== 'validacao' && e !== 'validacao_area'; }).length,
       diasCorridos: corridos, nPessoas: Object.keys(porNome).length,
@@ -225,7 +235,31 @@
     });
   }
 
-  var api = { dadosDaTv: dadosDaTv, escolhidos: escolhidos, janela: janela, barra: barra, corDe: corDe, datasGantt: datasGantt, MAX_PROJETOS: MAX_PROJETOS };
+  /* O BURNDOWN CONTRA O IDEAL. `serie` = tasks em aberto no inicio e no fim de
+     cada dia; `n` = pontos ate o fim da sprint (inicio + dias uteis). O ideal
+     vai do inicio ate zero no ultimo dia. Cada trecho sai VERMELHO quando o
+     real esta acima do ideal (mais em aberto que o esperado: atras do ritmo) e
+     VERDE no ideal ou abaixo; quando a linha cruza o ideal no meio do dia, o
+     trecho e cortado no cruzamento. Devolve os trechos (em indice de ponto,
+     com o real e o ideal nas duas pontas) e o estado de cada ponto. */
+  function trechosBurn(serie, n) {
+    var ini = serie.length ? serie[0] : 0;
+    var ideal = function (i) { return n > 1 ? ini * (1 - i / (n - 1)) : 0; };
+    var trechos = [], pontos = serie.map(function (v, i) { var d = v - ideal(i); return { v: v, ideal: ideal(i), dif: d, cor: d > 0.0001 ? 'dg' : 'ok' }; });
+    for (var i = 0; i + 1 < serie.length; i++) {
+      var da = pontos[i].dif, db = pontos[i + 1].dif;
+      if ((da > 0 && db < 0) || (da < 0 && db > 0)) {
+        var t = da / (da - db), xm = i + t, vm = serie[i] + (serie[i + 1] - serie[i]) * t;
+        trechos.push({ a: i, ra: serie[i], ia: ideal(i), b: xm, rb: vm, ib: vm, cor: da > 0 ? 'dg' : 'ok' });
+        trechos.push({ a: xm, ra: vm, ia: vm, b: i + 1, rb: serie[i + 1], ib: ideal(i + 1), cor: db > 0 ? 'dg' : 'ok' });
+      } else {
+        trechos.push({ a: i, ra: serie[i], ia: ideal(i), b: i + 1, rb: serie[i + 1], ib: ideal(i + 1), cor: (da > 0.0001 || db > 0.0001) ? 'dg' : 'ok' });
+      }
+    }
+    return { trechos: trechos, pontos: pontos };
+  }
+
+  var api = { dadosDaTv: dadosDaTv, trechosBurn: trechosBurn, escolhidos: escolhidos, janela: janela, barra: barra, corDe: corDe, datasGantt: datasGantt, MAX_PROJETOS: MAX_PROJETOS };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
   raiz.AXIS_TV = api;
   if (!AX) return;
@@ -284,7 +318,7 @@
       '.axa .tv-hd .ctl{display:flex;align-items:center;gap:8px;min-width:180px;justify-content:flex-end;flex-wrap:wrap;position:relative}',
       '.axa .tv-hd .ctl .note{font-size:.85em}',
       '.axa .tv-hd select,.axa .tv-hd .btns{height:2.4em;font-size:.9em}',
-      '.axa .tv-k{grid-area:k;display:grid;grid-template-columns:.85fr 1.25fr 1fr 1.25fr;gap:inherit}',
+      '.axa .tv-k{grid-area:k;display:grid;grid-template-columns:.7fr 1.35fr 1.2fr 1.15fr;gap:inherit}',
       '.axa .tv-pn{background:rgba(var(--sf-rgb),.72);border:1px solid var(--bd);border-radius:14px;padding:.9em 1.1em;min-width:0;min-height:0;display:flex;flex-direction:column;gap:.6em;overflow:hidden}',
       '.axa .tv-pn>h2{margin:0;font-size:1em;font-weight:700;color:var(--tx2);display:flex;align-items:center;gap:8px;justify-content:space-between}',
       '.axa .tv-pn>h2 .note{font-weight:500;font-size:.85em}',
@@ -301,7 +335,7 @@
       '.axa .tv-kpi .ml{font-size:.7em;color:var(--tx3);white-space:nowrap}',
       '.axa .tv-kpi .mv{font-family:var(--font-mono);font-weight:700;font-size:1em;color:var(--tx2);white-space:nowrap}',
       '.axa .tv-kpi .mv small{font-family:var(--font-ui);font-weight:500;font-size:.6em;color:var(--tx3)}',
-      '.axa .tv .tc-tx3{color:var(--tx3)}.axa .tv .tc-pu{color:var(--pu-t)}',
+      '.axa .tv .tc-tx3{color:var(--tx3)}.axa .tv .tc-pu{color:var(--pu-t)}.axa .tv .tc-tl{color:var(--tl-t)}',
       // Cores com prefixo: `.in` e `.ok` ja sao classes do app (o .in e o campo de formulario).
       '.axa .tv .tc-ok{color:var(--ok-t)}.axa .tv .tc-wn{color:var(--wn-t)}.axa .tv .tc-dg{color:var(--dg-t)}.axa .tv .tc-in{color:var(--in-t)}.axa .tv .tc-ac{color:var(--ac-t)}',
       '.axa .tv-bd{grid-area:bd}.axa .tv-pj{grid-area:pj}.axa .tv-tm{grid-area:tm}.axa .tv-gt{grid-area:gt}',
@@ -398,7 +432,15 @@
       '<i style="width:' + pct(x.valPO) + '%;background:var(--in)" title="Validação PM/PO"></i>' +
       '<i style="width:' + pct(x.valArea) + '%;background:var(--pu)" title="Validação da área"></i>' +
       '<i style="width:' + pct(x.pausadas) + '%;background:var(--tx4)" title="Pausadas"></i></div>';
-    var bFal = '<div class="kb"><i style="width:' + pct(x.noPrazo) + '%;background:var(--wn)"></i><i style="width:' + pct(x.atrasadas) + '%;background:var(--dg)"></i></div>';
+    /* Faltam, por etapa (pedido de 10/12): a barra e os numeros dizem onde estao
+       as em aberto — em andamento, planejado, backlog... As atrasadas sao um
+       recorte delas, em vermelho. */
+    var ETP = { em_andamento: ['Em andamento', 'var(--ac)', 'tc-ac'], planejado: ['Planejado', 'var(--in)', 'tc-in'], planning: ['Planning', 'var(--tl)', 'tc-tl'],
+                levantar_req: ['Aprov. de requisitos', 'var(--pu)', 'tc-pu'], backlog: ['Backlog', 'var(--tx4)', 'tc-tx3'] };
+    var etp = function (k) { return ETP[k] || [((H.ETAPA_POR_ID && H.ETAPA_POR_ID[k]) || {}).rotulo || k, 'var(--tx4)', 'tc-tx3']; };
+    var bFal = '<div class="kb">' + (x.abertosPorEtapa || []).map(function (g) {
+      return '<i style="width:' + pct(g.n) + '%;background:' + etp(g.k)[1] + '" title="' + esc(etp(g.k)[0]) + ': ' + g.n + '"></i>';
+    }).join('') + '</div>';
     var bSp = '<div class="kb"><i style="width:' + x.pctTotal + '%;background:' + corPct(x.pctParcial) + '"></i><b class="meta" style="left:' + x.ritmo + '%" title="Meta de hoje: ' + x.ritmo + '%"></b></div>';
     return '<div class="tv-k">' +
       cartao('Tasks na sprint', x.total, 'tasks', '', '<div class="kb"><i style="width:' + (x.dias.length ? x.diasCorridos / x.dias.length * 100 : 0) + '%;background:var(--tx4)"></i></div>',
@@ -407,7 +449,8 @@
         [['Concluídas', x.concluidas, 'tc-ok'], ['Validação PM/PO', x.valPO, 'tc-in'], ['Validação da área', x.valArea, 'tc-pu']]
           .concat(x.pausadas ? [['Pausadas', x.pausadas, 'tc-tx3']] : [], [['Fora da sprint', x.fora, 'tc-tx3']])) +
       cartao('Faltam', x.faltam, 'em aberto', 'tc-wn', bFal,
-        [['No prazo', x.noPrazo, 'tc-wn'], ['Atrasadas', x.atrasadas, x.atrasadas ? 'tc-dg' : 'tc-tx3']]) +
+        (x.abertosPorEtapa || []).map(function (g) { return [etp(g.k)[0], g.n, etp(g.k)[2]]; })
+          .concat([['Atrasadas', x.atrasadas, x.atrasadas ? 'tc-dg' : 'tc-tx3']])) +
       cartao('Sprint entregue', x.pctTotal + '%', 'do total', corPctT(x.pctParcial), bSp,
         [['Contra a meta de hoje', x.pctParcial + '%', corPctT(x.pctParcial)], ['Meta hoje', x.meta + ' <small>(' + x.ritmo + '%)</small>'],
          ['Faltam para a meta', x.faltamMeta, x.faltamMeta ? 'tc-dg' : 'tc-ok']]) +
@@ -429,26 +472,38 @@
       return '<text x="' + X(i + 1) + '" y="240" text-anchor="middle">' + dsem[H.data(d).getDay()] + ' ' + d.slice(8, 10) + '/' + d.slice(5, 7) + '</text>';
     }).join('');
     var serie = [{ v: x.inicioAberto != null ? x.inicioAberto : x.total, rot: 'início' }].concat(x.burn.map(function (b) { return { v: b.aberto, rot: H.dm(b.d) }; }));
-    var area = 'M' + X(0) + ' ' + Y(0) + serie.map(function (s, i) { return ' L' + X(i) + ' ' + Y(s.v); }).join('') + ' L' + X(serie.length - 1) + ' ' + Y(0) + ' Z';
-    var linha = serie.map(function (s, i) { return (i ? 'L' : 'M') + X(i) + ' ' + Y(s.v); }).join(' ');
-    var pts = serie.map(function (s, i) {
-      return '<circle cx="' + X(i) + '" cy="' + Y(s.v) + '" r="4"></circle><text x="' + X(i) + '" y="' + (Y(s.v) - 9) + '" text-anchor="middle" style="fill:var(--tx);font-weight:700">' + s.v + '</text>';
+    var tb = trechosBurn(serie.map(function (s) { return s.v; }), n);
+    var COR = { dg: 'var(--dg)', ok: 'var(--ok)' }, FUNDO = { dg: 'rgba(var(--dg-rgb),.30)', ok: 'rgba(var(--ok-rgb),.26)' };
+    // A faixa entre o real e o ideal: o tamanho do atraso (ou da folga), na cor dele.
+    var faixas = tb.trechos.map(function (t) {
+      return '<path d="M' + X(t.a) + ' ' + Y(t.ra) + ' L' + X(t.b) + ' ' + Y(t.rb) + ' L' + X(t.b) + ' ' + Y(t.ib) + ' L' + X(t.a) + ' ' + Y(t.ia) + ' Z" style="fill:' + FUNDO[t.cor] + ';stroke:none"></path>';
+    }).join('');
+    var linhas = tb.trechos.map(function (t) {
+      return '<path d="M' + X(t.a) + ' ' + Y(t.ra) + ' L' + X(t.b) + ' ' + Y(t.rb) + '" style="stroke:' + COR[t.cor] + ';stroke-width:3;fill:none;stroke-linecap:round"></path>';
+    }).join('');
+    var pts = tb.pontos.map(function (pt, i) {
+      return '<circle cx="' + X(i) + '" cy="' + Y(pt.v) + '" r="4.5" style="fill:' + COR[pt.cor] + '"><title>' + esc(serie[i].rot) + ': ' + pt.v + ' em aberto · ideal ' + Math.round(pt.ideal) + '</title></circle>' +
+        '<text x="' + X(i) + '" y="' + (Y(pt.v) - 9) + '" text-anchor="middle" style="fill:var(--tx);font-weight:700">' + pt.v + '</text>';
     }).join('');
     var idealFim = X(n - 1);
-    var hojeTxt = '';
+    var ult = tb.pontos[tb.pontos.length - 1];
+    var dif = ult ? Math.round(ult.dif) : 0;
+    // O quanto o ultimo dia esta do ideal, ao lado do ultimo ponto.
+    var hojeTxt = ult && tb.pontos.length > 1 ? '<text x="' + (X(tb.pontos.length - 1) + 10) + '" y="' + (Y(ult.v) + 4) + '" style="fill:' + (dif > 0 ? 'var(--dg-t)' : 'var(--ok-t)') + ';font-family:var(--font-mono);font-size:12px;font-weight:700">' +
+      (dif > 0 ? '+' + dif : dif < 0 ? '−' + (-dif) : '=') + ' vs. ideal</text>' : '';
     return '<svg viewBox="0 0 ' + W + ' ' + Hh + '" preserveAspectRatio="none" role="img" aria-label="Tasks em aberto por dia: ' +
       esc(serie.map(function (s) { return s.rot + ' ' + s.v; }).join(', ')) + '">' +
       '<path d="' + grade + '" style="stroke:var(--bd);stroke-width:1;fill:none"></path>' +
       '<g style="fill:var(--tx4);font-family:var(--font-mono);font-size:11px">' + rot + '</g>' +
-      '<path d="' + area + '" style="fill:rgba(var(--ok-rgb),.28);stroke:none"></path>' +
+      faixas +
       '<path d="M' + X(0) + ' ' + Y(serie[0].v) + ' L' + idealFim + ' ' + Y(0) + '" style="stroke:var(--tx2);stroke-width:2;stroke-dasharray:7 6;fill:none"></path>' +
-      '<path d="' + linha + '" style="stroke:var(--ok);stroke-width:3;fill:none;stroke-linejoin:round"></path>' +
-      '<g style="fill:var(--ok-t);font-family:var(--font-mono);font-size:12px">' + pts + '</g>' + hojeTxt +
+      linhas +
+      '<g style="font-family:var(--font-mono);font-size:12px">' + pts + '</g>' + hojeTxt +
       '<g style="fill:var(--tx3);font-family:var(--font-ui);font-size:11px">' + eixo + '</g></svg>';
   }
 
   function blocoBurn(x) {
-    return '<section class="tv-pn tv-bd"><h2>Burndown da sprint <span class="note">tasks em aberto · <span style="color:var(--ok-t)">■</span> real · ┄ ideal</span></h2>' +
+    return '<section class="tv-pn tv-bd"><h2>Burndown da sprint <span class="note">tasks em aberto · <span style="color:var(--ok-t)">■</span> no ritmo · <span style="color:var(--dg-t)">■</span> atrás do ritmo · ┄ ideal</span></h2>' +
       (x.dias.length ? svgBurn(x) : H.vazio('chart', 'Sem dias úteis nesta sprint', '')) + '</section>';
   }
 
