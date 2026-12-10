@@ -675,6 +675,18 @@
     // Concluida fora do planejamento, pela opcao "Concluir sem sprint" da validacao.
     if (col === 'concluido' && m.concluido_sem_sprint === true) c.push(H.chip(H.ico('alert') + ' sem sprint', 'wn', 'Concluída sem sprint: tratada fora do planejamento (sem aviso ao produto ou falta de organização).'));
     if (window.SPRINTPO && SPRINTPO.ehPrioritariaDaSprint(m)) c.push(H.chip(H.ico('zap') + ' prioritária', 'ac'));
+    /* ONDE A DEMANDA CONTA (10/12/2026): a sprint conta cada entrega na sprint
+       da primeira ida para validacao, e o filtro do quadro le a sprint do PO.
+       Quando as duas diferem, o card diz onde ele conta — senao o numero da
+       Sprint e o do quadro filtrado nao batem e ninguem sabe por que. */
+    if (window.SPRINTPO && SPRINTPO.ondeConta) {
+      var oc = SPRINTPO.ondeConta(AX.APP.D, m, H.colunaDe);
+      if (oc) c.push(H.chip(H.ico('alert') + ' conta na ' + SPRINTPO.rotuloCurto(oc.sprint), 'wn',
+        'Foi para validação em ' + H.dm(oc.dia) + ': a entrega conta na ' + oc.sprint + ', não na ' + SPRINTPO.doPO(m) + ' do quadro.'));
+    }
+    var ffp = m.fechado_fora_do_prazo;
+    if (ffp && typeof ffp === 'object' && ffp.sprint) c.push(H.chip('fora do prazo da ' + (window.SPRINTPO ? SPRINTPO.rotuloCurto(ffp.sprint) : ffp.sprint), 'in',
+      'Item da ' + ffp.sprint + ' que entrou depois do fechamento: a conclusão fica fora da contagem do fechamento.'));
     /* O SPIKE DIZ QUANTAS ASSINATURAS TEM (`renderKanban`, admin.html): sem a
        lista de quem aprova, nao inventa numero. */
     if (m.spike) {

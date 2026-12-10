@@ -2542,6 +2542,93 @@ function fechadasNoServidor(servidor) {
     .map(s => String(s.rotulo || '')).filter(Boolean));
 }
 
+/* ═══ A SPRINT DE QUEM JA ENTREGOU E A DA ENTREGA (10/12/2026) ═════════════
+ *
+ * "Existe uma discrepancia entre os dados da Sprint com o filtro do quadro pela
+ * sprint e pessoas." A sprint conta cada entrega uma vez, na sprint da PRIMEIRA
+ * ida para validacao (sprint.js, situacaoNaSprint). O filtro do Kanban le a
+ * sprint do PO. Os dois divergiam quando alguem punha a sprint ATUAL numa
+ * demanda que ja tinha ido para validacao na anterior — 18 casos na S2-12,
+ * quase todos carimbados ao concluir.
+ *
+ * A REGRA: demanda em validacao (area ou PM/PO) ou concluida que recebe uma
+ * sprint POSTERIOR a da sua entrega fica na sprint da entrega. O numero nao
+ * muda (a sprint ja contava por ali); o que muda e que o quadro passa a mostrar
+ * a demanda onde ela conta. A mesma regra roda no sprint.js (repassar), para a
+ * tela mostrar o certo antes de gravar.
+ *
+ * SPRINT FECHADA: a entrada na sprint da entrega e liberada mesmo fechada,
+ * porque o numero apresentado nao muda — a demanda ja contava la. Ela entra
+ * com o registro `fechado_fora_do_prazo` ("item da sprint X, fechado fora do
+ * prazo, fica fora da contagem do fechamento"): a conclusao depois do
+ * fechamento nao soma fechada nem pontos na sprint fechada (sprint.js,
+ * situacaoNaSprint). Sair de fechada continua proibido. */
+const ETAPAS_JA_ENTREGUES = ['validacao_area', 'validacao', 'concluido'];
+function chaveSprintW(r) { r = String(r || ''); return r.slice(6, 10) + r.slice(3, 5) + r.slice(1, 2); }
+function diaUtilAteW(d, fer) {
+  const dt = new Date(d + 'T12:00:00Z');
+  for (let i = 0; i < 10; i++) {
+    const s = dt.toISOString().slice(0, 10), dow = dt.getUTCDay();
+    if (dow !== 0 && dow !== 6 && !(fer && fer[s])) return s;
+    dt.setUTCDate(dt.getUTCDate() - 1);
+  }
+  return d;
+}
+/** A sprint em que a entrega conta, se a demanda ja saiu da mao do dev. "" se nao. */
+function sprintDaEntregaW(m, fer) {
+  if (!m || !ETAPAS_JA_ENTREGUES.includes(String(m.status_planejamento || ''))) return '';
+  const lf = m.lancado_fora_do_prazo;
+  if (lf && typeof lf === 'object' && String(lf.sprint || '').trim()) return '';   // registro explicito vale
+  let d = String(m.primeira_validacao_em || '').slice(0, 10);
+  if (!d) {
+    const a = String(m.validacao_area_em || '').slice(0, 10), e = String(m.entregue_em || '').slice(0, 10);
+    d = a && e ? (a < e ? a : e) : (a || e);
+  }
+  if (!d || d < '2026-11-01') return '';   // antes da regra de entrega (REGRA_ENTREGA_DESDE)
+  return sprintDaDataW(diaUtilAteW(d, fer), fer);
+}
+/** Prende na sprint da entrega a demanda ja entregue que recebeu sprint posterior.
+ *  Devolve [{ codigo, pedida, sprint }] para a tela dizer o que fez. */
+function ancoraSprintNaEntrega(recebido, servidor) {
+  if (!recebido || !Array.isArray(recebido.melhorias)) return [];
+  const fer = feriadosSetW(servidor || recebido);
+  const fechadas = fechadasNoServidor(servidor);
+  const antes = new Map();
+  for (const v of (servidor && servidor.melhorias) || []) if (v && v.id) antes.set(v.id, v);
+  const fora = [];
+  for (const m of recebido.melhorias) {
+    if (!m || !m.id) continue;
+    const velha = antes.get(m.id);
+    const orig = velha ? String(velha.sprint_po || '') : '', nova = String(m.sprint_po || '');
+    if (!nova || nova === orig) continue;
+    const ent = sprintDaEntregaW(m, fer);
+    if (!ent || chaveSprintW(nova) <= chaveSprintW(ent)) continue;
+    if (ent === orig) {
+      // Ja estava na sprint da entrega: o pedido vira nada.
+      m.sprint_po = orig; m.sprint_po_em = velha.sprint_po_em || ''; m.sprint_po_por = velha.sprint_po_por || '';
+      m.sprint_po_historico = velha.sprint_po_historico || [];
+    } else {
+      const h = Array.isArray(m.sprint_po_historico) ? m.sprint_po_historico.slice() : [];
+      const ult = h.length ? h[h.length - 1] : null;
+      const nota = { sprint: ent, pedida: nova, motivo: fechadas.has(ent) ? 'Já entregue: fechada fora do prazo da ' + ent : 'Já entregue: fica na sprint da ida para validação' };
+      if (ult && String(ult.sprint || '') === nova) h[h.length - 1] = Object.assign({}, ult, nota);
+      else h.push(Object.assign({ em: hojeBR(), por: m.sprint_po_por || '' }, nota));
+      m.sprint_po = ent; m.sprint_po_historico = h;
+      if (fechadas.has(ent)) {
+        m.fechado_fora_do_prazo = { sprint: ent, em: hojeBR(), por: m.sprint_po_por || '', pedida: nova };
+      }
+    }
+    if (velha && velha.entrega_usuario) m.entrega_usuario = velha.entrega_usuario;   // a data ao usuario nao anda por isso
+    fora.push({ codigo: m.codigo || m.id, pedida: nova, sprint: ent, fora_do_prazo: fechadas.has(ent) });
+  }
+  // O REGISTRO NAO SE APAGA: quem o grava e o servidor, ao ancorar; um envio que o omita (tela antiga) recebe de volta.
+  for (const m of recebido.melhorias) {
+    const velha = m && m.id ? antes.get(m.id) : null;
+    if (velha && velha.fechado_fora_do_prazo && typeof velha.fechado_fora_do_prazo === 'object') m.fechado_fora_do_prazo = velha.fechado_fora_do_prazo;
+  }
+  return fora;
+}
+
 function mexeuEmSprintFechada(recebido, servidor) {
   if (!recebido || !Array.isArray(recebido.melhorias)) return [];
   const fechadas = fechadasNoServidor(servidor);
@@ -2549,12 +2636,15 @@ function mexeuEmSprintFechada(recebido, servidor) {
   const antes = new Map();
   for (const m of (servidor && servidor.melhorias) || []) if (m && m.id) antes.set(m.id, m);
   const presos = [];
+  const ferF = feriadosSetW(servidor);
   for (const m of recebido.melhorias) {
     if (!m || !m.id) continue;
     const velha = antes.get(m.id);
     const orig = velha ? String(velha.sprint_po || '') : '';
     const nova = String(m.sprint_po || '');
     if (orig === nova) continue;
+    // A SPRINT DA ENTREGA entra mesmo fechada: a demanda ja contava la (ancoraSprintNaEntrega).
+    if (fechadas.has(nova) && !fechadas.has(orig) && sprintDaEntregaW(m, ferF) === nova) continue;
     // OS DOIS LADOS: entrar numa fechada, e sair de uma fechada. Conferir so o
     // destino deixaria a demanda ESCAPAR, e o numero mudaria por subtracao.
     if (fechadas.has(nova)) {
@@ -10359,6 +10449,8 @@ async function rotear(request, env, _histFila) {
          PARA O PM/PO. As outras protegem o planejamento de quem executa; esta
          protege o numero ja apresentado de quem planeja, inclusive dele mesmo.
          Antes de qualquer normalizacao, porque e uma recusa e nao um conserto. */
+      // A demanda ja entregue fica na sprint da entrega (ancoraSprintNaEntrega); so depois a trava da fechada confere.
+      const sprintsAncoradas = ancoraSprintNaEntrega(data, antesPub);
       const emFechada = mexeuEmSprintFechada(data, antesPub);
       if (emFechada.length) {
         return json({ error: 'sprint_fechada',
@@ -10451,7 +10543,7 @@ async function rotear(request, env, _histFila) {
       // `espelhos_descartados` vai na resposta para o descarte nao ser silencioso:
       // se uma tela voltar a mandar espelho, aparece aqui em vez de virar um dado
       // que ninguem sabe explicar de onde veio.
-      return json({ ok: true, codigos: codigosMel, codigos_projeto: codigosPrj,
+      return json({ ok: true, codigos: codigosMel, codigos_projeto: codigosPrj, sprints_ancoradas: sprintsAncoradas,
                     sem_dev: semDev, sem_projeto: soltas,
                     comite_revertidas: comiteRevPub,
                     // so o dono da sprint repassa e cria fora do backlog (`ehDonoDaSprint`)
