@@ -1809,7 +1809,7 @@
         (pf.id === 'padrao' ? '<span class="chip tl">principal</span>' : '') +
         '<span class="dir">' +
           '<button type="button" class="btn" data-cfg-acao="tv-link">' + ico('clipboard') + ' Copiar link</button>' +
-          '<a class="btn" href="#tv' + (pf.id === 'padrao' ? '' : '/' + encodeURIComponent(pf.id)) + '" target="_blank" rel="noopener">' + ico('external') + ' Abrir</a>' +
+          '<a class="btn" href="#tv/' + encodeURIComponent(pf.id) + '" target="_blank" rel="noopener" title="Prévia: exatamente o que esta TV mostra">' + ico('external') + ' Abrir</a>' +
           (edita ? '<button type="button" class="btn" data-cfg-acao="tv-forcar" title="A TV recarrega a página em até 30 segundos">' + ico('refresh') + ' Forçar atualização</button>' : '') +
           (edita && pf.id !== 'padrao' ? '<button type="button" class="btn perigo" data-cfg-acao="tv-excluir">' + ico('trash') + '</button>' : '') +
         '</span></div>' +

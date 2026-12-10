@@ -31623,10 +31623,18 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        'a TV recarrega so quando a marca muda depois de aberta');
     ok(!TV.excluirPerfilTv(fz.lista, 'padrao').ok && TV.excluirPerfilTv(fz.lista, 'tv-da-sala').lista.length === 1, 'a TV principal nao se exclui; as outras sim');
     const TVT2 = fs.readFileSync('axis-tela-tv.js', 'utf8'), CFG2 = fs.readFileSync('axis-tela-configuracoes.js', 'utf8');
-    ok(!/localStorage/.test(TVT2) && /var pf = perfilDaTv\(ctx\.D, idDaRota\(ctx\)\);/.test(TVT2) && /deveRecarregar\(_forcarVisto\[pf\.id\], pf\)/.test(TVT2),
-       'a TV le o perfil da base pela rota (nada no navegador) e recarrega com a marca de forcar');
+    ok(/var pf = perfilDaTv\(ctx\.D, idDaRota\(ctx\)\);/.test(TVT2) && /deveRecarregar\(_forcarVisto\[pf\.id\], pf\)/.test(TVT2) &&
+       (TVT2.match(/localStorage/g) || []).length === 2 && /function lerPessoal\(\)/.test(TVT2),
+       'a TV gerenciada le o perfil da base pela rota e recarrega com a marca de forcar; o navegador so guarda o painel pessoal');
     ok(/id: 'tv', rotulo: 'TV da sprint', real: true/.test(CFG2) && /aba === 'tv' \? secTv\(ctx\)/.test(CFG2) && /r\.raiz = \{ tvs: r\.lista \};/.test(CFG2),
        'Configuracoes tem o painel TV da sprint, que grava a chave tvs da base');
+    // Dois modos: TV gerenciada (link/id, perfil da base) e painel pessoal (#tv logado e a aba Sprint dos Paineis, escolhas no navegador).
+    const PNT = fs.readFileSync('axis-tela-paineis.js', 'utf8');
+    ok(/function ehPessoal\(ctx\) \{ return !!ctx\.embutido \|\| \(!!AX\.APP\.token && !AX\.APP\.visao && !idDaRota\(ctx\)\); \}/.test(TVT2) &&
+       /var CHAVE_PESSOAL = 'axis\.tv\.pessoal';/.test(TVT2) && /if \(!pf\.pessoal\) \{/.test(TVT2),
+       'modo pessoal: #tv logado sem id (e a aba embutida) guarda as escolhas no navegador; so a TV gerenciada obedece ao perfil e ao forcar');
+    ok(/\{ id: 'sprint', rotulo: 'Sprint', href: '#paineis\/sprint' \}/.test(PNT) && /if \(ctx\.aba === 'sprint'\) return raiz\.AXIS_TV_PAINEL/.test(PNT),
+       'Paineis tem a aba Sprint, com o painel da sprint no modo pessoal');
     const APPt = fs.readFileSync('axis-app.js', 'utf8'), AXH2 = fs.readFileSync('axis.html', 'utf8');
     ok(/function abreNaVisao\(id\) \{ return id === 'planejamento' \|\| !!\(APP\.telas\[id\] && APP\.telas\[id\]\.visao\); \}/.test(APPt) && /if \(t && t\.cheia\) \{/.test(APPt),
        'o app desenha a tela cheia e abre no link sem login as telas que declaram visao');

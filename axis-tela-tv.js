@@ -346,16 +346,32 @@
   // ═══ PREFERENCIAS DA TV (no navegador) ═══════════════════════════════════
   /* `corte`: teto de linhas por projeto que o ajuste descobriu medindo a tela
      (ver `cabe`); zera quando a janela muda de tamanho ou o formato troca. */
-  var est = { corte: 0, usado: 0, tbLim: 0 };
+  var est = { corte: 0, usado: 0, tbLim: 0, menuProj: false };
 
-  /* A rota manda (#tv/unico/EP-008,EP-009); sem ela, o que a TV guardou. */
-  /* A TV OBEDECE AO SISTEMA: o perfil vem da base (Configuracoes › TV da
-     sprint), pelo id da rota (#tv/<id>; sem id, a TV principal). Nada fica
-     escolhido no navegador da TV. */
+  /* DOIS MODOS (10/12/2026):
+     - TV GERENCIADA: pelo link sem login (#tv ou #tv/<id>) ou por #tv/<id>
+       logado. Obedece ao perfil da base (Configuracoes › TV da sprint), que so
+       o admin mexe, e recarrega quando o sistema forca.
+     - PAINEL PESSOAL: #tv logado, sem id (Sprints › Modo TV). Cada pessoa
+       escolhe time, formato e projetos na propria tela, e a escolha fica no
+       navegador dela. */
+  var CHAVE_PESSOAL = 'axis.tv.pessoal';
+  function lerPessoal() { try { var v = JSON.parse(localStorage.getItem(CHAVE_PESSOAL) || 'null'); return v && typeof v === 'object' ? v : {}; } catch (_) { return {}; } }
+  function gravaPessoal(v) { try { localStorage.setItem(CHAVE_PESSOAL, JSON.stringify(v)); } catch (_) {} }
   function idDaRota(ctx) { return txt(String(ctx.param || '').split('/')[0]); }
+  function ehPessoal(ctx) { return !!ctx.embutido || (!!AX.APP.token && !AX.APP.visao && !idDaRota(ctx)); }
+  /* Onde a tela esta aberta: a TV (#tv) ou a aba Sprint dos Paineis (embutida). */
+  function naTela() { var r = AX.APP.rota || {}; return r.tela === 'tv' || (r.tela === 'paineis' && r.aba === 'sprint'); }
   function preferencias(ctx) {
+    if (ehPessoal(ctx)) {
+      var v = lerPessoal();
+      return { pessoal: true, id: '', nome: 'Meu painel',
+               formato: FORMATOS_TV.indexOf(v.formato) >= 0 ? v.formato : 'por-projeto',
+               projetos: Array.isArray(v.projetos) ? v.projetos.slice(0, MAX_PROJETOS) : [],
+               trilha: TRILHAS_TV.indexOf(v.trilha) >= 0 ? v.trilha : '' };
+    }
     var pf = perfilDaTv(ctx.D, idDaRota(ctx));
-    return { id: pf.id, nome: pf.nome, formato: pf.formato, projetos: pf.projetos, trilha: pf.trilha, forcar_em: pf.forcar_em };
+    return { pessoal: false, id: pf.id, nome: pf.nome, formato: pf.formato, projetos: pf.projetos, trilha: pf.trilha, forcar_em: pf.forcar_em };
   }
 
   // ═══ CSS ═════════════════════════════════════════════════════════════════
@@ -459,6 +475,13 @@
       '.axa .gt-mais{font-size:.78em;color:var(--tx4);padding-left:.2em}',
       '.axa .gt-leg{display:flex;gap:1em;font-size:.8em;color:var(--tx3);flex-wrap:wrap}',
       '.axa .gt-leg i{display:inline-block;width:.9em;height:.6em;border-radius:2px;margin-right:.35em;vertical-align:.05em}',
+      '.axa .tv-mp{position:absolute;right:0;top:calc(100% + 6px);z-index:30;background:var(--sf);border:1px solid var(--bd2);border-radius:12px;padding:10px;width:min(440px,90vw);max-height:60vh;overflow:auto;box-shadow:0 20px 50px rgba(0,0,0,.45);font-size:13px}',
+      '.axa .tv-mp label{display:flex;align-items:center;gap:8px;padding:6px 6px;border-radius:8px;cursor:pointer}',
+      '.axa .tv-mp label:hover{background:var(--sf2)}.axa .tv-mp label.off{opacity:.45;cursor:not-allowed}',
+      '.axa .tv-mp .n{margin-left:auto;font-family:var(--font-mono);color:var(--tx3)}',
+      // Embutida nos Paineis: cabe abaixo do topo e das abas do sistema.
+      '.axa .tv.tv-emb{height:max(780px,calc(100vh - 176px));font-size:clamp(11px,.7vw,15px)}',
+      '.axa .tv.tv-emb .tv-hd .tt{font-size:1.6em;text-align:left}.axa .tv.tv-emb .tv-lg{display:none}',
       // Telas menores que uma TV: rola em vez de espremer.
       '@media (max-width: 1100px){.axa .tv{height:auto;grid-template-columns:minmax(0,1fr);grid-template-rows:none;grid-template-areas:"hd" "k" "bd" "pj" "tm" "gt"}' +
         '.axa .tv-k{grid-template-columns:repeat(2,minmax(0,1fr))}.axa .tv-gt .grade.g4,.axa .tv-gt .grade.g2{grid-template-columns:1fr;grid-template-rows:none}.axa .tv-tm .cols{grid-template-columns:1fr}}'
@@ -713,6 +736,23 @@
     return '<section class="tv-pn tv-gt">' + titulo + h + '</section>';
   }
 
+  // ── Escolha dos projetos do painel pessoal (ate 4) ──
+  function menuProjetos(x, sel) {
+    var marc = {};
+    sel.forEach(function (g) { marc[g.id] = true; });
+    var cheio = sel.length >= MAX_PROJETOS;
+    return '<div class="tv-mp" role="dialog" aria-label="Projetos visíveis no Gantt">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b>Projetos no Gantt (até ' + MAX_PROJETOS + ')</b>' +
+      '<button type="button" class="btns" data-tv="mp-fechar">Fechar</button></div>' +
+      x.projetos.map(function (g) {
+        var on = !!marc[g.id], off = !on && cheio;
+        return '<label class="' + (off ? 'off' : '') + '"><input type="checkbox" data-tv-proj="' + esc(g.id) + '"' + (on ? ' checked' : '') + (off ? ' disabled' : '') + '>' +
+          '<span>' + esc(g.codigo ? g.codigo + ' · ' : '') + esc(g.nome) + '</span><span class="n">' + g.total + '</span></label>';
+      }).join('') +
+      '<div style="display:flex;justify-content:space-between;margin-top:6px"><button type="button" class="btns" data-tv="mp-auto">Os 4 com mais demandas</button>' +
+      '<span class="note" style="align-self:center">' + sel.length + ' de ' + MAX_PROJETOS + '</span></div></div>';
+  }
+
   // ═══ A TELA ══════════════════════════════════════════════════════════════
   function montar(ctx) {
     css();
@@ -720,6 +760,10 @@
     var r = H.sprintAtual();
     if (!S || !r) return '<div class="tv">' + H.vazio('refresh', 'Sem sprint atual', 'Não há sprint no calendário para hoje.') + '</div>';
     var pref = preferencias(ctx);
+    /* O corte de linhas que o ajuste descobriu vale para ESTA tela: trocar de
+       modo (TV x aba dos Paineis), de formato ou de tamanho comeca de novo. */
+    var chaveCorte = (ctx.embutido ? 'e' : 't') + '|' + pref.formato + '|' + (window.innerHeight || 0) + '|' + (pref.projetos || []).join(',');
+    if (chaveCorte !== est.chaveCorte) { est.chaveCorte = chaveCorte; est.corte = 0; est.tbLim = 0; }
     var o = { SP: S, CAP: raiz.CAPACIDADE, etapa: H.colunaDe, efetiva: efetiva, hoje: H.hoje(), trilha: pref.trilha };
     var x = dadosDaTv(D, r, o);
     var sel = escolhidos(x.projetos, pref.projetos);
@@ -732,15 +776,24 @@
     var hd = '<div class="tv-hd"><span class="tv-lg"><img src="axis/marca/axis-logo-branco-crop.png" alt="AXIS"></span>' +
       '<div class="tt">' + esc(nomeTr) + ' · Sprint ' + esc(S.rotuloCurto(r)) +
       '<small>' + esc(pref.nome) + ' · ' + (f ? esc(H.dm(f.de) + ' a ' + H.dm(f.ate)) : '') + ' · ' + esc(sit === 'em_curso' ? 'em curso' : sit === 'fechada' ? 'fechada' : 'montando') +
-      ' · dados de ' + hhmm + ' · atualiza sozinho a cada 30 s</small></div>' +
+      ' · dados de ' + hhmm + ' · atualiza sozinho a cada 30 s' + (pref.pessoal ? ' · suas escolhas ficam neste navegador' : '') + '</small></div>' +
       '<div class="ctl">' +
+      (pref.pessoal ? '<select data-tv="trilha" aria-label="Time">' + [['', 'Todos'], ['tecnologia', 'Desenvolvimento'], ['dados_bi', 'Dados/BI'], ['sales_ops', 'Sales Ops']].map(function (t) {
+          return '<option value="' + t[0] + '"' + (t[0] === pref.trilha ? ' selected' : '') + '>' + t[1] + '</option>';
+        }).join('') + '</select>' +
+        '<select data-tv="formato" aria-label="Formato do Gantt">' + FORMATOS.map(function (t) {
+          return '<option value="' + t.k + '"' + (t.k === pref.formato ? ' selected' : '') + '>' + t.rot + '</option>';
+        }).join('') + '</select>' +
+        '<button type="button" class="btns" data-tv="mp" aria-expanded="' + !!est.menuProj + '">' + H.ico('layers') + ' Projetos (' + sel.length + '/' + MAX_PROJETOS + ')</button>' : '') +
       '<button type="button" class="btns" data-tv="atualizar" title="Ler os dados de novo agora">' + H.ico('refresh') + ' Atualizar</button>' +
-      '<button type="button" class="btns" data-tv="cheia" title="Tela cheia">' + H.ico('present') + '</button>' +
-      (logado && AX.APP.papel === 'admin' ? '<a class="btns" href="#configuracoes/tv" title="Configurar as TVs (time, formato, projetos)">' + H.ico('wrench') + ' Configurar</a>' : '') +
-      (logado ? '<a class="btns" href="#sprints/atual" title="Sair da TV">' + H.ico('x') + '</a>' : '') + '</div></div>';
+      (ctx.embutido ? '' : '<button type="button" class="btns" data-tv="cheia" title="Tela cheia">' + H.ico('present') + '</button>') +
+      (logado && !pref.pessoal && AX.APP.papel === 'admin' ? '<a class="btns" href="#configuracoes/tv" title="Configurar as TVs (time, formato, projetos)">' + H.ico('wrench') + ' Configurar</a>' : '') +
+      (ctx.embutido ? '<a class="btns" href="#tv" title="O mesmo painel em tela cheia, para apresentar">' + H.ico('present') + ' Modo TV</a>'
+        : logado ? '<a class="btns" href="#sprints/atual" title="Sair da TV">' + H.ico('x') + '</a>' : '') +
+      (pref.pessoal && est.menuProj ? menuProjetos(x, sel) : '') + '</div></div>';
     // Linhas de Gantt que cabem: o bloco do Gantt tem ~42% da altura e cada linha ~24 px.
     var linhas = Math.max(8, Math.floor((window.innerHeight || 1080) * 0.46 / 26));
-    return '<div class="tv">' + hd + cartoes(x) + blocoBurn(x) + blocoProjetos(x) + blocoTime(x) +
+    return '<div class="tv' + (ctx.embutido ? ' tv-emb' : '') + '">' + hd + cartoes(x) + blocoBurn(x) + blocoProjetos(x) + blocoTime(x) +
       blocoGantt(x, sel, pref.formato, { hoje: o.hoje, efetiva: efetiva, etapa: H.colunaDe, linhas: linhas }) + '</div>';
   }
 
@@ -773,8 +826,9 @@
   function ligaRelogio() {
     clearInterval(_relogio);
     _relogio = setInterval(function () {
-      if (!(AX.APP.rota && AX.APP.rota.tela === 'tv')) { clearInterval(_relogio); _relogio = 0; return; }
+      if (!naTela()) { clearInterval(_relogio); _relogio = 0; return; }
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (document.querySelector('.tv-mp')) return;   // menu de projetos aberto: nao fecha na mao de quem escolhe
       AX.desenhar(true);
     }, REDESENHO_MS);
   }
@@ -787,19 +841,41 @@
       raiz.__tvRedim = true;
       raiz.addEventListener('resize', function () {
         clearTimeout(_redim);
-        _redim = setTimeout(function () { est.corte = 0; est.tbLim = 0; if (AX.APP.rota && AX.APP.rota.tela === 'tv') AX.desenhar(true); }, 300);
+        _redim = setTimeout(function () { est.corte = 0; est.tbLim = 0; if (naTela()) AX.desenhar(true); }, 300);
       });
     }
     /* FORCAR ATUALIZACAO (Configuracoes › TV da sprint): a TV guarda a marca
        `forcar_em` que viu ao abrir; marca nova = recarrega a pagina inteira. */
     var pf = preferencias(ctx);
-    if (!(pf.id in _forcarVisto)) _forcarVisto[pf.id] = txt(pf.forcar_em);
-    else if (deveRecarregar(_forcarVisto[pf.id], pf)) { try { location.reload(); } catch (_) {} return; }
+    if (!pf.pessoal) {
+      if (!(pf.id in _forcarVisto)) _forcarVisto[pf.id] = txt(pf.forcar_em);
+      else if (deveRecarregar(_forcarVisto[pf.id], pf)) { try { location.reload(); } catch (_) {} return; }
+    }
+    // Painel pessoal: as escolhas da barra vao para o navegador de quem usa.
+    var muda = function (k, v) { var p = lerPessoal(); p[k] = v; gravaPessoal(p); est.corte = 0; redesenha(); };
+    el.onchange = function (e) {
+      var t = e.target;
+      if (!preferencias(ctx).pessoal) return;
+      if (t.getAttribute('data-tv') === 'trilha') { muda('trilha', t.value); return; }
+      if (t.getAttribute('data-tv') === 'formato') { muda('formato', t.value); return; }
+      var pid = t.getAttribute('data-tv-proj');
+      if (pid != null) {
+        var pr = preferencias(ctx);
+        var x = dadosDaTv(ctx.D, H.sprintAtual(), { SP: SP(), CAP: raiz.CAPACIDADE, etapa: H.colunaDe, efetiva: efetiva, hoje: H.hoje(), trilha: pr.trilha });
+        var atuais = escolhidos(x.projetos, pr.projetos).map(function (g) { return g.id; });
+        if (t.checked) { if (atuais.indexOf(pid) < 0 && atuais.length < MAX_PROJETOS) atuais.push(pid); }
+        else atuais = atuais.filter(function (k) { return k !== pid; });
+        muda('projetos', atuais);
+      }
+    };
     el.onclick = function (e) {
       var b = e.target.closest('[data-tv]');
       if (!b || b.tagName === 'SELECT') return;
       var a = b.getAttribute('data-tv');
-      if (a === 'atualizar') {
+      if (a === 'mp') { est.menuProj = !est.menuProj; redesenha(); }
+      else if (a === 'mp-fechar') { est.menuProj = false; redesenha(); }
+      else if (a === 'mp-auto') { muda('projetos', []); }
+      else if (a === 'atualizar') {
         if (b.disabled) return;
         b.disabled = true; b.innerHTML = H.ico('refresh') + ' Atualizando…';
         Promise.resolve(H.recarregar ? H.recarregar() : null)
@@ -814,6 +890,13 @@
       }
     };
   }
+
+  /* A ABA SPRINT DOS PAINEIS (Analises › Paineis): o mesmo painel, no modo
+     pessoal, dentro do sistema normal (com o menu). */
+  raiz.AXIS_TV_PAINEL = {
+    render: function (ctx) { return montar(Object.assign({}, ctx, { param: '', embutido: true })); },
+    depois: function (el, ctx) { ligar(el, Object.assign({}, ctx, { param: '', embutido: true })); }
+  };
 
   AX.tela({
     id: 'tv',
