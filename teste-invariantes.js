@@ -4246,6 +4246,26 @@ sec('Novembro: a ordem do quadro e a prioridade');
      'sem data nenhuma vai para o fim da faixa, e nao para o comeco');
   ok(!/entrega_usuario/.test(semComentario(lerTela('ordem-kanban.js'))),
      'o modulo da ordem nao le o campo direto — ele pergunta');
+
+  /* A PAUSADA VEM PRIMEIRO (09/12/2026): "mostrar primeiro as tasks pausadas e
+     logo abaixo as demais, para não entrar em esquecimento". Ela fica acima ate
+     da alta no prazo; dentro de cada grupo a escada de sempre continua. */
+  const p = (id, prio, usu, pausado_em, pedido) =>
+    Object.assign(d(id, prio, usu, usu, '2026-10-01'), { pausado_em },
+                  pedido ? { pausa_pedido: { em: '2026-12-01' } } : {});
+  const comPausa = [
+    p('alta-andando',  'alta',  '2026-12-05', ''),
+    p('baixa-pausada', 'baixa', '2026-12-30', '2026-12-02'),
+    p('pedido-pausa',  'alta',  '2026-12-10', '', true),
+    p('alta-pausada',  'alta',  '2026-12-20', '2026-12-03'),
+    p('media-andando', 'media', '2026-12-01', ''),
+  ];
+  const ordemPausa = KB.ordena(comPausa, EU.data).map(x => x.id);
+  ok(ordemPausa.join(' ') === 'alta-pausada baixa-pausada alta-andando pedido-pausa media-andando',
+     'pausadas no topo (entre elas, a escada), depois as demais; pedido de pausa nao conta',
+     ordemPausa.join(' '));
+  ok(KB.pausada({ pausado_em: '2026-12-02' }) && !KB.pausada({ pausado_em: '  ' }) && !KB.pausada({}),
+     'pausada e o pausado_em preenchido, a mesma regra de etapa-demanda.js');
 })();
 
 /* ═══ O HISTORICO COBRE O QUE O PO DECIDE ════════════════════════════════
