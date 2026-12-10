@@ -126,6 +126,10 @@
 
     return {
       rotulo: r, faixa: f, total: total, entregues: entregues, fora: foraLista.length,
+      concluidas: itEnt.filter(function (m) { return o.etapa(m) === 'concluido'; }).length,
+      emValidacao: itEnt.filter(function (m) { var e = o.etapa(m); return e === 'validacao' || e === 'validacao_area'; }).length,
+      pausadas: itEnt.filter(function (m) { var e = o.etapa(m); return e !== 'concluido' && e !== 'validacao' && e !== 'validacao_area'; }).length,
+      diasCorridos: corridos, nPessoas: Object.keys(porNome).length,
       faltam: total - entregues, atrasadas: atrasadas, noPrazo: total - entregues - atrasadas,
       pctTotal: total ? Math.round(entregues / total * 100) : 0,
       meta: meta, ritmo: corte, pctParcial: meta ? Math.min(100, Math.round(entregues / meta * 100)) : (total ? 100 : 0),
@@ -222,7 +226,9 @@
   // ═══ PREFERENCIAS DA TV (no navegador) ═══════════════════════════════════
   function lerLs(k, padrao) { try { var v = localStorage.getItem(k); return v == null ? padrao : JSON.parse(v); } catch (_) { return padrao; } }
   function gravaLs(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} }
-  var est = { menuProj: false };
+  /* `corte`: teto de linhas por projeto que o ajuste descobriu medindo a tela
+     (ver `cabe`); zera quando a janela muda de tamanho ou o formato troca. */
+  var est = { menuProj: false, corte: 0, usado: 0, tbLim: 0 };
 
   /* A rota manda (#tv/unico/EP-008,EP-009); sem ela, o que a TV guardou. */
   function preferencias(ctx) {
@@ -251,7 +257,7 @@
       // A .view do app e flex em coluna: ali a altura da grade nao conta como definida e as linhas fr ficam com 0.
       '.axa .app-cheia .view{display:block}',
       '.axa .tv{--tvf:clamp(11px,.78vw,17px);font-size:var(--tvf);display:grid;gap:clamp(8px,.7vw,14px);height:calc(100vh - 2*clamp(10px,1.1vw,22px));' +
-        'grid-template-columns:minmax(0,1.05fr) minmax(0,1fr) minmax(0,1.15fr);grid-template-rows:auto auto minmax(0,.9fr) minmax(0,1.25fr);' +
+        'grid-template-columns:minmax(0,1.2fr) minmax(0,1.1fr) minmax(0,.7fr);grid-template-rows:auto auto minmax(0,.9fr) minmax(0,1.25fr);' +
         'grid-template-areas:"hd hd hd" "k k k" "bd pj tm" "gt gt tm"}',
       '.axa .tv-hd{grid-area:hd;display:flex;align-items:center;gap:14px;flex-wrap:wrap;min-height:0;height:auto}',
       '.axa .tv-hd .tt{flex:1;text-align:center;font-family:Montserrat,var(--font-ui);font-weight:800;font-size:2.1em;letter-spacing:-.01em;color:var(--tx)}',
@@ -261,29 +267,38 @@
       '.axa .tv-hd .ctl{display:flex;align-items:center;gap:8px;min-width:180px;justify-content:flex-end;flex-wrap:wrap;position:relative}',
       '.axa .tv-hd .ctl .note{font-size:.85em}',
       '.axa .tv-hd select,.axa .tv-hd .btns{height:2.4em;font-size:.9em}',
-      '.axa .tv-k{grid-area:k;display:grid;grid-template-columns:.8fr 1.3fr 1.3fr 1.3fr;gap:inherit}',
+      '.axa .tv-k{grid-area:k;display:grid;grid-template-columns:.85fr 1.25fr 1fr 1.25fr;gap:inherit}',
       '.axa .tv-pn{background:rgba(var(--sf-rgb),.72);border:1px solid var(--bd);border-radius:14px;padding:.9em 1.1em;min-width:0;min-height:0;display:flex;flex-direction:column;gap:.6em;overflow:hidden}',
       '.axa .tv-pn>h2{margin:0;font-size:1em;font-weight:700;color:var(--tx2);display:flex;align-items:center;gap:8px;justify-content:space-between}',
       '.axa .tv-pn>h2 .note{font-weight:500;font-size:.85em}',
-      '.axa .tv-kpi .par{display:flex;align-items:baseline;justify-content:space-around;gap:12px;flex-wrap:wrap;flex:1}',
-      '.axa .tv-kpi .v{font-family:var(--font-mono);font-weight:700;font-size:3em;line-height:1;color:var(--tx)}',
-      '.axa .tv-kpi .v.sm{font-size:2.3em}',
-      '.axa .tv-kpi .l{font-size:1.25em;color:var(--tx2);margin-right:.35em}',
-      '.axa .tv-kpi .sub{font-size:.85em;color:var(--tx3);text-align:center}',
+      '.axa .tv-kpi{gap:.35em;padding:.7em 1em}',
+      '.axa .tv-kpi .kt{font-size:.8em;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--tx3)}',
+      '.axa .tv-kpi .kv{display:flex;align-items:baseline;gap:.4em}',
+      '.axa .tv-kpi .v{font-family:var(--font-mono);font-weight:700;font-size:2.45em;line-height:1;color:var(--tx)}',
+      '.axa .tv-kpi .u{font-size:1em;color:var(--tx3);font-weight:600}',
+      '.axa .tv-kpi .kb{position:relative;display:flex;height:.45em;border-radius:99px;background:var(--track);overflow:visible}',
+      '.axa .tv-kpi .kb i{display:block;height:100%}.axa .tv-kpi .kb i:first-child{border-radius:99px 0 0 99px}.axa .tv-kpi .kb i:last-of-type{border-radius:0 99px 99px 0}',
+      '.axa .tv-kpi .kb .meta{position:absolute;top:-.3em;bottom:-.3em;width:3px;margin-left:-1px;background:var(--tx);border-radius:2px}',
+      '.axa .tv-kpi .ks{display:flex;gap:1.6em;flex-wrap:wrap;margin-top:.1em}',
+      '.axa .tv-kpi .m{display:flex;flex-direction:column;gap:.1em;min-width:0}',
+      '.axa .tv-kpi .ml{font-size:.75em;color:var(--tx3);white-space:nowrap}',
+      '.axa .tv-kpi .mv{font-family:var(--font-mono);font-weight:700;font-size:1.15em;color:var(--tx2);white-space:nowrap}',
+      '.axa .tv-kpi .mv small{font-family:var(--font-ui);font-weight:500;font-size:.6em;color:var(--tx3)}',
+      '.axa .tv .tc-tx3{color:var(--tx3)}',
       // Cores com prefixo: `.in` e `.ok` ja sao classes do app (o .in e o campo de formulario).
       '.axa .tv .tc-ok{color:var(--ok-t)}.axa .tv .tc-wn{color:var(--wn-t)}.axa .tv .tc-dg{color:var(--dg-t)}.axa .tv .tc-in{color:var(--in-t)}.axa .tv .tc-ac{color:var(--ac-t)}',
       '.axa .tv-bd{grid-area:bd}.axa .tv-pj{grid-area:pj}.axa .tv-tm{grid-area:tm}.axa .tv-gt{grid-area:gt}',
       '.axa .tv-bd svg{flex:1;min-height:0;width:100%}',
       '.axa .tv-tb{width:100%;border-collapse:collapse;font-size:.95em}',
       '.axa .tv-tb th{font-weight:600;color:var(--tx3);text-align:left;padding:.35em .4em;border-bottom:1px solid var(--bd)}',
-      '.axa .tv-tb td{padding:.42em .4em;border-bottom:1px solid var(--bd3);white-space:nowrap}',
+      '.axa .tv-tb td{padding:.34em .4em;border-bottom:1px solid var(--bd3);white-space:nowrap}',
       '.axa .tv-tb td.nm{overflow:hidden;text-overflow:ellipsis;max-width:14em}',
       '.axa .tv-tb .num{text-align:right;font-family:var(--font-mono)}',
       '.axa .tv-br{height:.8em;border-radius:3px;background:var(--track);overflow:hidden;min-width:5em}',
       '.axa .tv-br i{display:block;height:100%;border-radius:3px}',
       '.axa .tv-tm .sec{font-weight:700;font-size:.95em;margin-top:.2em}',
-      '.axa .tv-tm .cols{display:grid;grid-template-columns:1fr 1fr;gap:.25em 1em}',
-      '.axa .tv-ps{display:grid;grid-template-columns:minmax(0,1fr) 4.5em 3.2em 2.7em;align-items:center;gap:.5em;padding:.32em .5em;border-radius:6px;font-size:.92em}',
+      '.axa .tv-tm .cols{display:grid;grid-template-columns:1fr;gap:.2em}',
+      '.axa .tv-ps{display:grid;grid-template-columns:minmax(0,1fr) 4em 3.2em 2.7em;align-items:center;gap:.5em;padding:.26em .5em;border-radius:6px;font-size:.92em}',
       '.axa .tv-ps.p-ok{background:rgba(var(--ok-rgb),.1);color:var(--tx)}.axa .tv-ps.p-ru{background:rgba(var(--dg-rgb),.09);color:var(--tx)}',
       '.axa .tv-ps .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}',
       '.axa .tv-ps .num{text-align:right;font-family:var(--font-mono);color:var(--tx3)}',
@@ -305,14 +320,26 @@
       '.axa .gt-eixo .tr{position:relative;height:1.3em;font-size:.75em;color:var(--tx4);font-family:var(--font-mono)}',
       '.axa .gt-eixo .tr span{position:absolute;transform:translateX(-50%);white-space:nowrap}',
       '.axa .gt-ln{font-size:.82em;min-height:1.55em}',
+      '.axa .gt-2l{min-height:2.7em;border-bottom:1px solid var(--bd3)}',
+      '.axa .gt-2l .rt{display:flex;flex-direction:column;gap:.1em;white-space:normal}',
+      '.axa .gt-2l .t1,.axa .gt-2l .t2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.axa .gt-2l .t1{color:var(--tx);font-weight:600}',
+      '.axa .gt-2l .t2{font-size:.88em;color:var(--tx3)}.axa .gt-2l .t2 b{color:var(--tx2);font-weight:600}',
+      '.axa .gt-lg{grid-template-columns:minmax(0,19em) 9.5em 15.5em 7.5em minmax(0,1fr) !important;border-bottom:1px solid var(--bd3);min-height:1.55em}',
+      '.axa .gt-lg>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.axa .gt-lg .rt{color:var(--tx);font-weight:600}.axa .gt-lg .dv{color:var(--tx2);font-weight:600}.axa .gt-lg .dt{color:var(--tx3);font-family:var(--font-mono);font-size:.92em}',
+      '.axa .gt-cab{font-size:.75em;color:var(--tx4);text-transform:uppercase;letter-spacing:.06em;border-bottom:1px solid var(--bd2)}',
+      '.axa .gt-cab .tr{position:relative;height:1.3em;background:none;font-family:var(--font-mono);text-transform:none;letter-spacing:0}',
+      '.axa .gt-cab .tr span{position:absolute;transform:translateX(-50%);white-space:nowrap}',
+      '.axa .gt-ln.pj.gt-lg>.rt{grid-column:1 / 5}',
       '.axa .gt-ln .rt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--tx2)}',
       '.axa .gt-ln .rt code{font-family:var(--font-mono);color:var(--tx3);margin-right:.4em}',
       '.axa .gt-ln.pj .rt{font-weight:800;color:var(--tx);font-size:1.05em}',
-      '.axa .gt-ln .tr{position:relative;height:1.15em;background:linear-gradient(90deg,transparent 0,transparent var(--sp-de),rgba(var(--ac-rgb),.07) var(--sp-de),rgba(var(--ac-rgb),.07) var(--sp-ate),transparent var(--sp-ate))}',
+      '.axa .gt-ln .tr{position:relative;height:1.05em;background:linear-gradient(90deg,transparent 0,transparent var(--sp-de),rgba(var(--ac-rgb),.07) var(--sp-de),rgba(var(--ac-rgb),.07) var(--sp-ate),transparent var(--sp-ate))}',
       '.axa .gt-ln .tr .hj{position:absolute;top:-.3em;bottom:-.3em;width:2px;background:var(--wn);opacity:.85}',
       '.axa .gt-ln .tr .b{position:absolute;top:.12em;bottom:.12em;border-radius:4px;min-width:4px}',
       '.axa .gt-ln .tr .b.b-ok{background:var(--ok)}.axa .gt-ln .tr .b.b-in{background:var(--in)}.axa .gt-ln .tr .b.b-ac{background:var(--ac)}.axa .gt-ln .tr .b.b-dg{background:var(--dg)}',
-      '.axa .gt-ln .tr .b.b-est{background:transparent !important;border:2px dashed currentColor;box-sizing:border-box}.axa .gt-ln .tr .b.b-est.b-ok{color:var(--ok)}.axa .gt-ln .tr .b.b-est.b-in{color:var(--in)}.axa .gt-ln .tr .b.b-est.b-ac{color:var(--ac)}.axa .gt-ln .tr .b.b-est.b-dg{color:var(--dg)}',
+      '.axa .gt-ln .tr .b.b-est{opacity:.38}',
       '.axa .gt-ln .tr .b.b-ci{border-top-left-radius:0;border-bottom-left-radius:0}.axa .gt-ln .tr .b.b-cf{border-top-right-radius:0;border-bottom-right-radius:0}',
       '.axa .gt-ln.pj .tr .b{top:.05em;bottom:.05em;background:rgba(var(--tx-rgb,200,210,230),.18);overflow:hidden}',
       '.axa .gt-ln.pj .tr .b i{display:block;height:100%;background:var(--ok)}',
@@ -336,17 +363,33 @@
   function corPct(p) { return p >= 80 ? 'var(--ok)' : p >= 50 ? 'var(--wn)' : 'var(--dg)'; }
   function corPctT(p) { return p >= 80 ? 'tc-ok' : p >= 50 ? 'tc-wn' : 'tc-dg'; }
 
+  /* OS CARTOES: rotulo em cima, um numero grande, uma barra e os numeros de
+     apoio embaixo (rotulo acima do valor) — na TV o olho le o numero grande e
+     a barra; o detalhe fica para quem chega perto. */
+  function cartao(rot, valor, unid, corV, barraHtml, minis) {
+    return '<section class="tv-pn tv-kpi"><div class="kt">' + esc(rot) + '</div>' +
+      '<div class="kv"><span class="v ' + (corV || '') + '">' + valor + '</span>' + (unid ? '<span class="u">' + unid + '</span>' : '') + '</div>' +
+      (barraHtml || '<div class="kb vazio"></div>') +
+      '<div class="ks">' + minis.map(function (m) {
+        return '<div class="m"><span class="ml">' + esc(m[0]) + '</span><span class="mv ' + (m[2] || '') + '">' + m[1] + '</span></div>';
+      }).join('') + '</div></section>';
+  }
   function cartoes(x) {
-    var k = function (titulo, corpo, sub) {
-      return '<section class="tv-pn tv-kpi"><h2>' + esc(titulo) + '</h2><div class="par">' + corpo + '</div>' + (sub ? '<div class="sub">' + sub + '</div>' : '') + '</section>';
-    };
-    var par = function (rot, v, cls, sm) { return '<span><span class="l">' + esc(rot) + '</span><span class="v ' + (sm ? 'sm ' : '') + (cls || '') + '">' + v + '</span></span>'; };
+    var pct = function (n) { return x.total ? Math.min(100, n / x.total * 100) : 0; };
+    var bEnt = '<div class="kb"><i style="width:' + pct(x.concluidas) + '%;background:var(--ok)"></i><i style="width:' + pct(x.emValidacao + x.pausadas) + '%;background:var(--in)"></i></div>';
+    var bFal = '<div class="kb"><i style="width:' + pct(x.noPrazo) + '%;background:var(--wn)"></i><i style="width:' + pct(x.atrasadas) + '%;background:var(--dg)"></i></div>';
+    var bSp = '<div class="kb"><i style="width:' + x.pctTotal + '%;background:' + corPct(x.pctParcial) + '"></i><b class="meta" style="left:' + x.ritmo + '%" title="Meta de hoje: ' + x.ritmo + '%"></b></div>';
     return '<div class="tv-k">' +
-      k('Tasks na sprint', '<span class="v">' + x.total + '</span>') +
-      k('Entregues', par('Dentro da sprint', x.entregues, 'tc-ok') + par('Fora da sprint', x.fora, 'tc-in'), 'em validação conta como entregue') +
-      k('Faltam', par('No prazo', x.noPrazo, 'tc-wn') + par('Atrasadas', x.atrasadas, x.atrasadas ? 'tc-dg' : '')) +
-      k('Sprint entregue', par('Total', x.pctTotal + '%', corPctT(x.pctTotal), true) + par('Parcial', x.pctParcial + '%', corPctT(x.pctParcial), true),
-        'Meta hoje: ' + x.meta + ' · entregues ' + x.entregues + (x.faltamMeta ? ' · faltam <b class="tc-dg">' + x.faltamMeta + '</b>' : ' · no ritmo')) +
+      cartao('Tasks na sprint', x.total, 'tasks', '', '<div class="kb"><i style="width:' + (x.dias.length ? x.diasCorridos / x.dias.length * 100 : 0) + '%;background:var(--tx4)"></i></div>',
+        [['Dia da sprint', x.diasCorridos + ' de ' + x.dias.length], ['Pessoas', x.nPessoas]]) +
+      cartao('Entregues', x.entregues, 'de ' + x.total, 'tc-ok', bEnt,
+        [['Concluídas', x.concluidas, 'tc-ok'], ['Em validação', x.emValidacao + (x.pausadas ? ' <small>+' + x.pausadas + ' pausada' + (x.pausadas > 1 ? 's' : '') + '</small>' : ''), 'tc-in'],
+         ['Fora da sprint', x.fora, 'tc-tx3']]) +
+      cartao('Faltam', x.faltam, 'em aberto', 'tc-wn', bFal,
+        [['No prazo', x.noPrazo, 'tc-wn'], ['Atrasadas', x.atrasadas, x.atrasadas ? 'tc-dg' : 'tc-tx3']]) +
+      cartao('Sprint entregue', x.pctTotal + '%', 'do total', corPctT(x.pctParcial), bSp,
+        [['Contra a meta de hoje', x.pctParcial + '%', corPctT(x.pctParcial)], ['Meta hoje', x.meta + ' <small>(' + x.ritmo + '%)</small>'],
+         ['Faltam para a meta', x.faltamMeta, x.faltamMeta ? 'tc-dg' : 'tc-ok']]) +
       '</div>';
   }
 
@@ -392,12 +435,12 @@
     var linhas = x.projetos.concat(x.semProjeto ? [x.semProjeto] : []);
     return '<section class="tv-pn tv-pj"><h2>Conclusão dos projetos foco na sprint</h2>' +
       (linhas.length ? '<table class="tv-tb"><thead><tr><th>Projeto</th><th class="num">Entregues</th><th class="num">Faltam</th><th>% entregue</th><th class="num"></th></tr></thead><tbody>' +
-        linhas.slice(0, 8).map(function (g) {
+        linhas.slice(0, est.tbLim || 8).map(function (g) {
           return '<tr><td class="nm" title="' + esc((g.codigo ? g.codigo + ' · ' : '') + g.nome) + '">' + (g.codigo ? '<code style="color:var(--tx3);font-family:var(--font-mono);margin-right:.4em">' + esc(g.codigo) + '</code>' : '') + esc(g.nome) + '</td>' +
             '<td class="num">' + g.entregues + '</td><td class="num' + (g.atrasadas ? ' tc-dg' : '') + '" title="' + g.atrasadas + ' atrasada(s)">' + g.faltam + '</td>' +
             '<td style="width:30%"><div class="tv-br"><i style="width:' + g.pct + '%;background:' + corPct(g.pct) + '"></i></div></td>' +
             '<td class="num ' + corPctT(g.pct) + '">' + g.pct + '%</td></tr>';
-        }).join('') + '</tbody></table>' + (linhas.length > 8 ? '<span class="gt-mais">+ ' + (linhas.length - 8) + ' projetos</span>' : '')
+        }).join('') + '</tbody></table>' + (linhas.length > (est.tbLim || 8) ? '<span class="gt-mais">+ ' + (linhas.length - (est.tbLim || 8)) + ' projetos</span>' : '')
         : H.vazio('package', 'Nada nesta sprint', '')) + '</section>';
   }
 
@@ -434,13 +477,42 @@
     var pc = function (d) { return Math.max(0, Math.min(100, difDias(jn.de, d) / tot * 100)); };
     return { estilo: f ? '--sp-de:' + pc(f.de) + '%;--sp-ate:' + pc(somaDias(f.ate, 1)) + '%' : '', hoje: pc(hoje) };
   }
-  function linhaDemanda(m, jn, tri, cor, dt) {
-    var b = barra(dt || m, jn);
-    var tit = (m.codigo || '') + ' · ' + (m.titulo || '') + (m.dev ? ' · ' + m.dev : '') + (m.inicio ? ' · início ' + H.dm(m.inicio) : '') + (m.entrega ? ' · entrega ' + H.dm(m.entrega) : ' · sem entrega');
-    return '<div class="gt-ln" title="' + esc(tit) + '"><span class="rt"><code>' + esc(m.codigo || '—') + '</code>' + esc(m.titulo || '') + '</span>' +
-      '<div class="tr" style="' + tri.estilo + '"><span class="hj" style="left:' + tri.hoje + '%"></span>' +
+  /* A LINHA DA TASK diz, sem passar o mouse, QUAL e (codigo e titulo), COM
+     QUEM esta, as DATAS e a SITUACAO. No painel estreito (por projeto) em duas
+     linhas de texto; no Gantt unico, em colunas. Data que falta e dita
+     ("sem entrega") e a barra dela sai apagada. Quando o prazo do sistema
+     (o da sprint) difere da entrega gravada, os dois aparecem. */
+  function situacaoTxt(m, cor) {
+    var e = H.colunaDe(m);
+    if (cor === 'dg') {
+      var d = raiz.PRAZO && raiz.PRAZO.diasDeAtraso ? raiz.PRAZO.diasDeAtraso(m, e, H.hoje()) : 0;
+      return '<span class="tc-dg">atrasada' + (d ? ' ' + d + 'd' : '') + '</span>';
+    }
+    var et = (H.ETAPA_POR_ID && H.ETAPA_POR_ID[e]) || (H.ETAPAS || []).filter(function (x) { return x.id === e; })[0];
+    return '<span class="tc-' + (cor === 'ok' ? 'ok' : cor === 'in' ? 'in' : 'tx3') + '">' + esc(et ? et.rotulo : e) + '</span>';
+  }
+  function datasTxt(m) {
+    var i = iso(m.inicio), e = iso(m.entrega);
+    var t = (i ? H.dm(i) : 'sem início') + ' → ' + (e ? H.dm(e) : 'sem entrega');
+    var pz = e && raiz.PRAZO && raiz.PRAZO.prazoEfetivo ? iso(raiz.PRAZO.prazoEfetivo(m, e)) : '';
+    if (pz && pz !== e && H.colunaDe(m) !== 'concluido') t += ' · prazo ' + H.dm(pz);
+    return t;
+  }
+  function trilho(b, tri, cor, dt) {
+    return '<div class="tr" style="' + tri.estilo + '"><span class="hj" style="left:' + tri.hoje + '%"></span>' +
       (b ? '<span class="b b-' + cor + (dt && dt.estimada ? ' b-est' : '') + (b.cortaIni ? ' b-ci' : '') + (b.cortaFim ? ' b-cf' : '') + '" style="left:' + b.left + '%;width:' + b.width + '%"></span>' : '') +
-      '</div></div>';
+      '</div>';
+  }
+  function linhaDemanda(m, jn, tri, cor, dt, largo) {
+    var b = barra(dt || m, jn);
+    var dev = txt(m.dev) || 'sem responsável';
+    var tit = (m.codigo || '') + ' · ' + (m.titulo || '') + ' · ' + dev + ' · ' + datasTxt(m);
+    if (largo) {
+      return '<div class="gt-ln gt-lg" title="' + esc(tit) + '"><span class="rt"><code>' + esc(m.codigo || '—') + '</code>' + esc(m.titulo || '') + '</span>' +
+        '<span class="dv">' + esc(dev) + '</span><span class="dt">' + datasTxt(m) + '</span><span class="st">' + situacaoTxt(m, cor) + '</span>' + trilho(b, tri, cor, dt) + '</div>';
+    }
+    return '<div class="gt-ln gt-2l" title="' + esc(tit) + '"><span class="rt"><span class="t1"><code>' + esc(m.codigo || '—') + '</code>' + esc(m.titulo || '') + '</span>' +
+      '<span class="t2"><b>' + esc(dev) + '</b> · ' + datasTxt(m) + ' · ' + situacaoTxt(m, cor) + '</span></span>' + trilho(b, tri, cor, dt) + '</div>';
   }
   function linhaProjeto(g, jn, tri, dtDe) {
     var ini = '', fim = '';
@@ -450,7 +522,7 @@
       if (e && (!fim || e > fim)) fim = e;
     });
     var b = ini ? barra({ inicio: ini, entrega: fim }, jn) : null;
-    return '<div class="gt-ln pj" title="' + esc(g.codigo + ' · ' + g.nome + ': ' + g.entregues + ' de ' + g.total + ' entregues (' + g.pct + '%)') + '">' +
+    return '<div class="gt-ln pj' + (jn.largo ? ' gt-lg' : '') + '" title="' + esc(g.codigo + ' · ' + g.nome + ': ' + g.entregues + ' de ' + g.total + ' entregues (' + g.pct + '%)') + '">' +
       '<span class="rt">' + esc(g.codigo ? g.codigo + ' · ' : '') + esc(g.nome) + ' <span class="' + corPctT(g.pct) + '" style="font-family:var(--font-mono)">' + g.pct + '%</span></span>' +
       '<div class="tr" style="' + tri.estilo + '"><span class="hj" style="left:' + tri.hoje + '%"></span>' +
       (b ? '<span class="b" style="left:' + b.left + '%;width:' + b.width + '%"><i style="width:' + g.pct + '%"></i></span>' : '') + '</div></div>';
@@ -463,7 +535,7 @@
     var efetiva = ctxGt.efetiva, etapa = ctxGt.etapa;
     var leg = '<span class="gt-leg"><span><i style="background:var(--ok)"></i>concluída</span><span><i style="background:var(--in)"></i>em validação</span>' +
       '<span><i style="background:var(--ac)"></i>no prazo</span><span><i style="background:var(--dg)"></i>atrasada</span>' +
-      '<span><i style="border:2px dashed var(--tx3);background:transparent"></i>data estimada</span>' +
+      '<span><i style="background:var(--ac);opacity:.38"></i>sem data (estimada)</span>' +
       '<span><i style="background:var(--wn);width:2px"></i>hoje</span><span><i style="background:rgba(var(--ac-rgb),.25)"></i>sprint</span></span>';
     var titulo = '<h2>Projetos foco · ' + esc(fmt === 'unico' ? 'Gantt único' : 'Gantt por projeto') + leg + '</h2>';
     if (!sel.length) return '<section class="tv-pn tv-gt">' + titulo + H.vazio('package', 'Nenhum projeto com demanda nesta sprint', 'As demandas sem projeto aparecem na tabela ao lado.') + '</section>';
@@ -478,19 +550,26 @@
       var todos = [];
       sel.forEach(function (g) { todos = todos.concat(g.itens); });
       var jn = janela(datasDe(todos), f, hoje), tri = estiloTrilho(jn, f, hoje);
-      var porProj = Math.max(2, Math.floor(ctxGt.linhas / sel.length) - 1);
-      h = '<div class="gtc" style="flex:1">' + eixoGantt(jn) + sel.map(function (g) {
+      // Cada projeto gasta a linha dele e a do "+N"; o resto e das tasks.
+      var porProj = Math.max(1, Math.floor((ctxGt.linhas + 1) / sel.length) - 2);
+      if (est.corte) porProj = Math.min(porProj, est.corte);
+      est.usado = porProj;
+      jn.largo = true;
+      h = '<div class="gtc gtc-lg" style="flex:1"><div class="gt-ln gt-lg gt-cab"><span>Task</span><span>Responsável</span><span>Início → entrega</span><span>Situação</span>' +
+        eixoGantt(jn).replace('<div class="gt-eixo"><span></span>', '').replace(/<\/div>$/, '') + '</div>' + sel.map(function (g) {
         var its = ordenaItens(g, entSet, efetiva);
-        return linhaProjeto(g, jn, tri, dtDe) + its.slice(0, porProj).map(function (m) { return linhaDemanda(m, jn, tri, corM(m), dtDe(m)); }).join('') +
+        return linhaProjeto(g, jn, tri, dtDe) + its.slice(0, porProj).map(function (m) { return linhaDemanda(m, jn, tri, corM(m), dtDe(m), true); }).join('') +
           (its.length > porProj ? '<span class="gt-mais">+ ' + (its.length - porProj) + ' demandas de ' + esc(g.codigo || g.nome) + '</span>' : '');
       }).join('') + '</div>';
     } else {
       var cls = sel.length >= 3 ? 'g4' : sel.length === 2 ? 'g2' : 'g1';
-      var maxLin = sel.length >= 3 ? Math.max(3, Math.floor(ctxGt.linhas / 2) - 4) : Math.max(4, ctxGt.linhas - 3);
+      var maxLin = sel.length >= 3 ? Math.max(2, Math.floor((ctxGt.linhas / 2 - 3) / 1.6)) : Math.max(3, Math.floor((ctxGt.linhas - 3) / 1.6));
+      if (est.corte) maxLin = Math.min(maxLin, est.corte);
+      est.usado = maxLin;
       h = '<div class="grade ' + cls + '">' + sel.map(function (g) {
         var its = ordenaItens(g, entSet, efetiva);
         var jn2 = janela(datasDe(g.itens), f, hoje), tri2 = estiloTrilho(jn2, f, hoje);
-        return '<div class="gtc" style="--gt-rot:' + (sel.length >= 3 ? '11em' : '16em') + '"><div class="hd"><span class="nm">' + esc(g.codigo ? g.codigo + ' · ' : '') + esc(g.nome) + '</span>' +
+        return '<div class="gtc" style="--gt-rot:' + (sel.length >= 3 ? '55%' : '40%') + '"><div class="hd"><span class="nm">' + esc(g.codigo ? g.codigo + ' · ' : '') + esc(g.nome) + '</span>' +
           '<span class="dir"><span><b>' + g.entregues + '</b> entregues</span><span>' + g.faltam + ' faltam</span>' + (g.atrasadas ? '<span class="tc-dg">' + g.atrasadas + ' atrasadas</span>' : '') +
           '<span class="' + corPctT(g.pct) + '">' + g.pct + '%</span></span></div>' + eixoGantt(jn2) +
           its.slice(0, maxLin).map(function (m) { return linhaDemanda(m, jn2, tri2, corM(m), dtDe(m)); }).join('') +
@@ -549,13 +628,42 @@
       (logado ? '<a class="btns" href="#sprints/atual" title="Sair da TV">' + H.ico('x') + '</a>' : '') +
       (est.menuProj ? menuProjetos(x, sel) : '') + '</div></div>';
     // Linhas de Gantt que cabem: o bloco do Gantt tem ~42% da altura e cada linha ~24 px.
-    var linhas = Math.max(8, Math.floor((window.innerHeight || 1080) * 0.42 / 24));
+    var linhas = Math.max(8, Math.floor((window.innerHeight || 1080) * 0.42 / 26));
     return '<div class="tv">' + hd + cartoes(x) + blocoBurn(x) + blocoProjetos(x) + blocoTime(x) +
       blocoGantt(x, sel, pref.formato, { hoje: o.hoje, efetiva: efetiva, etapa: H.colunaDe, linhas: linhas }) + '</div>';
   }
 
+  /* CABE NA TELA? A conta de linhas e uma estimativa; depois de desenhar, a
+     tela se mede: se um painel do Gantt transborda, tira uma linha por projeto
+     e redesenha, ate caber (no minimo uma). Vale para qualquer TV. */
+  function transborda(el) {
+    return [].some.call(el.querySelectorAll('.gtc'), function (c) { return c.scrollHeight > c.clientHeight + 2; });
+  }
+  function tabelaTransborda(el) {
+    var t = el.querySelector('.tv-pj');
+    return !!t && t.scrollHeight > t.clientHeight + 2;
+  }
+  function cabe(el, ctx) {
+    for (var i = 0; i < 8 && transborda(el) && est.usado > 1; i++) {
+      est.corte = est.usado - 1;
+      el.innerHTML = montar(ctx);
+    }
+    for (var k = 0; k < 6 && tabelaTransborda(el) && (est.tbLim || 8) > 3; k++) {
+      est.tbLim = (est.tbLim || 8) - 1;
+      el.innerHTML = montar(ctx);
+    }
+  }
+  var _redim = 0;
   function ligar(el, ctx) {
-    var redesenha = function () { el.innerHTML = montar(ctx); };
+    var redesenha = function () { el.innerHTML = montar(ctx); cabe(el, ctx); };
+    cabe(el, ctx);
+    if (!raiz.__tvRedim) {
+      raiz.__tvRedim = true;
+      raiz.addEventListener('resize', function () {
+        clearTimeout(_redim);
+        _redim = setTimeout(function () { est.corte = 0; est.tbLim = 0; if (AX.APP.rota && AX.APP.rota.tela === 'tv') AX.desenhar(true); }, 300);
+      });
+    }
     var pref = function () { return preferencias(ctx); };
     /* Mudou pela tela: grava no navegador e tira o que a rota fixava, para a
        escolha valer (a rota so manda enquanto ninguem mexe). */
@@ -563,7 +671,7 @@
     el.onchange = function (e) {
       var t = e.target;
       if (t.getAttribute('data-tv') === 'trilha') { gravaLs(CHAVE_TRL, t.value); redesenha(); return; }
-      if (t.getAttribute('data-tv') === 'formato') { var p0 = pref(); gravaLs(CHAVE_PROJ, p0.projetos); semRota(); gravaLs(CHAVE_FMT, t.value); redesenha(); return; }
+      if (t.getAttribute('data-tv') === 'formato') { var p0 = pref(); gravaLs(CHAVE_PROJ, p0.projetos); semRota(); gravaLs(CHAVE_FMT, t.value); est.corte = 0; redesenha(); return; }
       var pid = t.getAttribute('data-tv-proj');
       if (pid != null) {
         var S = SP();

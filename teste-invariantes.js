@@ -31582,6 +31582,12 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(b && b.cortaIni && !b.cortaFim && b.left === 0 && b.width > 0, 'barra comecando antes da janela sai cortada no inicio', JSON.stringify(b));
     ok(TV.barra({}, jn) === null && TV.corDe({}, true, () => '', () => 'concluido') === 'ok' && TV.corDe({}, false, () => 'atrasado', () => '') === 'dg',
        'sem datas nao desenha barra; cores: concluida verde, atrasada vermelha');
+    // Datas da barra: sem inicio, a entrada na sprint (ou o 1o dia); sem entrega, o dia entregue ou o fim da sprint; estimada marcada.
+    const dg1 = TV.datasGantt({ inicio: '2026-12-01', entrega: '2026-12-04' }, f, () => '');
+    const dg2 = TV.datasGantt({ sprint_po_em: '2026-12-08' }, f, () => '');
+    const dg3 = TV.datasGantt({}, f, () => '2026-12-09');
+    ok(!dg1.estimada && dg1.inicio === '2026-12-01' && dg2.estimada && dg2.inicio === '2026-12-08' && dg2.entrega === f.ate && dg3.inicio === f.de && dg3.entrega === '2026-12-09',
+       'Gantt: datas que faltam ganham substituto (entrada na sprint, dia entregue, fim da sprint) e a barra sai marcada como estimada', JSON.stringify([dg1, dg2, dg3]));
     const APPt = fs.readFileSync('axis-app.js', 'utf8'), AXH2 = fs.readFileSync('axis.html', 'utf8');
     ok(/function abreNaVisao\(id\) \{ return id === 'planejamento' \|\| !!\(APP\.telas\[id\] && APP\.telas\[id\]\.visao\); \}/.test(APPt) && /if \(t && t\.cheia\) \{/.test(APPt),
        'o app desenha a tela cheia e abre no link sem login as telas que declaram visao');
