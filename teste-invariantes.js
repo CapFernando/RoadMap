@@ -31631,6 +31631,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(an.inicio === '2026-11-03' && an.fim === '2027-01-11' && an.fonte === 'estimada' && an.situacao === 'com_atrasos',
        'sem data no projeto: inicio pela 1a demanda, fim estimado pela ultima entrega planejada das abertas; com atrasada, "com atrasos"', JSON.stringify(an));
     const an2 = TV.andamentoProjeto(pjD, { id: 'P', inicio: '2026-10-01', fim: '2026-12-05' }, (m) => m.status_planejamento, atr, HOJE_TV);
+    const pes = TV.pessoasDaSprint([{ dev: 'Ana' }, { dev: 'Bia / Ana' }, { dev: '' }, { dev: 'Caio' }]);
+    ok(pes.map((x) => x.nome + x.n).join() === 'Ana2,Bia1,Caio1', 'quem trabalha no projeto na sprint: os devs das tasks da flag (dupla conta para os dois), de quem tem mais', JSON.stringify(pes));
     ok(an2.fim === '2026-12-05' && an2.fonte === 'projeto' && an2.situacao === 'atrasado', 'data final do projeto vencida com demanda aberta: atrasado', JSON.stringify(an2));
     const TVT = fs.readFileSync('axis-tela-tv.js', 'utf8');
     ok(/data-tv="atualizar"/.test(TVT) && /H\.recarregar \? H\.recarregar\(\)/.test(TVT) && /var REDESENHO_MS = 5 \* 60 \* 1000;/.test(TVT),

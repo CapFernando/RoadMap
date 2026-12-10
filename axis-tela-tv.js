@@ -332,7 +332,15 @@
   /** A TV deve recarregar? `vista` = a marca que ela viu ao abrir. */
   function deveRecarregar(vista, perfil) { return vista != null && txt(perfil && perfil.forcar_em) !== txt(vista); }
 
-  var api = { dadosDaTv: dadosDaTv, trechosBurn: trechosBurn, andamentoProjeto: andamentoProjeto, perfisDaTv: perfisDaTv, perfilDaTv: perfilDaTv, salvarPerfilTv: salvarPerfilTv,
+  /** Quem tem task do projeto nesta sprint (`itens` = as da flag): [{ nome, n }], de quem tem mais. */
+  function pessoasDaSprint(itens) {
+    var c = {};
+    (itens || []).forEach(function (m) { txt(m && m.dev).split('/').map(txt).filter(Boolean).forEach(function (n) { c[n] = (c[n] || 0) + 1; }); });
+    return Object.keys(c).map(function (n) { return { nome: n, n: c[n] }; })
+      .sort(function (a, b) { return b.n - a.n || a.nome.localeCompare(b.nome, 'pt-BR'); });
+  }
+
+  var api = { dadosDaTv: dadosDaTv, trechosBurn: trechosBurn, andamentoProjeto: andamentoProjeto, pessoasDaSprint: pessoasDaSprint, perfisDaTv: perfisDaTv, perfilDaTv: perfilDaTv, salvarPerfilTv: salvarPerfilTv,
               excluirPerfilTv: excluirPerfilTv, forcarTv: forcarTv, deveRecarregar: deveRecarregar, slugTv: slugTv, TRILHAS_TV: TRILHAS_TV, escolhidos: escolhidos, janela: janela, barra: barra, MAX_PROJETOS: MAX_PROJETOS, FORMATOS: FORMATOS };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
   raiz.AXIS_TV = api;
@@ -452,6 +460,7 @@
       '.axa .pjl .l1{display:flex;align-items:center;gap:.6em;min-width:0}',
       '.axa .pjl .nm{font-weight:700;font-size:1.05em;color:var(--tx);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.axa .pjl .sit{flex-shrink:0;font-size:.75em;font-weight:700;padding:.15em .6em;border-radius:99px;border:1px solid currentColor}',
+      '.axa .pjl .l3{font-size:.82em;color:var(--tx2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.axa .pjl .l3 b{font-weight:600}',
       '.axa .pjl .l2{font-size:.82em;color:var(--tx3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.axa .pjl .l2 b{color:var(--tx2);font-weight:600}.axa .pjl .l2 .sep{margin:0 .4em;color:var(--tx4)}',
       '.axa .pjl>.tr{position:relative;height:3.1em;background:linear-gradient(90deg,transparent 0,transparent var(--sp-de),rgba(var(--ac-rgb),.10) var(--sp-de),rgba(var(--ac-rgb),.10) var(--sp-ate),transparent var(--sp-ate))}',
       '.axa .pjl>.tr .hj{position:absolute;top:0;bottom:0;width:2px;background:var(--wn);z-index:2}',
@@ -645,12 +654,20 @@
       return '<div class="pjl">' +
         '<div class="inf"><div class="l1"><span class="nm">' + esc(g.codigo ? g.codigo + ' · ' : '') + esc(g.nome) + '</span>' +
           '<span class="sit tc-' + sit[1] + '">' + esc(sit[0]) + '</span></div>' +
-          '<div class="l2">' + (p.responsavel ? '<b>' + esc(p.responsavel) + '</b><span class="sep">·</span>' : '') +
-            '<span>' + a.total + ' demandas</span><span class="sep">·</span><span class="tc-ok">' + a.concluidas + ' concluídas</span>' +
+          '<div class="l2"><span>' + a.total + ' demandas</span><span class="sep">·</span><span class="tc-ok">' + a.concluidas + ' concluídas</span>' +
             (a.validacao ? '<span class="sep">·</span><span class="tc-in">' + a.validacao + ' em validação</span>' : '') +
             (a.andamento ? '<span class="sep">·</span><span class="tc-ac">' + a.andamento + ' em andamento</span>' : '') +
             (a.afazer ? '<span class="sep">·</span><span>' + a.afazer + ' a fazer</span>' : '') +
-            (a.atrasadas ? '<span class="sep">·</span><span class="tc-dg">' + a.atrasadas + ' atrasadas</span>' : '') + '</div></div>' +
+            (a.atrasadas ? '<span class="sep">·</span><span class="tc-dg">' + a.atrasadas + ' atrasadas</span>' : '') + '</div>' +
+          /* Quem esta trabalhando no projeto NESTA sprint (pedido de 10/12, no lugar
+             do responsavel): os devs das tasks com a flag da sprint. */
+          (function () {
+            var ps = pessoasDaSprint(g.itens);
+            if (!ps.length) return '<div class="l3 tc-tx3">Ninguém com task deste projeto na sprint</div>';
+            var tit = ps.map(function (x) { return x.nome + ' (' + x.n + ')'; }).join(', ');
+            return '<div class="l3" title="' + esc(tit) + '"><span class="tc-tx3">Na sprint · ' + g.total + ' task' + (g.total === 1 ? '' : 's') + ' ·</span> ' +
+              ps.map(function (x) { return '<b>' + esc(x.nome) + '</b>'; }).join(', ') + '</div>';
+          })() + '</div>' +
         '<div class="tr" style="--sp-de:' + spDe + '%;--sp-ate:' + spAte + '%"><span class="hj" style="left:' + hojePc + '%"></span>' + barra +
           '<span class="dts" style="left:' + left + '%">' + (a.inicio ? 'início ' + H.dm(a.inicio) : '') + '</span>' +
           '<span class="dtf' + (a.situacao === 'atrasado' ? ' tc-dg' : '') + '" style="left:' + Math.min(100, left + width) + '%">' + fimTxt + '</span></div>' +
