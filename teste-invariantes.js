@@ -23463,6 +23463,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     if (promove && feriadosFn && diasUteisFn && mDias) {
       const WAREA = new Function([
         feriadosFn, diasUteisFn, promove, corpo(W, 'function faltaHoras(m) {'),
+        // O vinculo do Worker (`vinAbertos`): dependencia aberta segura o card na area.
+        W.slice(W.indexOf('const VIN_DEPENDENCIA'), W.indexOf('const vinPai')),
         'const DIAS_UTEIS_NA_AREA = ' + mDias[1] + ';',
         'function hojeBR(){ return "2026-11-09"; }',
         'return promoveAreaVencida;',
@@ -23514,6 +23516,21 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       ok(fora.status_planejamento === 'em_andamento' &&
          oculta.status_planejamento === 'validacao_area',
          'quem nao esta na area, e quem esta oculto, nao sao promovidos');
+
+      /* DEPENDENCIA ABERTA SEGURA NA AREA (10/12/2026): a area recebe o card com
+         dependencia, mas ele so sobe para o PM/PO quando ela for tratada. Parte
+         (sem `is_dependency`) nao segura; dependencia concluida tambem nao. */
+      const mkPai = (id) => ({ id, status_planejamento: 'validacao_area', horas_realizadas: 2,
+                               validacao_area_em: '2026-11-02', entregue_em: '2026-11-02T10:00:00.000Z' });
+      const pDep = mkPai('pd'), pParte = mkPai('pp'), pFeita = mkPai('pf');
+      WAREA({ feriados: [], melhorias: [pDep, pParte, pFeita,
+        { id: 'd1', parent_id: 'pd', is_dependency: true, status_planejamento: 'em_andamento' },
+        { id: 'd2', parent_id: 'pp', status_planejamento: 'em_andamento' },
+        { id: 'd3', parent_id: 'pf', is_dependency: true, status_planejamento: 'concluido' }] }, '2026-11-09');
+      ok(pDep.status_planejamento === 'validacao_area' && pParte.status_planejamento === 'validacao' &&
+         pFeita.status_planejamento === 'validacao',
+         'dependencia aberta segura o card na area; parte e dependencia concluida deixam subir',
+         [pDep, pParte, pFeita].map((x) => x.id + '=' + x.status_planejamento).join(' '));
     }
 
     /* A ORDEM DAS DUAS CHAMADAS. `carimbaAreaValidacao` e quem LIMPA o carimbo
@@ -29015,7 +29032,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       ok(alheia === 'sem botao' && comecar(andando) === 'sem botao' && /data-axa-acao="entregar"/.test(andando),
          'Comecar: so na demanda do proprio dev (a alheia so le) e so antes do andamento; em andamento o principal e Registrar entrega');
 
-      // A dependencia so barra a area (checkDepBlock); entregar ao PM/PO segue, e o botao tambem.
+      // A dependencia so barra o PM/PO (checkDepBlock, 10/12/2026); mandar a area segue.
       const cdb = corpo(DEV, 'function checkDepBlock(id, targetColKey) {');
       const pai = { id: 'p', codigo: 'AX-1', status_planejamento: 'em_andamento', dev: 'Ana', solicitante: 'Bia', tipo: 'sustentacao', sprint_po: 'S1-11-2026' };
       const filha = { id: 'f', codigo: 'AX-2', status_planejamento: 'planejado', parent_id: 'p', is_dependency: true };
@@ -29027,8 +29044,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
         return !r.ok && /depend/i.test(r.erro || '');
       };
       const divDep = ['validacao_area', 'validacao'].filter((d) => velhoBarra(d) !== novoBarra(d));
-      ok(!!cdb && !divDep.length && velhoBarra('validacao_area') && !velhoBarra('validacao'),
-         'Entregar: a dependencia aberta barra a Validacao da area e deixa ir ao PM/PO, como o checkDepBlock do dev.html', divDep.join(', '));
+      ok(!!cdb && !divDep.length && !velhoBarra('validacao_area') && velhoBarra('validacao') && velhoBarra('concluido'),
+         'Entregar: a dependencia aberta deixa ir a Validacao da area e barra o PM/PO e a conclusao, como o checkDepBlock do dev.html', divDep.join(', '));
     }
 
     // ── Mover para: o seletor unico ─────────────────────────────────────
@@ -31268,6 +31285,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       corpo(W, 'function feriadosSetW(data) {'), corpo(W, 'function segundaDaSemana(') || '',
       corpo(W, 'function sprintsDoMesW(ano, mes, fer) {'), corpo(W, 'function sprintDaDataW(dia, fer) {'),
       corpo(W, 'function promoveAreaVencida(data, hoje) {'), corpo(W, 'function faltaHoras(m) {'),
+      W.slice(W.indexOf('const VIN_DEPENDENCIA'), W.indexOf('const vinPai')),
       'const DIAS_UTEIS_NA_AREA = ' + (mDias ? mDias[1] : 5) + ';',
       'function hojeBR(){ return "2026-12-14"; }',
       W.slice(ini, fim),

@@ -468,7 +468,8 @@
        uteis, a demanda vai sozinha para o PM/PO — o que ele le entra aqui. */
     if (destino === 'validacao_area' && !impl) return falha('Descreva o que foi implementado — a área e o PM/PO validam por este texto.', 'implementacao');
     var VI = mod(c, 'VINCULO');
-    if (destino === 'validacao_area' && VI && VI.abertos(c.lista || [], m.id).length) {
+    /* A DEPENDENCIA BARRA O PM/PO, E NAO A AREA (10/12/2026, `checkDepBlock`). */
+    if (destino === 'validacao' && VI && VI.abertos(c.lista || [], m.id).length) {
       return falha('Conclua a dependência antes de avançar: "' + (VI.abertos(c.lista || [], m.id)[0].titulo || '') + '".');
     }
     var HO = mod(c, 'HOMOLOGACAO');
@@ -961,7 +962,8 @@
     planejado: 'Planejar (definir data e sprint) é do PM/PO. Se a demanda não é sua para agora, fale com ele.',
     concluido: 'Quem conclui é o PM/PO, ao validar. Entregue para validação e ele fecha.'
   };
-  var DEP_NAO_TRAVA = ['planejado', 'em_andamento', 'atrasado', 'validacao'];
+  // A dependencia aberta so barra Validacao PM/PO e Concluido (`checkDepBlock`, 10/12/2026).
+  var DEP_TRAVA = ['validacao', 'concluido'];
   function travaSprintDoDev(m, destino, c) {
     var SP = mod(c, 'SPRINTPO');
     var r = SP ? SP.travaDeAlocacao(m, etapaGravada(m, c), destino, c && c.hoje) : null;
@@ -1001,7 +1003,7 @@
     var hb = HO ? HO.barra(m, destino, c.hoje) : null;
     if (hb) return falhaVia(hb.motivo, hb.campo === 'etapa' ? '' : hb.campo);
     var VI = mod(c, 'VINCULO');
-    if (DEP_NAO_TRAVA.indexOf(destino) < 0 && VI) {
+    if (DEP_TRAVA.indexOf(destino) >= 0 && VI) {
       var abertas = VI.abertos(c.lista || [], m.id);
       if (abertas.length) return falhaVia('Conclua a dependência antes de avançar: "' + (abertas[0].titulo || '') + '"', '');
     }
