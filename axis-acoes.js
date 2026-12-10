@@ -941,6 +941,41 @@
     return out.sort(function (a, b) { return b.em < a.em ? -1 : b.em > a.em ? 1 : 0; });
   }
 
+  /* ═══ OS AVISOS DO PRODUTO NO SINO (10/12/2026) ════════════════════════
+   *
+   * O canal dos avisos ao time de produto e o SINO do Axis (decisao do PO em
+   * 10/12/2026; a mensageria da v2 fica desligada ate o cadastro do cliente).
+   * Mesmo desenho de `avisosDoDev`: derivado da base, chave estavel, lido no
+   * D1 (`aviso_lido`). So para quem decide (`c.dono`, o PM/PO), e o aviso
+   * some sozinho quando o pedido e decidido.
+   *
+   *   pausa_pedida       pedido de pausa esperando aprovacao (carimbo: dia e
+   *                      quem pediu — um pedido novo e outro aviso)
+   *   justificativa_git  entrega sem codigo no git esperando o produto
+   *                      (carimbo: dia e tamanho do texto)
+   *
+   * A Validacao PM/PO ja e um aviso agregado no sino ("N entregas aguardando
+   * sua validacao") e nao se repete card a card. O que a propria pessoa pediu
+   * nao vira aviso para ela. */
+  function avisosDoProduto(lista, c) {
+    if (!c || !c.dono) return [];
+    var P = mod(c, 'PAUSA'), DN = mod(c, 'DEVNOME');
+    var nomes = (Array.isArray(c.nomes) && c.nomes.length) ? c.nomes : [txt(c.quem)];
+    var meu = function (nome) { return !!txt(nome) && nomes.some(function (n) { return txt(n) && (DN ? DN.eDe({ dev: nome }, n) : txt(nome) === txt(n)); }); };
+    var out = [];
+    var poe = function (tipo, m, carimbo, em, quem) {
+      out.push({ chave: tipo + ':' + m.id + ':' + carimbo, tipo: tipo, id: m.id, codigo: m.codigo || '', titulo: txt(m.titulo), em: txt(em).slice(0, 10), quem: txt(quem) });
+    };
+    (lista || []).forEach(function (m) {
+      if (!m || !m.id || txt(m.mesclado_em) || m.oculto) return;
+      var p = P && P.pedido ? P.pedido(m) : null;
+      if (p && !meu(p.por)) poe('pausa_pedida', m, p.em + '-' + resumoTexto(p.por), p.em, p.por);
+      var j = m.git_justificativa;
+      if (j && typeof j === 'object' && j.status === 'pendente' && !meu(j.por)) poe('justificativa_git', m, txt(j.em) + '-' + txt(j.texto).length, j.em, j.por);
+    });
+    return out.sort(function (a, b) { return b.em < a.em ? -1 : b.em > a.em ? 1 : 0; });
+  }
+
   /* O ARRASTE DO CARD ENTRE COLUNAS — `kbDrop` (admin.html) e `onDragOver`
      + `onDrop` (dev.html), por perfil. `soltarEm` devolve o que o gesto faz,
      sem gravar:
@@ -1391,7 +1426,7 @@
                        devsParaVincular: devsParaVincular, pessoasDaConversa: pessoasDaConversa,
                        sugestoesArroba: sugestoesArroba, escolheArroba: escolheArroba });
   Object.assign(api, { soltarEm: soltarEm, podeSoltar: podeSoltar, arrastavel: arrastavel, COLUNAS_BLOQUEADAS_MSG: COLUNAS_BLOQUEADAS_MSG,
-                       salesOpsLivre: salesOpsLivre, contaLivre: contaLivre, avisosDoDev: avisosDoDev, horasPlanejadas: horasPlanejadas });
+                       salesOpsLivre: salesOpsLivre, contaLivre: contaLivre, avisosDoDev: avisosDoDev, avisosDoProduto: avisosDoProduto, horasPlanejadas: horasPlanejadas });
   Object.assign(api, { soLeitura: soLeitura });
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
 

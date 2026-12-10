@@ -2032,9 +2032,15 @@
         '.axa .avs-f label.avs-sw{flex-direction:row;align-items:center;gap:8px;font-size:13px;color:var(--tx)}';
       document.head.appendChild(st);
     }
+    /* O canal em uso e o SINO do Axis (10/12/2026, `avisosDoProduto` em
+       axis-acoes.js): nao depende de nada daqui. A mensageria fica como
+       segundo canal, desligada, ate o cliente do RoadMap ser cadastrado. */
+    var sino = '<div class="it-ent-av x-ok" data-avs="sino">' + H.ico('bell') +
+      '<span><b>Canal em uso: o sino do Axis.</b> Pedido de pausa e justificativa de entrega sem código aparecem no sino de quem é PM/PO, com o lido guardado por conta. ' +
+      'Somem sozinhos quando o pedido é decidido. Nada a configurar.</span></div>';
     return cab('Avisos ao time de produto',
-      'Pedido de pausa e justificativa de entrega sem código chegam como mensagem para quem decide, pela mensageria da v2 (WhatsApp, Teams, e-mail ou notificação interna — quem escolhe é a conta de envio).',
-      '') + '<div id="cfg-avs" style="display:flex;flex-direction:column;gap:16px">' + corpoAvisos() + '</div>';
+      'O sino do Axis é o canal dos avisos. A mensageria da v2 (WhatsApp, Teams, e-mail) fica abaixo como segundo canal, desligada até o cadastro do cliente do RoadMap.',
+      '') + sino + '<div id="cfg-avs" style="display:flex;flex-direction:column;gap:16px;margin-top:16px">' + corpoAvisos() + '</div>';
   }
   /** O que está no formulário, no formato da rota `avisos-config`. */
   function avisosDoForm() {
