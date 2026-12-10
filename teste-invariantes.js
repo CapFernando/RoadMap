@@ -31304,10 +31304,32 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(F.abrindoAlemDaFila(mexe, cheia, 'dev').length === 1, 'fila do dev: com 11 na fila, abrir continua barrado ate entregar mais');
     ok(/e o limite e 10|o limite é 10/.test(F.detalheFilaDev('Ana', 10)) && /Validação da área/.test(F.detalheFilaDev('Ana', 10)),
        'fila do dev: a recusa diz o limite e o caminho (Validacao da area)');
-    ok(/const alemDaFila = abrindoAlemDaFila\(data, antesDev, _papelDev\);\s*if \(alemDaFila\.length\) \{\s*return json\(\{ error: 'limite_fila_dev'/.test(W),
-       'fila do dev: o dev-publish (Painel Dev e Axis) recusa');
-    ok(/filaDoDev\(atual\.melhorias, devNome\);\s*if \(naFila \+ 1 > LIMITE_FILA_DEV\) \{\s*return json\(\{ error: 'limite_fila_dev'[\s\S]{0,400}?atual\.melhorias\.push\(nova\);/.test(W),
-       'fila do dev: a API demanda-nova recusa antes de gravar');
+    ok(/const alemDaFila = abrindoAlemDaFila\(data, antesDev, _papelDev, sprintDaDataW\(hojeBR\(\), feriadosSetW\(antesDev\)\)\);\s*if \(alemDaFila\.length\) \{\s*return json\(\{ error: 'limite_fila_dev'/.test(W),
+       'fila do dev: o dev-publish (Painel Dev e Axis) recusa, contando pela sprint atual');
+    ok(/const spAtual = sprintDaDataW\(hojeBR\(\), feriadosSetW\(atual\)\);\s*const naFila = filaDoDev\(atual\.melhorias, devNome, spAtual\);\s*if \(contaNaFilaDev\(nova, spAtual\) && naFila \+ 1 > LIMITE_FILA_DEV\) \{\s*return json\(\{ error: 'limite_fila_dev'[\s\S]{0,400}?atual\.melhorias\.push\(nova\);/.test(W),
+       'fila do dev: a API demanda-nova recusa antes de gravar, contando pela sprint atual');
+
+    // PEGAR/ASSUMIR (10/12/2026): por o nome numa demanda que existe e entrar na fila.
+    const dez = { melhorias: [...mk(10, 'backlog'), { id: 'livre', codigo: 'AX-9', dev: '', status_planejamento: 'planejado' },
+                               { id: 'doOutro', codigo: 'AX-8', dev: 'Bia', status_planejamento: 'em_andamento' }] };
+    const pega = JSON.parse(JSON.stringify(dez)); pega.melhorias[10].dev = 'Ana Dev'; pega.melhorias[10].status_planejamento = 'em_andamento';
+    const rP = F.abrindoAlemDaFila(pega, dez, 'dev');
+    ok(rP.length === 1 && rP[0].novas[0] === 'AX-9', 'fila do dev: pegar da fila com 10 e recusado', JSON.stringify(rP));
+    const assume = JSON.parse(JSON.stringify(dez)); assume.melhorias[11].dev = 'Ana Dev';
+    ok(F.abrindoAlemDaFila(assume, dez, 'dev').length === 1, 'fila do dev: assumir a de outro dev com 10 e recusado');
+    const ja = JSON.parse(JSON.stringify(dez)); ja.melhorias[0].titulo = 'editada';
+    ok(F.abrindoAlemDaFila(ja, dez, 'dev').length === 0, 'fila do dev: editar a que ja era dele nao conta como entrar');
+
+    // SO A SPRINT ATUAL (10/12/2026): "a nao ser que faca parte de outras sprints".
+    const SA = 'S2-12-2026';
+    const misto = [...mk(6, 'backlog'), ...mk(3, 'planejado', { sprint_po: SA }), ...mk(5, 'planejado', { sprint_po: 'S3-12-2026' }),
+                   ...mk(2, 'em_andamento', { sprint_po: 'S1-12-2026' })].map((m, i) => Object.assign(m, { id: 'x' + i }));
+    ok(F.filaDoDev(misto, 'Ana Dev', SA) === 9, 'fila do dev: conta so sem sprint ou na sprint atual (outras sprints ficam fora)');
+    const mistoServ = { melhorias: misto };
+    const novaOutra = { melhorias: [...misto, { id: 'n1', dev: 'Ana Dev', status_planejamento: 'backlog', sprint_po: 'S3-12-2026' }] };
+    ok(F.abrindoAlemDaFila(novaOutra, mistoServ, 'dev', SA).length === 0, 'fila do dev: abrir/assumir uma de outra sprint passa');
+    const novaAtual = { melhorias: [...misto, { id: 'n1', dev: 'Ana Dev', status_planejamento: 'backlog' }, { id: 'n2', dev: 'Ana Dev', status_planejamento: 'backlog', sprint_po: SA }] };
+    ok(F.abrindoAlemDaFila(novaAtual, mistoServ, 'dev', SA).length === 1, 'fila do dev: na sprint atual (ou sem sprint) segue a trava');
   }
 
   /* ═══ A ENTREGA SO COM O CODIGO NO GIT (07/12/2026) ═══ */

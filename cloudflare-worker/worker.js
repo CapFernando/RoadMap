@@ -2400,41 +2400,59 @@ function ehDonoDaSprint(ident) {
  * distribuindo; mover, editar e entregar o que ja existe nunca e barrado, ou o
  * dev ficaria sem como esvaziar a propria fila. A 11a e recusada; a 10a passa.
  * Vale nas duas portas de abertura: `dev-publish` (Painel Dev e Axis) e a API
- * `demanda-nova`. */
+ * `demanda-nova`.
+ *
+ * PEGAR E ASSUMIR TAMBEM (10/12/2026): por o proprio nome (ou o de outro dev)
+ * numa demanda que ja existe e entrar na fila dele, igual a abrir. So o
+ * `dev-publish` troca o responsavel — a API de atualizacao nao abre `dev`.
+ *
+ * SO A SPRINT ATUAL (10/12/2026): "a nao ser que faca parte de outras sprints".
+ * Contam as demandas sem sprint ou na sprint corrente; a que ja esta alocada
+ * em outra sprint fica fora da conta — e abrir ou assumir uma assim passa. */
 const LIMITE_FILA_DEV = 10;
 const ETAPAS_FILA_DEV = ['backlog', 'levantar_req', 'planning', 'planejado', 'em_andamento'];
 const nomeFilaDev = (s) => String(s || '').trim().toLowerCase();
-function filaDoDev(lista, nome) {
+/** Conta na fila? Etapa antes da area, viva, nao epico, e sem sprint ou na
+ *  sprint atual (`sprintAtual` = rotulo, ex. "S2-12-2026"; vazio = nenhuma). */
+function contaNaFilaDev(m, sprintAtual) {
+  if (!m || m.oculto || m.mesclado_em || m.epico === true) return false;
+  if (!ETAPAS_FILA_DEV.includes(String(m.status_planejamento || ''))) return false;
+  const sp = String(m.sprint_po || '').trim();
+  return !sp || sp === String(sprintAtual || '').trim();
+}
+function filaDoDev(lista, nome, sprintAtual) {
   const alvo = nomeFilaDev(nome);
   if (!alvo) return 0;
-  return (lista || []).filter(m => m && !m.oculto && !m.mesclado_em && m.epico !== true &&
-    nomeFilaDev(m.dev) === alvo && ETAPAS_FILA_DEV.includes(String(m.status_planejamento || ''))).length;
+  return (lista || []).filter(m => nomeFilaDev(m && m.dev) === alvo && contaNaFilaDev(m, sprintAtual)).length;
 }
-/** As demandas NOVAS deste corpo que levam a fila de um dev alem do limite. */
-function abrindoAlemDaFila(recebido, servidor, papel) {
+/** As demandas que ENTRAM na fila de um dev neste corpo — abertas agora, ou
+ *  existentes cujo responsavel mudou (pegar/assumir) — e que a levam alem do
+ *  limite. */
+function abrindoAlemDaFila(recebido, servidor, papel, sprintAtual) {
   if (String(papel || '') !== 'dev') return [];
   if (!recebido || !Array.isArray(recebido.melhorias)) return [];
-  const antes = new Set();
-  for (const m of (servidor && servidor.melhorias) || []) if (m && m.id) antes.add(m.id);
+  const antes = new Map();
+  for (const m of (servidor && servidor.melhorias) || []) if (m && m.id) antes.set(m.id, m);
   const porDev = new Map();
   for (const m of recebido.melhorias) {
-    if (!m || !m.id || antes.has(m.id) || m.oculto || m.epico === true) continue;
-    if (!ETAPAS_FILA_DEV.includes(String(m.status_planejamento || ''))) continue;
+    if (!m || !m.id || !contaNaFilaDev(m, sprintAtual)) continue;
     const k = nomeFilaDev(m.dev);
     if (!k) continue;
+    const velha = antes.get(m.id);
+    if (velha && nomeFilaDev(velha.dev) === k) continue;   // ja era dele: nao entra agora
     if (!porDev.has(k)) porDev.set(k, { dev: String(m.dev).trim(), novas: [] });
-    porDev.get(k).novas.push(m.titulo || m.id);
+    porDev.get(k).novas.push(m.codigo || m.titulo || m.id);
   }
   const presos = [];
   for (const [k, x] of porDev) {
-    const total = filaDoDev(recebido.melhorias, k);
+    const total = filaDoDev(recebido.melhorias, k, sprintAtual);
     if (total > LIMITE_FILA_DEV) presos.push({ dev: x.dev, total: total - x.novas.length, novas: x.novas });
   }
   return presos;
 }
 function detalheFilaDev(dev, naFila) {
-  return dev + ' já tem ' + naFila + ' demandas entre Backlog e Em andamento (o limite é ' + LIMITE_FILA_DEV +
-         '). Leve alguma para a Validação da área antes de abrir outra — ou peça ao PM/PO para abrir ou redistribuir.';
+  return dev + ' já tem ' + naFila + ' demandas entre Backlog e Em andamento, sem sprint ou na sprint atual (o limite é ' + LIMITE_FILA_DEV +
+         '). Leve alguma para a Validação da área antes de abrir ou assumir outra — ou peça ao PM/PO para abrir ou redistribuir.';
 }
 
 function nascendoForaDoBacklog(recebido, servidor) {
@@ -8621,8 +8639,9 @@ async function rotear(request, env, _histFila) {
 
       // NO MAXIMO 10 NA FILA DO DEV (10/12/2026) — a mesma regra do `dev-publish`.
       if (String((ident && ident.papel) || '') === 'dev' && devNome) {
-        const naFila = filaDoDev(atual.melhorias, devNome);
-        if (naFila + 1 > LIMITE_FILA_DEV) {
+        const spAtual = sprintDaDataW(hojeBR(), feriadosSetW(atual));
+        const naFila = filaDoDev(atual.melhorias, devNome, spAtual);
+        if (contaNaFilaDev(nova, spAtual) && naFila + 1 > LIMITE_FILA_DEV) {
           return json({ error: 'limite_fila_dev', limite: LIMITE_FILA_DEV, na_fila: naFila,
                         detail: detalheFilaDev(devNome, naFila) }, 409, headers);
         }
@@ -10092,7 +10111,7 @@ async function rotear(request, env, _histFila) {
       }
       const nascidasNoBacklogDev = _donoDev ? [] : nascendoForaDoBacklog(data, antesDev);
       // NO MAXIMO 10 NA FILA DO DEV (10/12/2026): abrir a 11a e recusado.
-      const alemDaFila = abrindoAlemDaFila(data, antesDev, _papelDev);
+      const alemDaFila = abrindoAlemDaFila(data, antesDev, _papelDev, sprintDaDataW(hojeBR(), feriadosSetW(antesDev)));
       if (alemDaFila.length) {
         return json({ error: 'limite_fila_dev', limite: LIMITE_FILA_DEV, demandas: alemDaFila,
                       detail: alemDaFila.map(p => detalheFilaDev(p.dev, p.total)).join(' ') }, 409, headers);
