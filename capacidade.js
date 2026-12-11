@@ -60,7 +60,7 @@
    *  a demanda entra, e contar como plano infla o compromisso com o que pode nem
    *  ser feito. */
   var ETAPAS_ALOCADA = ['planejado', 'em_andamento', 'validacao_area',
-                        'validacao', 'concluido'];
+                        'validacao', 'release', 'concluido'];
 
   /** E aqui o dev já tirou a demanda da mão dele. `validacao` entra porque o
    *  trabalho terminou — a espera do PM/PO não é do dev, a mesma regra do prazo
@@ -72,7 +72,7 @@
    *  em que o card foi para a área — e uma demanda que a área devolvesse teria
    *  contado como entrega que nunca houve. É o mesmo cuidado de
    *  `ETAPAS_ALOCADA` acima: alocado e entregue são perguntas diferentes. */
-  var ETAPAS_ENTREGUE = ['validacao', 'concluido'];
+  var ETAPAS_ENTREGUE = ['validacao', 'release', 'concluido'];
 
   /* ═══ A REGRA DE NOVEMBRO — o ponto só entra DEPOIS do PM/PO ════════════════
    *
@@ -181,7 +181,8 @@
 
   /** O PONTO JÁ PODE SER CONTADO? */
   function liberaPontos(m, etapa) {
-    if (regraNova(m)) return etapa === 'concluido';
+    // Release (11/12/2026): o PM/PO ja aprovou — o ponto e liberado como no Concluido.
+    if (regraNova(m)) return etapa === 'concluido' || etapa === 'release';
     return ETAPAS_ENTREGUE.includes(etapa);
   }
 

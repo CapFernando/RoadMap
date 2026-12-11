@@ -142,6 +142,7 @@
     { id: 'planejado', rotulo: 'Planejado',           casa: function (m) { return H.colunaDe(m) === 'planejado'; } },
     { id: 'andamento', rotulo: 'Em andamento',        casa: function (m) { return H.colunaDe(m) === 'em_andamento'; } },
     { id: 'validacao', rotulo: 'Validação',           casa: function (m) { var c = H.colunaDe(m); return c === 'validacao' || c === 'validacao_area'; } },
+    { id: 'release',   rotulo: 'Release',             casa: function (m) { return H.colunaDe(m) === 'release'; } },
     { id: 'concluido', rotulo: 'Concluído',           casa: function (m) { return H.colunaDe(m) === 'concluido'; } },
     { id: 'negada',    rotulo: 'Negadas',             casa: function (m) { return H.colunaDe(m) === 'negada'; } },
     { id: 'atrasado',  rotulo: 'Atrasados',           casa: atrasada, cls: 'dg' },
@@ -243,7 +244,7 @@
   function prazoCel(m) {
     var c = H.colunaDe(m);
     if (c === 'negada') return { txt: '—', cor: 'var(--tx4)' };
-    if (c === 'concluido' || c === 'validacao' || c === 'validacao_area') {
+    if (c === 'concluido' || c === 'release' || c === 'validacao' || c === 'validacao_area') {
       var fim = W.PRAZO ? W.PRAZO.fimDoDev(m) : '';
       // Na area sem carimbo de entrega, o prazo do dev ainda e o que se le.
       if (!fim) return c === 'validacao_area' ? H.prazoTxt(m) : { txt: '—', cor: 'var(--tx4)' };

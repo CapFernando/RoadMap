@@ -57,8 +57,10 @@
   var H = AX.H;
 
   var FLUXO = ['backlog', 'levantar_req', 'planning', 'planejado', 'em_andamento',
-               'validacao_area', 'validacao', 'concluido'];
+               'validacao_area', 'validacao', 'release', 'concluido'];
   var ABAS = ['conversa'];
+
+  function DIAS_AREA() { return (window.HOMOLOGACAO && HOMOLOGACAO.DIAS_ATE_COBRAR) || 5; }
 
   // ── CSS proprio, injetado uma vez ────────────────────────────────────
   function css() {
@@ -296,7 +298,7 @@
       /* A DEPENDENCIA SO BARRA O PM/PO E A CONCLUSAO (`checkDepBlock`, dev.html;
          a regra `entregar`, 10/12/2026): comecar e mandar a area seguem. */
       if (abertos.length) {
-        out.push({ cls: '', trava: ['validacao', 'concluido'].indexOf(prox) >= 0, html: 'Pode ir à Validação da área, mas não vai à Validação PM/PO nem conclui enquanto ' + (abertos.length === 1 ? 'esta dependência estiver aberta' : 'estas dependências estiverem abertas') + ': ' +
+        out.push({ cls: '', trava: ['validacao', 'release', 'concluido'].indexOf(prox) >= 0, html: 'Pode ir à Validação da área, mas não vai à Validação PM/PO nem conclui enquanto ' + (abertos.length === 1 ? 'esta dependência estiver aberta' : 'estas dependências estiverem abertas') + ': ' +
           abertos.map(function (f) {
             return '<a href="' + H.hrefItem(f) + '" class="mono">' + H.esc(f.codigo || f.titulo) + '</a> (' + H.esc(rotEtapa(H.colunaDe(f))) + ')';
           }).join(', ') + '.' });
@@ -327,7 +329,7 @@
 
     if (window.HOMOLOGACAO && HOMOLOGACAO.cobraHomologacao(m, hoje)) {
       var dA = HOMOLOGACAO.diasNaArea(m, hoje);
-      out.push({ cls: '', trava: false, html: 'Há ' + H.plural(dA, 'dia', 'dias') + ' na Validação da área sem registro: falta dizer <b>quem homologou</b>' +
+      out.push({ cls: '', trava: false, html: 'Há ' + H.plural(dA, 'dia', 'dias') + ' na Validação da área sem registro: falta o <b>aceite do solicitante</b>' +
         (m.solicitante ? ' (o solicitante é ' + H.esc(m.solicitante) + ')' : '') + '.' });
     }
 
@@ -607,7 +609,7 @@
       b.push(pega);
     } else if (ctx.papel === 'admin' && col === 'validacao') {
       b.push(AC.botao('devolver', m, 'Devolver com motivo', 'btn perigo', { ico: 'undo' }));
-      b.push(AC.botao('validar', m, 'Validar e fechar', 'btnp ok', { ico: 'check' }));
+      b.push(AC.botao('validar', m, 'Aprovar', 'btnp ok', { ico: 'check', titulo: 'Vai para o Release (ou conclui, se já está na main)' }));
     } else if (ctx.papel === 'dev' && (col === 'em_andamento' || col === 'validacao_area')) {
       // A trava e a da regra `entregar` (`saveStatus`): a dependencia so barra o PM/PO.
       var pe = podeEntregar(m);
@@ -786,9 +788,11 @@
     var exigeArea = !window.HOMOLOGACAO || HOMOLOGACAO.ehEvolucao(m);
     h += sec('ENTREGA',
       dod(!!m.entregue_em, m.entregue_em ? 'Entregue pelo dev em ' + H.esc(H.dma(m.entregue_em)) : 'Entregue pelo dev') +
-      dod(!!hom, hom ? 'Homologado por ' + H.esc(hom.quem) + (hom.em ? ' em ' + H.esc(H.dma(hom.em)) : '') : 'Homologado pela área' + (exigeArea ? '' : ' (opcional em sustentação, com registro)')) +
-      dod(!!m.validado_por || col === 'concluido', m.validado_por ? 'Validado por ' + H.esc(m.validado_por) + (m.validado_em ? ' em ' + H.esc(H.dma(m.validado_em)) : '') : 'Validado pelo PM/PO') +
-      dod(!!m.em_producao, m.em_producao ? 'Em produção' + (m.producao_por ? ' (' + H.esc(m.producao_por) + ')' : '') : 'Em produção') +
+      dod(!!hom, hom ? (hom.tacito ? 'Aceite tácito (' + DIAS_AREA() + ' dias sem resposta da área)' : 'Aceite de ' + H.esc(hom.quem)) + (hom.em ? ' em ' + H.esc(H.dma(hom.em)) : '') +
+        (hom.por && !hom.tacito ? ' · registrado por ' + H.esc(hom.por) : '') : 'Aceite do solicitante' + (exigeArea ? '' : ' (sustentação: registro de quem validou)')) +
+      dod(!!m.validado_por || col === 'concluido' || col === 'release', m.validado_por ? 'Validado por ' + H.esc(m.validado_por) + (m.validado_em ? ' em ' + H.esc(H.dma(m.validado_em)) : '') : 'Validado pelo PM/PO') +
+      dod(!!(m.em_producao || (m.git_prova && m.git_prova.main_em)) || col === 'concluido', m.em_producao ? 'Em produção' + (m.producao_por ? ' (' + H.esc(m.producao_por) + ')' : '') :
+        m.git_prova && m.git_prova.main_em ? 'Código na main em ' + H.esc(H.dma(m.git_prova.main_em)) : 'Release: código na main') +
       areaRascunho(m, col));
 
     var refs = window.REFERENCIA ? REFERENCIA.daDemanda(m) : [];
@@ -945,17 +949,21 @@
       if (!HO) return out;
       var reg = HO.registro(m);
       if (reg) {
-        out.push({ tipo: 'aprovada', html: '<b>Homologado por ' + esc(reg.quem) + '</b>' + (reg.em ? ' em ' + esc(quandoEnt(reg.em)) : '') + '.' });
+        out.push({ tipo: 'aprovada', html: '<b>' + (reg.tacito ? 'Aceite tácito' : 'Aceite de ' + esc(reg.quem)) + '</b>' + (reg.em ? ' em ' + esc(quandoEnt(reg.em)) : '') +
+          (reg.por && !reg.tacito ? ' · registrado por ' + esc(reg.por) : '') + '.' });
         if (reg.obs) out.push({ tipo: 'nota', html: esc(reg.obs) });
         return out;
       }
       var dias = HO.diasNaArea(m, hoje);
       out.push(HO.cobraHomologacao(m, hoje)
-        ? { tipo: 'espera', html: '<b>Parada há ' + dias + ' dias na área.</b> Passou dos ' + HO.DIAS_ATE_COBRAR + ' dias combinados — quem homologou?' }
-        : { tipo: 'espera', html: '<b>Em homologação</b>' + (dias != null ? ' há ' + dias + ' dia(s)' : '') + '. Assim que a área conferir, registre aqui.' });
+        ? { tipo: 'espera', html: '<b>Parada há ' + dias + ' dias na área.</b> Passou dos ' + HO.DIAS_ATE_COBRAR + ' dias combinados — o solicitante aceitou?' }
+        : { tipo: 'espera', html: '<b>Em homologação</b>' + (dias != null ? ' há ' + dias + ' dia(s)' : '') + '. Quando o solicitante aceitar (conferindo em hml), registre o aceite aqui.' });
       return out;
     }
-    if (col === 'validacao') {
+    if (col === 'release') {
+      out.push({ tipo: 'aprovada', html: '<b>Aprovada pelo PM/PO</b>' + (m.validado_por ? ' (' + esc(m.validado_por) + ')' : '') +
+        (m.validado_em ? ' em ' + esc(quandoEnt(m.validado_em)) : '') + '. <b>Em Release:</b> conclui sozinha quando o código chegar à main.' });
+    } else if (col === 'validacao') {
       out.push({ tipo: 'espera', html: leitura
         ? '<b>Ainda não validada.</b>' + (m.entregue_em ? ' Entregue em ' + esc(quandoEnt(m.entregue_em)) + '.' : '')
         : '<b>Aguardando sua validação.</b> Confira o que foi implementado e aprove, ou devolva ao dev explicando o que falta.' +
@@ -1026,36 +1034,56 @@
               : '<span class="it-spk-av ok">Assinado. Pode concluir.</span>') + bt + '</div>';
   }
 
-  /* O CODIGO NO GIT (07/12/2026). A entrega so anda com a branch (Validacao da
-     area) e com o merge na main (Validacao PM/PO) — `travaGit` no Worker. Aqui:
-     o que ele ja comprovou (`git_prova`), o que falta quando a area venceu sem
-     main (`git_pendencia`) e a justificativa do dev, que a area de produto
-     aprova ou recusa (`git_justificativa`). */
+  /* O CODIGO NO GIT (07/12/2026; trilha desde 11/12/2026). O Kanban segue o
+     caminho dos repositorios — branch -> develop -> homolog -> main — e o
+     `travaGit` do Worker confere: a Validacao da area pede o merge na homolog,
+     o Concluido pede a main (o Release conclui sozinho quando ela chega). Aqui:
+     a trilha que ele ja comprovou (`git_prova`, com o PR de cada nivel), o que
+     falta quando a area venceu sem homolog (`git_pendencia`) e a justificativa
+     do dev, que a area de produto aprova ou recusa (`git_justificativa`). */
+  var GIT_COLS = ['em_andamento', 'validacao_area', 'validacao', 'release'];
+  function trilhaGit(m) {
+    var pr = (m && m.git_prova) || {};
+    var main = !!(pr.main_em || (m && m.em_producao));
+    return {
+      develop: !!pr.develop_em || !!pr.homolog_em || main,
+      homolog: !!pr.homolog_em || main,
+      main: main, pr: pr
+    };
+  }
   function gitSec(m, ctx) {
     var col = H.colunaDe(m);
     var pr = m.git_prova || {}, pd = m.git_pendencia, j = m.git_justificativa;
     /* Dados/BI nao passa pela trava (08/12/2026, `isentaTravaGit` no Worker):
        nem branch, nem main, nem justificativa — so o aviso. */
     if (m.dados_bi === true) {
-      if (['em_andamento', 'validacao_area', 'validacao'].indexOf(col) < 0) return '';
+      if (GIT_COLS.indexOf(col) < 0) return '';
       return '<section class="it-sec" id="it-git" aria-labelledby="it-git-t">' +
         '<h2 class="it-h2" id="it-git-t">CÓDIGO NO GIT</h2>' +
-        '<span class="note">Demanda de Dados/BI: anda sem branch, sem merge na main e sem justificativa.</span></section>';
+        '<span class="note">Demanda de Dados/BI: anda sem develop, homolog, main e sem justificativa.</span></section>';
     }
-    if (['em_andamento', 'validacao_area', 'validacao'].indexOf(col) < 0 && !pd && !j) return '';
+    var temProva = !!(pr.branch_em || pr.develop_em || pr.homolog_em || pr.main_em);
+    if (GIT_COLS.indexOf(col) < 0 && !pd && !j && !(col === 'concluido' && temProva)) return '';
     var AC = window.AXIS_ACOES;
     var dono = !!(AC && AC.contexto && AC.contexto().dono);
     var leitura = ctx.papel === 'consulta';
-    var temMain = !!(pr.main_em || m.em_producao);
-    var temBranch = !!(pr.branch_em || temMain);
-    var linha = function (ok, rot, txt) {
-      return '<div class="it-spk-l' + (ok ? ' ok' : '') + '">' + H.ico(ok ? 'check' : 'circle', 'style="color:var(' + (ok ? '--ok-t' : '--tx4') + ')"') +
-        '<span class="n">' + rot + '</span><span class="em">' + H.esc(txt) + '</span></div>';
+    var t = trilhaGit(m);
+    var link = function (url) {
+      return url ? ' <a href="' + H.esc(url) + '" target="_blank" rel="noopener noreferrer" title="Abrir o PR no GitHub">' + H.ico('external', 'style="font-size:12px"') + '</a>' : '';
     };
-    var h = linha(temBranch, 'Branch', pr.branch ? pr.branch + (pr.branch_em ? ' · ' + pr.branch_em : '') : temMain ? 'comprovada pelo merge na main' : 'conferida ao mandar para a Validação da área') +
-            linha(temMain, 'Main', pr.main_em ? 'merge em ' + pr.main_em : m.em_producao ? 'em produção pela esteira' : 'conferida ao mandar para a Validação PM/PO');
+    var linha = function (ok, rot, txt, url, papel) {
+      return '<div class="it-spk-l' + (ok ? ' ok' : '') + '">' + H.ico(ok ? 'check' : 'circle', 'style="color:var(' + (ok ? '--ok-t' : '--tx4') + ')"') +
+        '<span class="n">' + rot + '</span><span class="em">' + H.esc(txt) + link(url) + (papel ? ' <span class="note">· ' + H.esc(papel) + '</span>' : '') + '</span></div>';
+    };
+    var h = (pr.branch ? linha(true, 'Branch', pr.branch + (pr.branch_em ? ' · ' + H.dma(pr.branch_em) : ''), '', '') : '') +
+      linha(t.develop, 'Develop', pr.develop_em ? 'merge em ' + H.dma(pr.develop_em) : t.develop ? 'passou (está adiante)' : 'sem merge na develop', pr.develop_pr, 'referência') +
+      linha(t.homolog, 'Homolog', pr.homolog_em ? 'merge em ' + H.dma(pr.homolog_em) : t.homolog ? 'passou (está na main)' : 'sem merge na homolog', pr.homolog_pr, 'pede para a Validação da área') +
+      linha(t.main, 'Main', pr.main_em ? 'na main desde ' + H.dma(pr.main_em) : m.em_producao ? 'em produção pela esteira' : 'ainda não chegou', pr.main_pr, 'conclui o Release');
     if (pd) {
       h += '<div class="it-ent-av x-dg" data-git="pendencia">' + H.ico('undo') + '<span><b>Voltou para Em andamento em ' + H.esc(pd.em || '') + '.</b> ' + H.esc(pd.detalhe || '') + '</span></div>';
+    }
+    if (m.release_concluido && col === 'concluido') {
+      h += '<div class="it-ent-av x-ok" data-git="release">' + H.ico('check') + '<span><b>Concluída sozinha em ' + H.esc(H.dma(m.release_concluido.em)) + '</b> — ' + H.esc(m.release_concluido.motivo || 'código na main') + '.</span></div>';
     }
     if (j) {
       var st = { pendente: ['wn', 'Justificativa esperando a área de produto'], aprovada: ['ok', 'Justificativa aprovada pela área de produto'], recusada: ['dg', 'Justificativa recusada'] }[j.status] || ['', 'Justificativa'];
@@ -1065,23 +1093,27 @@
     }
     var bt = '';
     if (AC && !leitura) {
+      if (m.codigo && !t.main && ['dev', 'admin', 'analista'].indexOf(ctx.papel) >= 0) {
+        bt += AC.botao('gitConferir', m, 'Conferir no GitHub', 'btn', { ico: 'refresh', titulo: 'Atualiza a trilha develop / homolog / main agora' + (col === 'release' ? ' (e conclui se o código já chegou à main)' : '') });
+      }
       if (j && j.status === 'pendente' && dono) {
-        bt = AC.botao('gitRecusar', m, 'Recusar justificativa', 'btn perigo', { ico: 'undo' }) +
-             AC.botao('gitAprovar', m, 'Aprovar justificativa', 'btnp ok', { ico: 'check', titulo: 'A entrega anda sem branch e sem main' });
-      } else if ((!j || j.status === 'recusada') && !temMain && ['dev', 'admin', 'analista'].indexOf(ctx.papel) >= 0) {
-        bt = AC.botao('gitJustificar', m, 'Justificar entrega sem código', 'btn', { ico: 'info', titulo: 'Para entrega sem código no git: a área de produto aprova ou recusa' });
+        bt += AC.botao('gitRecusar', m, 'Recusar justificativa', 'btn perigo', { ico: 'undo' }) +
+              AC.botao('gitAprovar', m, 'Aprovar justificativa', 'btnp ok', { ico: 'check', titulo: 'A entrega anda sem código no git' });
+      } else if ((!j || j.status === 'recusada') && !t.main && ['dev', 'admin', 'analista'].indexOf(ctx.papel) >= 0) {
+        bt += AC.botao('gitJustificar', m, 'Justificar entrega sem código', 'btn', { ico: 'info', titulo: 'Para entrega sem código no git: a área de produto aprova ou recusa' });
       }
     }
     return '<section class="it-sec" id="it-git" aria-labelledby="it-git-t">' +
       '<h2 class="it-h2" id="it-git-t">CÓDIGO NO GIT</h2>' +
-      '<span class="note">A Validação da área pede a branch (AX-NNN no nome da branch ou no título do PR); a Validação PM/PO pede o merge na main.</span>' +
+      '<span class="note">O código com AX-NNN no nome da branch ou no título do PR. A Validação da área pede o merge na homolog; ' +
+      'o PM/PO pede também o aceite do solicitante; o Release conclui sozinho quando o código chega à main.</span>' +
       h + (bt ? '<div class="it-ent-ac">' + bt + '</div>' : '') + '</section>';
   }
 
   var COR_AVISO = { espera: ['wn', 'hourglass'], aprovada: ['ok', 'check'], rejeitada: ['dg', 'undo'], 'no-ar': ['ok', 'rocket'], 'fora-ar': ['', 'info'], nota: ['', 'info'] };
   function entregaSec(m, ctx) {
     var col = H.colunaDe(m);
-    if (['validacao_area', 'validacao', 'concluido'].indexOf(col) < 0) return '';
+    if (['validacao_area', 'validacao', 'release', 'concluido'].indexOf(col) < 0) return '';
     var AC = window.AXIS_ACOES;
     var admin = ctx.papel === 'admin';
     // Quem decide le "aguardando a sua validacao"; os outros, o fato (o `leitura` do admin).
@@ -1099,9 +1131,9 @@
     var bt = '';
     if (AC && admin && col === 'validacao') {
       bt = AC.botao('devolver', m, 'Devolver ao dev', 'btn perigo', { ico: 'undo', titulo: 'Volta para o dev, com o motivo que ele vai ler' }) +
-           AC.botao('validar', m, 'Aprovar entrega', 'btnp ok', { ico: 'check', titulo: 'Conclui a demanda com o seu nome como quem validou' });
+           AC.botao('validar', m, 'Aprovar entrega', 'btnp ok', { ico: 'check', titulo: 'Vai para o Release com o seu nome como quem validou; conclui quando o código chegar à main' });
     } else if (AC && col === 'validacao_area' && AC.disponiveis(m).some(function (d) { return d.acao === 'homologar'; })) {
-      bt = AC.botao('homologar', m, 'Registrar homologação', 'btnp', { ico: 'check', titulo: 'Registra quem homologou na área; enviar ao PM/PO é o passo seguinte' });
+      bt = AC.botao('homologar', m, 'Registrar aceite do solicitante', 'btnp', { ico: 'check', titulo: 'Registra quem aceitou a entrega; enviar ao PM/PO é o passo seguinte' });
     }
     return '<section class="it-sec it-ent' + (col === 'validacao' ? ' x-wn' : '') + '" id="it-entrega" aria-labelledby="it-ent-t">' +
       '<h2 class="it-h2" id="it-ent-t">' + (col === 'validacao_area' ? 'ENTREGA · NA ÁREA' : 'ENTREGA DO DEV') + '</h2>' + av +

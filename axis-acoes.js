@@ -70,16 +70,16 @@
      admin (`SP_TO_STATUS`) nao tem as validacoes — ali o arraste mantem o que
      estava —, e o do painel do dev (`STATUS_POR_ETAPA`) tem. */
   var STATUS_ADMIN = { backlog: 'recebida', levantar_req: 'recebida', planning: 'estimada', planejado: 'estimada',
-                       em_andamento: 'iniciada', concluido: 'iniciada', atrasado: 'iniciada', negada: 'negada' };
+                       em_andamento: 'iniciada', release: 'iniciada', concluido: 'iniciada', atrasado: 'iniciada', negada: 'negada' };
   var STATUS_DEV = { backlog: 'recebida', levantar_req: 'recebida', planning: 'estimada', planejado: 'estimada',
                      em_andamento: 'iniciada', validacao_area: 'iniciada', validacao: 'iniciada',
-                     concluido: 'iniciada', atrasado: 'iniciada' };
+                     release: 'iniciada', concluido: 'iniciada', atrasado: 'iniciada' };
   /* O que o painel do dev move (`ETAPAS_DO_DEV`, dev.html). O servidor devolve
      qualquer outra (`ETAPAS_QUE_O_DEV_MOVE`, worker.js). */
   var ETAPAS_DO_DEV = ['em_andamento', 'validacao_area', 'validacao'];
   var ETAPAS_COM_DEV = ['planejado', 'em_andamento', 'validacao_area', 'validacao'];
   var ETAPAS_VALIDAS = ['backlog', 'levantar_req', 'planning', 'planejado', 'em_andamento',
-                        'validacao_area', 'validacao', 'concluido', 'negada'];
+                        'validacao_area', 'validacao', 'release', 'concluido', 'negada'];
 
   function etapa(m) { return txt((m || {}).status_planejamento); }
   /** admin e analista tem a caneta do PM/PO para etapa; o dev, so a dele. */
@@ -189,7 +189,7 @@
 
   var ROTULOS = { backlog: 'Backlog', levantar_req: 'Em aprovação de requisitos', planning: 'Planning', planejado: 'Planejado',
                   em_andamento: 'Em Andamento', validacao_area: 'Validação da área', validacao: 'Validação PM/PO',
-                  concluido: 'Concluído', negada: 'Negada' };
+                  release: 'Release', concluido: 'Concluído', negada: 'Negada' };
   function rotulo(e) { return ROTULOS[e] || e; }
 
   /* A DATA DA ENTREGA DO DEV (`updateStatus`, dev.html): ir para a area
@@ -250,7 +250,7 @@
     }
     if (ehDev(c)) {
       // As barreiras do `saveStatus`, na ordem de la.
-      if (['validacao', 'concluido'].indexOf(etapa(m)) >= 0) return falha('Esta demanda está com o PM/PO e não pode ser alterada aqui.');
+      if (['validacao', 'release', 'concluido'].indexOf(etapa(m)) >= 0) return falha('Esta demanda está com o PM/PO e não pode ser alterada aqui.');
       if (ETAPAS_DO_DEV.indexOf(destino) < 0) return falha('Esta etapa não é movida pelo seu painel: quem move é o PM/PO.');
       if (destino !== 'em_andamento') return falha('Entregar pede as horas e o que foi implementado: use "Registrar entrega".');
       var HOd = mod(c, 'HOMOLOGACAO');
@@ -300,10 +300,23 @@
     if (gestoSemDev(m, 'concluido', m.dev, m.sprint_po, c)) {
       return falha('Esta entrega está sem responsável. Escolha o desenvolvedor antes de aprovar — sem ele a entrega não entra em nenhum relatório por pessoa.', 'dev');
     }
-    return { ok: true, msg: 'Entrega aprovada — demanda concluída.', patch: {
-      status_planejamento: 'concluido', status: 'concluida', concluido_em: String(c.agora).slice(0, 10),
-      validado_em: c.agora, validado_por: txt(c.quem) || 'admin', validacao_obs: '',
-      concluido_sem_sprint: semSprint } };
+    var selo = { validado_em: c.agora, validado_por: txt(c.quem) || 'admin', validacao_obs: '', concluido_sem_sprint: semSprint };
+    if (vaiDiretoAoConcluido(m)) {
+      return { ok: true, msg: 'Entrega aprovada — demanda concluída.', patch: Object.assign({
+        status_planejamento: 'concluido', status: 'concluida', concluido_em: String(c.agora).slice(0, 10) }, selo) };
+    }
+    return { ok: true, msg: 'Entrega aprovada — foi para o Release. Conclui sozinha quando o código chegar à main.', patch: Object.assign({
+      status_planejamento: 'release', status: 'iniciada' }, selo) };
+  }
+
+  /* APROVAR LEVA AO RELEASE (11/12/2026), e o Release conclui sozinho quando o
+     codigo chega a main (`conferirReleases` no Worker). Vai direto ao Concluido
+     o que nao espera a main: Dados/BI (sem git), a justificativa aprovada (sem
+     codigo) e o que ja tem a main comprovada (ou a marca de producao). */
+  function vaiDiretoAoConcluido(m) {
+    var pr = (m && m.git_prova) || {};
+    return !!(m && (m.dados_bi === true || m.epico === true || m.em_producao || pr.main_em ||
+                    (m.git_justificativa && m.git_justificativa.status === 'aprovada')));
   }
 
   /** DEVOLVER COM MOTIVO (`valDecidir(false)`): volta para Planejado. */
@@ -319,14 +332,18 @@
   }
 
   /** REGISTRAR A HOMOLOGACAO — grava o registro, SEM mover a demanda. */
+  /* O ACEITE DO SOLICITANTE (11/12/2026): o registro e o mesmo `homologacao`
+     de sempre, agora com QUEM REGISTROU (`por`, da sessao) e a evidencia
+     (`obs`). O PM/PO e o Release pedem o aceite — tambem no servidor. */
   function homologar(m, a, c) {
-    if (etapa(m) !== 'validacao_area') return falha('A homologação se registra na Validação da área.');
+    if (etapa(m) !== 'validacao_area') return falha('O aceite do solicitante se registra na Validação da área.');
     var HO = mod(c, 'HOMOLOGACAO');
-    if (HO && HO.registro(m)) return falha('A homologação desta demanda já foi registrada.');
+    if (HO && HO.registro(m)) return falha('O aceite desta demanda já foi registrado.');
     var quem = txt((a || {}).quem);
-    if (!quem) return falha('Informe quem homologou na área.', 'quem');
-    return { ok: true, msg: 'Homologação registrada — já pode seguir para o PM/PO.', patch: {
-      homologacao: { quem: quem.slice(0, 120), em: c.agora, ok: true, obs: txt((a || {}).obs).slice(0, 300) } } };
+    if (!quem) return falha('Informe quem aceitou a entrega (o solicitante).', 'quem');
+    return { ok: true, msg: 'Aceite registrado — já pode seguir para o PM/PO.', patch: {
+      homologacao: { quem: quem.slice(0, 120), em: c.agora, ok: true, obs: txt((a || {}).obs).slice(0, 300),
+                     por: txt(c.quem).slice(0, 120) } } };
   }
 
   /** REPLANEJAR O PRAZO — a entrega nova. So o PM/PO (ver o cabecalho). */
@@ -590,7 +607,7 @@
         .map(function (e) { return { v: e, r: rotulo(e), via: e === 'negada' ? 'negar' : 'mover' }; });
     }
     if (!ehDev(c) || !m || ehEpico(m)) return [];
-    if (['validacao', 'concluido', 'negada'].indexOf(atual) >= 0 || soLeitura(m, c)) return [];
+    if (['validacao', 'release', 'concluido', 'negada'].indexOf(atual) >= 0 || soLeitura(m, c)) return [];
     var entrega = destinosDeEntrega(m, c);
     return ETAPAS_DO_DEV.filter(function (e) {
       return e !== atual && (e === 'em_andamento' || entrega.indexOf(e) >= 0);
@@ -998,7 +1015,7 @@
     concluido: 'Quem conclui é o PM/PO, ao validar. Entregue para validação e ele fecha.'
   };
   // A dependencia aberta so barra Validacao PM/PO e Concluido (`checkDepBlock`, 10/12/2026).
-  var DEP_TRAVA = ['validacao', 'concluido'];
+  var DEP_TRAVA = ['validacao', 'release', 'concluido'];
   function travaSprintDoDev(m, destino, c) {
     var SP = mod(c, 'SPRINTPO');
     var r = SP ? SP.travaDeAlocacao(m, etapaGravada(m, c), destino, c && c.hoje) : null;
@@ -1113,7 +1130,7 @@
     if (!ehDev(c) && !ehPO(c)) return falha('As subtarefas são do dev e do PM/PO.');
     var l = soLeitura(m, c);
     if (l) return l;
-    if (['validacao', 'concluido', 'negada'].indexOf(etapa(m)) >= 0) return falha('Esta demanda está com o PM/PO e não pode ser alterada aqui.');
+    if (['validacao', 'release', 'concluido', 'negada'].indexOf(etapa(m)) >= 0) return falha('Esta demanda está com o PM/PO e não pode ser alterada aqui.');
     return { ok: true, patch: { subtarefas: SUB.paraGravar((a || {}).lista || []) }, msg: 'Subtarefas salvas.' };
   }
 
@@ -1668,7 +1685,7 @@
     var aberta = ['concluido', 'negada'].indexOf(col) < 0;
     if (papel === 'admin') {
       poe('editar', 'Editar', 'edit');
-      if (col === 'validacao_area' && !(HO && HO.registro(m))) poe('homologar', 'Registrar homologação', 'check');
+      if (col === 'validacao_area' && !(HO && HO.registro(m))) poe('homologar', 'Registrar aceite do solicitante', 'check');
       if (sit === 'aguardando') { poe('aprovarPausa', 'Aprovar pausa', 'check'); poe('recusarPausa', 'Recusar pausa', 'x'); }
       else if (sit === 'pausada') poe('retomar', 'Retomar', 'refresh');
       else if (aberta) poe('pausar', 'Pausar', 'pause');
@@ -1683,7 +1700,7 @@
       if (col !== 'concluido') poe('editar', 'Editar', 'edit');
       // Com o PM/PO, o dev ainda corrige o proprio texto (`btn-save-entrega`, dev.html).
       if (col === 'validacao') poe('salvarEntrega', 'Corrigir entrega', 'edit', 'btn', 'Horas, o que foi implementado e o resumo — sem mexer na etapa');
-      if (col === 'validacao_area' && !(HO && HO.registro(m))) poe('homologar', 'Registrar homologação', 'check');
+      if (col === 'validacao_area' && !(HO && HO.registro(m))) poe('homologar', 'Registrar aceite do solicitante', 'check');
       if (sit === 'aguardando') { var ped = P.pedido(m); if (ped && H.meusNomes().concat([quem()]).indexOf(ped.por) >= 0) poe('desistirPausa', 'Cancelar pedido de pausa', 'x'); }
       else if (sit === 'pausada') poe('retomar', 'Retomar', 'refresh');
       // Pedir pausa em qualquer etapa aberta (`devPausaRender`, dev.html).
@@ -1785,6 +1802,11 @@
       if (!v) return;
       return chamaGit('git-justificar', m, { texto: v.texto }, 'Justificativa enviada. A área de produto decide.');
     },
+    /* A TRILHA DO GIT A PEDIDO (11/12/2026): atualiza DEV / HML / PROD do card
+       e conclui o Release que ja chegou a main. */
+    gitConferir: function (m) {
+      return chamaGit('git-conferir', m, {}, 'Trilha do git conferida no GitHub.');
+    },
     gitAprovar: function (m) {
       return chamaGit('git-justificativa-decidir', m, { decisao: 'aprovar' }, 'Justificativa aprovada: a entrega pode seguir sem código no git.');
     },
@@ -1803,8 +1825,10 @@
          da regra (`validar`). */
       var SP = raiz.SPRINTPO;
       if (SP && !SP.doPO(m)) aviso += '\n\nSem sprint: a demanda fica marcada como concluída fora do planejamento.';
-      var v = await caixa({ titulo: 'Validar e fechar ' + cod(m), texto: '"' + (m.titulo || '') + '" passa para Concluído, com o seu nome como quem validou.' + aviso,
-        ok: 'Validar e fechar', verde: true, valida: validaCom('validar', m) });
+      var direto = vaiDiretoAoConcluido(m);
+      var v = await caixa({ titulo: 'Aprovar ' + cod(m), texto: '"' + (m.titulo || '') + '" passa para ' +
+        (direto ? 'Concluído' : 'Release (conclui sozinha quando o código chegar à main)') + ', com o seu nome como quem validou.' + aviso,
+        ok: 'Aprovar', verde: true, valida: validaCom('validar', m) });
       if (v) return aplicar('validar', m, {});
     },
 
@@ -1819,11 +1843,12 @@
     homologar: async function (m) {
       var HO = raiz.HOMOLOGACAO;
       var sol = HO ? HO.solicitante(m) : (m.solicitante || '');
-      var v = await caixa({ titulo: 'Registrar homologação de ' + cod(m),
-        texto: (sol ? 'Solicitante: ' + sol + ' — é quem homologa.' : 'Esta demanda está sem solicitante: é ele quem homologa.') + ' Registrar não move a demanda: enviar ao PM/PO é o passo seguinte.',
-        campos: [{ nome: 'quem', rotulo: 'Quem homologou', valor: sol, dica: 'Nome de quem conferiu na área', obrig: true },
-                 { nome: 'obs', rotulo: 'Observação (opcional)', dica: 'O que foi conferido' }],
-        ok: 'Registrar homologação', valida: validaCom('homologar', m) });
+      var v = await caixa({ titulo: 'Aceite do solicitante · ' + cod(m),
+        texto: (sol ? 'Solicitante: ' + sol + ' — é quem aceita a entrega, conferida em homologação.' : 'Esta demanda está sem solicitante: é ele quem aceita a entrega.') +
+          ' Registrar não move a demanda: enviar ao PM/PO é o passo seguinte.',
+        campos: [{ nome: 'quem', rotulo: 'Quem aceitou', valor: sol, dica: 'Nome do solicitante (ou de quem respondeu por ele)', obrig: true },
+                 { nome: 'obs', rotulo: 'Evidência (opcional)', dica: 'Ex.: aceite por e-mail em 10/12; conferido em hml com a área' }],
+        ok: 'Registrar aceite', valida: validaCom('homologar', m) });
       if (v) return aplicar('homologar', m, v);
     },
 
