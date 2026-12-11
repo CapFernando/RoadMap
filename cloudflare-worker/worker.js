@@ -243,6 +243,7 @@ const LIMITES = {
   'git-justificar': { max: 10,  janela: 60 },
   'git-justificativa-decidir': { max: 30, janela: 60 },
   'git-conferir':   { max: 20,  janela: 60 },
+  'git-sincronizar': { max: 4,  janela: 60 },
   'poker-abrir':    { max: 10,  janela: 60 },
   'poker-entrar':   { max: 20,  janela: 60 },
   'poker-votar':    { max: 60,  janela: 60 },
@@ -3431,7 +3432,7 @@ async function mainPorCommit(env, prs, buscar) {
       if (r.status === 404) continue;          // o repositorio nao tem esta (main ou master)
       if (!r.ok) throw new Error('github ' + r.status);
       const j = await r.json();
-      if (j && (j.status === 'behind' || j.status === 'identical')) return Object.assign({}, pr, { viaCommit: true });
+      if (j && (j.status === 'behind' || j.status === 'identical')) return Object.assign({}, pr, { viaCommit: true, viaCompare: true });
       break;
     }
   }
@@ -3441,6 +3442,14 @@ async function mainPorCommit(env, prs, buscar) {
 /** Os tres niveis do codigo no git: { develop, homolog, main, branch }. */
 async function niveisDoCodigo(env, codigo, buscar, querMain) {
   const prs = await prsDoCodigo(env, codigo, buscar);
+  const r = niveisDosPrs(prs);
+  const merged = prs.filter(pr => pr.merged);
+  if (!r.main && querMain && merged.length) r.main = await mainPorCommit(env, merged, buscar);
+  return r;
+}
+/** Os niveis a partir de uma lista de PRs da demanda (sem ir ao GitHub). Um PR
+ *  marcado `viaCommit` chegou por dentro de outro (o release): nao da branch. */
+function niveisDosPrs(prs) {
   const base = pr => String(pr.baseRefName || '');
   const merged = prs.filter(pr => pr.merged);
   const semHomolog = pr => !(pr.repository && pr.repository.homolog);
@@ -3448,10 +3457,8 @@ async function niveisDoCodigo(env, codigo, buscar, querMain) {
   const homolog = merged.find(pr => TRAVA_GIT_HOMOLOG.includes(base(pr))) ||
                   merged.find(pr => semHomolog(pr) && !TRAVA_GIT_MAIN.includes(base(pr))) || null;
   const develop = merged.find(pr => TRAVA_GIT_DEVELOP.includes(base(pr))) || null;
-  const doPr = prs.find(pr => pr.merged || String(pr.state || '').toUpperCase() === 'OPEN');
-  const r = { develop, homolog, main, branch: doPr ? doPr.repository.name + ':' + doPr.headRefName : '' };
-  if (!r.main && querMain && merged.length) r.main = await mainPorCommit(env, merged, buscar);
-  return r;
+  const doPr = prs.find(pr => !pr.viaCommit && (pr.merged || String(pr.state || '').toUpperCase() === 'OPEN'));
+  return { develop, homolog, main, branch: doPr ? doPr.repository.name + ':' + doPr.headRefName : '' };
 }
 
 /** Grava em `git_prova` o que os niveis comprovaram (a data e a do merge). */
@@ -3461,8 +3468,8 @@ function registraProvaGit(m, r, hoje) {
   if (r.branch && !prova.branch_em) { prova.branch_em = hoje; prova.branch = r.branch; }
   if (r.develop && !prova.develop_em) { prova.develop_em = dia(r.develop); prova.develop_pr = r.develop.url || ''; }
   if (r.homolog && !prova.homolog_em) { prova.homolog_em = dia(r.homolog); prova.homolog_pr = r.homolog.url || ''; }
-  if (r.main && !prova.main_em) { prova.main_em = r.main.viaCommit ? hoje : dia(r.main); prova.main_pr = r.main.url || ''; }
-  if (r.main && !prova.branch_em) { prova.branch_em = hoje; prova.branch = r.main.repository.name + ':' + r.main.headRefName; }
+  if (r.main && !prova.main_em) { prova.main_em = r.main.viaCompare ? hoje : dia(r.main); prova.main_pr = r.main.url || ''; }
+  if (r.main && !r.main.viaCommit && !prova.branch_em) { prova.branch_em = hoje; prova.branch = r.main.repository.name + ':' + r.main.headRefName; }
   m.git_prova = prova;
 }
 
@@ -3614,6 +3621,140 @@ function concluiRelease(m, ref) {
   if (!m.concluido_em) m.concluido_em = ref;
   m.release_concluido = { em: ref, por: TRAVA_GIT_QUEM, motivo: m.em_producao ? 'subiu para produção' : 'código na main' };
   delete m.git_pendencia;
+}
+
+/* ═══ A TRILHA DO GIT SOZINHA (11/12/2026) ══════════════════════════════════
+ *
+ * "esse conferir no git, terei que rodar um por um toda vez? nao conseguimos
+ *  fazer o sync nao?"
+ *
+ * O cron da esteira (15 em 15 minutos, horario comercial) le os PRs MERGEADOS
+ * da organizacao nos ultimos dias — UMA busca, e nao uma por demanda — e
+ * atualiza a trilha (`git_prova`) de toda demanda aberta que aparece neles. O
+ * Release que chegou a main conclui ali mesmo. Uma vez por dia (a primeira
+ * rodada) a janela e de 30 dias; nas outras, 3.
+ *
+ * QUAIS CODIGOS UM PR CARREGA: o do titulo e o da branch (como na trava) e, dos
+ * commits que entraram com ele, o da branch de cada "Merge pull request #N from
+ * dono/<branch>" e o do titulo de cada squash "... (#N)". E por ai que o PR de
+ * release (release/... -> main), sem codigo no titulo, leva cada demanda dele
+ * para a main. Texto livre de commit nao conta (referencia nao e entrega). */
+const SINC_GIT_DIAS = 3;
+const SINC_GIT_DIAS_FUNDO = 30;
+const SINC_GIT_PAGINAS = 6;
+
+/** Os codigos AX-NNN (normalizados, sem zero a esquerda) de um texto. */
+function codigosNoTexto(texto) {
+  const out = new Set();
+  const re = /(^|[^A-Za-z0-9])AX-?0*(\d+)(?!\d)/gi;
+  let m;
+  while ((m = re.exec(String(texto || '')))) out.add('AX-' + m[2]);
+  return [...out];
+}
+/** O que o PR leva: { diretos: [codigos do titulo/branch], porCommit: [dos commits] }. */
+function codigosDoPr(pr) {
+  const diretos = new Set(codigosNoTexto(pr && pr.title).concat(codigosNoTexto(pr && pr.headRefName)));
+  const porCommit = new Set();
+  for (const n of ((pr && pr.commits && pr.commits.nodes) || [])) {
+    const h = String((n && n.commit && n.commit.messageHeadline) || '');
+    const mg = h.match(/^Merge pull request #\d+ from [^/\s]+\/(\S+)/);
+    const alvo = mg ? mg[1] : (/\(#\d+\)\s*$/.test(h) ? h : '');
+    for (const c of codigosNoTexto(alvo)) if (!diretos.has(c)) porCommit.add(c);
+  }
+  return { diretos: [...diretos], porCommit: [...porCommit] };
+}
+const chaveCodigo = (c) => { const n = String(c || '').match(/^AX-?0*(\d+)$/i); return n ? 'AX-' + n[1] : ''; };
+
+/** Os PRs mergeados da organizacao desde `dias` atras, com os commits. */
+async function prsRecentes(env, dias, buscar) {
+  const desde = new Date(Date.now() - dias * 86400000).toISOString().slice(0, 10);
+  const q = 'query($q:String!,$depois:String){search(query:$q,type:ISSUE,first:50,after:$depois){pageInfo{hasNextPage endCursor}' +
+            'nodes{... on PullRequest{title headRefName headRefOid baseRefName merged mergedAt state url ' +
+            'repository{name homolog:ref(qualifiedName:"refs/heads/homolog"){name}} commits(first:100){nodes{commit{messageHeadline}}}}}}}';
+  const todos = [];
+  let depois = null;
+  for (let pag = 0; pag < SINC_GIT_PAGINAS; pag++) {
+    const d = await gqlGit(env, q, { q: 'org:' + TRAVA_GIT_ORG + ' is:pr is:merged merged:>=' + desde, depois }, buscar);
+    if (!d.search) throw new Error('github sem busca');
+    for (const pr of d.search.nodes || []) if (pr && pr.merged) todos.push(pr);
+    if (!d.search.pageInfo || !d.search.pageInfo.hasNextPage) break;
+    depois = d.search.pageInfo.endCursor;
+  }
+  return todos;
+}
+
+/** Aplica os PRs na base: a trilha de cada demanda aberta citada, e o Release
+ *  que chegou a main conclui. Puro (testavel). Devolve { atualizadas, concluidas }. */
+function aplicaSincGit(data, prs, ref) {
+  const porCod = new Map();
+  for (const pr of prs || []) {
+    const c = codigosDoPr(pr);
+    for (const k of c.diretos) { if (!porCod.has(k)) porCod.set(k, []); porCod.get(k).push(pr); }
+    for (const k of c.porCommit) { if (!porCod.has(k)) porCod.set(k, []); porCod.get(k).push(Object.assign({}, pr, { viaCommit: true })); }
+  }
+  const atualizadas = [], concluidas = [];
+  for (const m of (data && data.melhorias) || []) {
+    if (!m || m.oculto || m.mesclado_em || isentaTravaGit(m)) continue;
+    const e = String(m.status_planejamento || '');
+    if (e === 'concluido' || e === 'negada') continue;
+    const lista = porCod.get(chaveCodigo(m.codigo));
+    if (!lista) continue;
+    const antes = JSON.stringify(m.git_prova || null);
+    const r = niveisDosPrs(lista);
+    registraProvaGit(m, r, ref);
+    if (e === 'release' && mainComprovada(m)) { concluiRelease(m, ref); concluidas.push(m.codigo); }
+    if (e === 'release' && String(m.status_planejamento) === 'concluido') atualizadas.push(m.codigo);
+    else if (JSON.stringify(m.git_prova || null) !== antes) atualizadas.push(m.codigo);
+  }
+  return { atualizadas, concluidas };
+}
+
+/** A rodada: le a base, aplica os PRs recentes (e confere ate 5 Releases que
+ *  nao apareceram neles), e grava UMA vez se algo mudou. `fila` e a do historico. */
+async function sincronizaGit(env, gh, fila, dias, buscar) {
+  if (!travaGitLigada(env)) return { desligada: true };
+  const textoDaBase = (d) => textoDaBaseFila(d, fila);
+  const prs = await prsRecentes(env, dias || SINC_GIT_DIAS, buscar);
+  for (let tent = 0; ; tent++) {
+    const meta = await gh('contents/' + FILE_PATH + '?t=' + Date.now());
+    if (!meta.ok) throw new Error('ler base ' + meta.status);
+    const file = await meta.json();
+    const raw = await gh('contents/' + FILE_PATH + '?raw=' + Date.now(), { headers: { Accept: 'application/vnd.github.raw' } });
+    if (!raw.ok) throw new Error('ler base ' + raw.status);
+    const atual = JSON.parse(await raw.text());
+    const base = JSON.parse(JSON.stringify(atual));
+    const ref = hojeGit();
+    const r = aplicaSincGit(atual, prs, ref);
+    // Os Releases que os PRs recentes nao citaram: o compare, com teto.
+    let consultas = 0;
+    for (const m of atual.melhorias || []) {
+      if (consultas >= TRAVA_GIT_POR_GRAVACAO) break;
+      if (!m || m.oculto || m.mesclado_em || String(m.status_planejamento || '') !== 'release' || !m.codigo || isentaTravaGit(m)) continue;
+      if (r.atualizadas.includes(m.codigo)) continue;
+      consultas++;
+      let n;
+      try { n = await niveisDoCodigo(env, m.codigo, buscar, true); } catch (e) { continue; }
+      const antes = JSON.stringify(m.git_prova || null);
+      registraProvaGit(m, n, ref);
+      if (n.main || mainComprovada(m)) { concluiRelease(m, ref); r.concluidas.push(m.codigo); r.atualizadas.push(m.codigo); }
+      else if (JSON.stringify(m.git_prova || null) !== antes) r.atualizadas.push(m.codigo);
+    }
+    if (!r.atualizadas.length) return { prs: prs.length, atualizadas: [], concluidas: [], gravou: false };
+    registraHistorico(atual, base, TRAVA_GIT_QUEM, 'git');
+    atual.atualizado_em = new Date().toISOString();
+    const put = await gh('contents/' + FILE_PATH, {
+      method: 'PUT',
+      body: JSON.stringify({ message: 'chore: trilha do git sincronizada (' + r.atualizadas.length + ' demandas' +
+                                      (r.concluidas.length ? ', ' + r.concluidas.length + ' concluídas pelo Release' : '') + ')',
+                             content: toB64(textoDaBase(atual)), sha: file.sha }),
+    });
+    if (!put.ok) {
+      const t = await put.text();
+      if (conflitoDeSha(put.status, t) && tent < GRAVA_TENTATIVAS - 1) { if (fila) fila.length = 0; continue; }
+      throw new Error('gravar ' + put.status + ' ' + t.slice(0, 120));
+    }
+    return { prs: prs.length, atualizadas: r.atualizadas, concluidas: r.concluidas, gravou: true };
+  }
 }
 
 /* ═══ SALES OPS SEM TRAVAS, POR ENQUANTO (09/11/2026) ════════════════════
@@ -6041,6 +6182,26 @@ export default {
        ESPELHO_D1=1 acorda e volta. */
   async scheduled(event, env, ctx) {
     if (event && event.cron === ESTEIRA_CRON) {
+      /* A TRILHA DO GIT (`sincronizaGit`), no mesmo cron: a primeira rodada do
+         dia olha 30 dias para tras; as outras, 3. */
+      if (travaGitLigada(env)) {
+        const t1 = Date.now();
+        const agoraH = new Date(event.scheduledTime || Date.now());
+        const fundo = agoraH.getUTCHours() === 11 && agoraH.getUTCMinutes() < 15;
+        const filaG = [];
+        filaG.espelhoLigado = espelhoLigado(env) && !!env.POKER_DB;
+        const tarefaG = sincronizaGit(env, ghCliente(env), filaG, fundo ? SINC_GIT_DIAS_FUNDO : SINC_GIT_DIAS)
+          .then(async (r) => {
+            if (r && r.gravou) {
+              if (filaG.length) { try { await guardaHistorico(env, filaG); } catch (e) { console.log('historico: ' + ((e && e.message) || e)); } }
+              if (filaG.espelho) { try { await espelhoSincroniza(env.POKER_DB, filaG.espelho); } catch (e) { console.log('espelho: ' + ((e && e.message) || e)); } }
+            }
+            console.log(JSON.stringify({ acao: 'git-sincronizar', ok: true, origem: 'cron', ms: Date.now() - t1, prs: r && r.prs,
+                                         atualizadas: r && r.atualizadas, concluidas: r && r.concluidas }));
+          })
+          .catch(e => console.log(JSON.stringify({ acao: 'git-sincronizar', ok: false, origem: 'cron', ms: Date.now() - t1, motivo: String((e && e.message) || e) })));
+        if (ctx && ctx.waitUntil) ctx.waitUntil(tarefaG); else await tarefaG;
+      }
       if (!esteiraLigada(env)) return;
       const t0 = Date.now();
       const tarefa = esteiraDispara(env, [])
@@ -8446,6 +8607,22 @@ async function rotear(request, env, _histFila) {
         // Justificativa nova espera o produto: vira aviso (a decisao nao).
         if (!decidirJ) (_histFila.avisos = _histFila.avisos || []).push({ tipo: 'justificativa_git', id: alvoJ.id, codigo: alvoJ.codigo || '', quem: quemJ });
         return json({ ok: true, codigo: alvoJ.codigo || '', git_justificativa: alvoJ.git_justificativa }, 200, headers);
+      }
+    }
+
+    /* ─── SINCRONIZAR A TRILHA DO GIT AGORA (admin) ──────────────────────────
+       A mesma rodada do cron (`sincronizaGit`), a pedido e com a janela que
+       se quiser (padrao 30 dias): serve para a primeira carga. */
+    if (body.action === 'git-sincronizar') {
+      const permS = await exigePapel(env, body, ['admin'], headers);
+      if (permS.recusa) return permS.recusa;
+      if (!travaGitLigada(env)) return json({ error: 'git_desligado', detail: 'A conferência do GitHub não está ligada neste ambiente.' }, 409, headers);
+      const diasS = Math.min(90, Math.max(1, Number(body.dias) || SINC_GIT_DIAS_FUNDO));
+      try {
+        const rS = await sincronizaGit(env, gh, _histFila, diasS);
+        return json(Object.assign({ ok: true, dias: diasS }, rS), 200, headers);
+      } catch (e) {
+        return json({ error: 'git_indisponivel', detail: 'Não foi possível sincronizar agora: ' + String((e && e.message) || e).slice(0, 160) }, 503, headers);
       }
     }
 
