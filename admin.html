@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="8b501bfa36">
+<html lang="pt-BR" data-build="0e57d65d99">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -17171,7 +17171,8 @@ async function valDecidir(aprovar, obs, idExplicito) {
        axis-acoes.js: o Release conclui sozinho quando o codigo chega a main.
        Direto ao Concluido so o que nao espera a main. */
     const _gp = m.git_prova || {};
-    const _direto = m.dados_bi === true || m.epico === true || !!m.em_producao || !!_gp.main_em ||
+    // Por enquanto o Aprovar conclui (RELEASE_NO_APROVAR do axis-acoes.js).
+    const _direto = true || m.dados_bi === true || m.epico === true || !!m.em_producao || !!_gp.main_em ||
                     !!(m.git_justificativa && m.git_justificativa.status === 'aprovada');
     m.status_planejamento = _direto ? 'concluido' : 'release';
     m.status = _direto ? 'concluida' : 'iniciada';
