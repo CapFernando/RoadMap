@@ -609,7 +609,7 @@
       b.push(pega);
     } else if (ctx.papel === 'admin' && col === 'validacao') {
       b.push(AC.botao('devolver', m, 'Devolver com motivo', 'btn perigo', { ico: 'undo' }));
-      b.push(AC.botao('validar', m, 'Aprovar', 'btnp ok', { ico: 'check', titulo: 'Vai para o Release (ou conclui, se já está na main)' }));
+      b.push(AC.botao('validar', m, 'Aprovar', 'btnp ok', { ico: 'check', titulo: 'Conclui a demanda com o seu nome como quem validou' }));
     } else if (ctx.papel === 'dev' && (col === 'em_andamento' || col === 'validacao_area')) {
       // A trava e a da regra `entregar` (`saveStatus`): a dependencia so barra o PM/PO.
       var pe = podeEntregar(m);
@@ -1131,7 +1131,7 @@
     var bt = '';
     if (AC && admin && col === 'validacao') {
       bt = AC.botao('devolver', m, 'Devolver ao dev', 'btn perigo', { ico: 'undo', titulo: 'Volta para o dev, com o motivo que ele vai ler' }) +
-           AC.botao('validar', m, 'Aprovar entrega', 'btnp ok', { ico: 'check', titulo: 'Vai para o Release com o seu nome como quem validou; conclui quando o código chegar à main' });
+           AC.botao('validar', m, 'Aprovar entrega', 'btnp ok', { ico: 'check', titulo: 'Conclui a demanda com o seu nome como quem validou' });
     } else if (AC && col === 'validacao_area' && AC.disponiveis(m).some(function (d) { return d.acao === 'homologar'; })) {
       bt = AC.botao('homologar', m, 'Registrar aceite do solicitante', 'btnp', { ico: 'check', titulo: 'Registra quem aceitou a entrega; enviar ao PM/PO é o passo seguinte' });
     }

@@ -313,7 +313,13 @@
      codigo chega a main (`conferirReleases` no Worker). Vai direto ao Concluido
      o que nao espera a main: Dados/BI (sem git), a justificativa aprovada (sem
      codigo) e o que ja tem a main comprovada (ou a marca de producao). */
+  /* POR ENQUANTO (11/12/2026): "aprovar PMPO manda pra concluido, ainda nao
+     manda pra release". A etapa fica no quadro, mas o Aprovar conclui; para
+     voltar a mandar ao Release, ligue aqui e no Worker (`TRAVA_RELEASE_LIGADA`)
+     e no admin.html. */
+  var RELEASE_NO_APROVAR = false;
   function vaiDiretoAoConcluido(m) {
+    if (!RELEASE_NO_APROVAR) return true;
     var pr = (m && m.git_prova) || {};
     return !!(m && (m.dados_bi === true || m.epico === true || m.em_producao || pr.main_em ||
                     (m.git_justificativa && m.git_justificativa.status === 'aprovada')));

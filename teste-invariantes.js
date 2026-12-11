@@ -25652,9 +25652,9 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     // Validar e devolver: os campos do `valDecidir`.
     const val = { id: 'v', codigo: 'AX-1', status_planejamento: 'validacao', dev: 'Ana', horas_realizadas: 8, tipo: 'evolucao' };
     const rv = R_.validar(val, {}, ctx('admin'));
-    ok(rv.ok && rv.patch.status_planejamento === 'release' && rv.patch.status === 'iniciada' && rv.patch.validado_por === 'Paula PO' &&
-       rv.patch.validado_em === AGORA && !rv.patch.concluido_em && rv.patch.validacao_obs === '',
-       'validar grava o selo de quem validou e leva ao Release (conclui quando o codigo chegar a main)', JSON.stringify(rv.patch));
+    ok(rv.ok && rv.patch.status_planejamento === 'concluido' && rv.patch.status === 'concluida' && rv.patch.validado_por === 'Paula PO' &&
+       rv.patch.validado_em === AGORA && rv.patch.concluido_em === AGORA.slice(0, 10) && rv.patch.validacao_obs === '',
+       'validar grava o selo de quem validou e, por enquanto (RELEASE_NO_APROVAR desligado), conclui direto', JSON.stringify(rv.patch));
     const rvMain = R_.validar(Object.assign({}, val, { git_prova: { main_em: '2026-11-04' } }), {}, ctx('admin'));
     const rvBi = R_.validar(Object.assign({}, val, { dados_bi: true }), {}, ctx('admin'));
     ok(rvMain.ok && rvMain.patch.status_planejamento === 'concluido' && rvMain.patch.concluido_em === '2026-11-05' &&
@@ -31603,10 +31603,14 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        'entrega com git: trava Spike e Sales Ops, mas Dados/BI anda sem git (08/12/2026) — o aceite vale para todas');
     const servT = { melhorias: [
       { id: 'n', codigo: 'AX-8', status_planejamento: 'validacao', primeira_validacao_em: '2026-12-14' },
-      { id: 'o', codigo: 'AX-9', status_planejamento: 'validacao', primeira_validacao_em: '2026-12-02' } ] };
+      { id: 'o', codigo: 'AX-9', status_planejamento: 'validacao', primeira_validacao_em: '2026-12-02' },
+      { id: 'p', codigo: 'AX-10', status_planejamento: 'release', primeira_validacao_em: '2026-12-14' } ] };
     const exT = G.travaGitExigencias({ melhorias: servT.melhorias.map(m => Object.assign({}, m, { status_planejamento: 'concluido' })) }, servT)
       .map(x => x.codigo + ':' + x.precisa).join();
-    ok(exT === 'AX-8:main', 'entrega com git: do PM/PO ao Concluido pede a main — menos quem entrou no PM/PO antes do Release existir (a transicao)', exT);
+    ok(exT === 'AX-10:main', 'entrega com git: por enquanto (TRAVA_RELEASE_LIGADA desligada) o Aprovar do PM/PO conclui sem a main; o Release que existir conclui com ela', exT);
+    ok(/const TRAVA_RELEASE_LIGADA = false;/.test(W) && /var RELEASE_NO_APROVAR = false;/.test(fs.readFileSync(__dirname + '/axis-acoes.js', 'utf8')) &&
+       /const _direto = true \|\|/.test(fs.readFileSync(__dirname + '/admin.html', 'utf8')),
+       'aprovar conclui (11/12/2026): o Worker, o app e o admin.html desligados juntos');
 
     // As telas nao forjam prova, pendencia nem justificativa.
     const forja = mov({ a: { git_justificativa: { status: 'aprovada', texto: 'inventada' }, git_prova: { main_em: '2026-12-01' } } });
@@ -31753,14 +31757,26 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
          'sincronizacao do git: o Release que chegou a main conclui; quem nao aparece nos PRs (e Dados/BI) fica como esta', JSON.stringify(rs));
       const vezes = [];
       pendentes.push((async () => {
-        const pags = [{ hasNextPage: true, endCursor: 'c1', nodes: [hml] }, { hasNextPage: false, nodes: [rel, { merged: false }] }];
-        const lidos = await G.prsRecentes({ GH_ORG_TOKEN: 't' }, 3, async (u, o) => {
+        const relGrande = Object.assign({}, rel, { id: 'R1', commits: { pageInfo: { hasNextPage: true, endCursor: 'k1' }, nodes: rel.commits.nodes } });
+        const resp = (data) => ({ ok: true, json: async () => ({ data }) });
+        const lidos = await G.prsRecentes({ GH_ORG_TOKEN: 't' }, 2, async (u, o) => {
           const b = JSON.parse(o.body); vezes.push(b.variables);
-          const pg = pags[vezes.length - 1];
-          return { ok: true, json: async () => ({ data: { search: { pageInfo: { hasNextPage: pg.hasNextPage, endCursor: pg.endCursor }, nodes: pg.nodes } } }) };
+          if (b.variables.id) return resp({ node: { commits: { pageInfo: { hasNextPage: false }, nodes: [{ commit: { messageHeadline: 'Merge pull request #7 from audaxcapitalsa/feat/AX-4321-x' } }] } } });
+          const q = b.variables.q;
+          if (/ base:main$/.test(q)) return resp({ search: { pageInfo: { hasNextPage: false }, nodes: [relGrande] } });
+          if (/ base:master$/.test(q)) return resp({ search: { pageInfo: { hasNextPage: false }, nodes: [] } });
+          return resp({ search: b.variables.depois ? { pageInfo: { hasNextPage: false }, nodes: [{ merged: false }] }
+                                                   : { pageInfo: { hasNextPage: true, endCursor: 'c1' }, nodes: [hml] } });
         });
-        ok(lidos.length === 2 && vezes.length === 2 && vezes[1].depois === 'c1' && /is:merged merged:>=\d{4}-\d{2}-\d{2}/.test(vezes[0].q) && /org:audaxcapitalsa/.test(vezes[0].q),
-           'sincronizacao do git: uma busca paginada dos PRs mergeados da organizacao na janela', JSON.stringify(vezes));
+        const qs = vezes.map(v => v.q || ('node ' + v.id));
+        const fatia = qs.find(q => / -base:main -base:master$/.test(q)) || '';
+        ok(lidos.length === 2 && !lidos.incompleto && vezes.length === 5 && /org:audaxcapitalsa is:pr is:merged merged:>=\d{4}-\d{2}-\d{2} base:main/.test(qs[0]) &&
+           qs[2] === 'node R1' && /merged:\d{4}-\d{2}-\d{2}\.\.\d{4}-\d{2}-\d{2} -base:main -base:master/.test(fatia) && vezes[4].depois === 'c1' &&
+           G.codigosDoPr(lidos[0]).porCommit.includes('AX-4321'),
+           'sincronizacao do git: os releases (com todos os commits) numa busca, o resto em fatias paginadas', JSON.stringify(qs));
+        vezes.length = 0;
+        const cortado = await G.prsRecentes({ GH_ORG_TOKEN: 't' }, 2, async () => resp({ search: { pageInfo: { hasNextPage: true, endCursor: 'z' }, nodes: [hml] } }));
+        ok(cortado.incompleto === true && cortado.length === 30, 'sincronizacao do git: o teto de chamadas corta a busca e avisa (incompleto)', String(cortado.length));
       })().catch((e) => ok(false, 'sincronizacao do git: busca', e.message)));
       const sch = corpo(W, 'async scheduled(event, env, ctx) {') || '';
       ok(/if \(travaGitLigada\(env\)\)/.test(sch) && /sincronizaGit\(env, ghCliente\(env\), filaG, fundo \? SINC_GIT_DIAS_FUNDO : SINC_GIT_DIAS\)/.test(sch) &&
