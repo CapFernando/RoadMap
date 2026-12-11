@@ -504,7 +504,7 @@
       var AC = window.AXIS_ACOES;
       var fila = AC && AC.mostraNoPainel ? vs.filter(function (m) {
         var c = H.colunaDe(m);
-        return !String(m.dev || '').trim() && ['em_andamento', 'validacao_area', 'validacao', 'concluido', 'negada'].indexOf(c) < 0 &&
+        return !String(m.dev || '').trim() && ['em_andamento', 'validacao_area', 'validacao', 'release', 'concluido', 'negada'].indexOf(c) < 0 &&
           AC.mostraNoPainel(m, AC.contexto(), 'fila');
       }) : [];
       if (fila.length) linha('inbox', 'var(--in-t)', '<b>' + H.plural(fila.length, 'demanda', 'demandas') + '</b> na fila do time, sem dono', fila, '#inicio/meu',

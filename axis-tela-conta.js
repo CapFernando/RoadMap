@@ -62,7 +62,7 @@
     var mes = H.hoje().slice(0, 7);
     var noMes = minhas.filter(function (m) { return CAP.diaDaEntrega(m).slice(0, 7) === mes; });
     var concl = noMes.filter(function (m) { return H.colunaDe(m) === 'concluido'; });
-    var entregues = noMes.filter(function (m) { return ['validacao_area', 'validacao', 'concluido'].indexOf(H.colunaDe(m)) >= 0; });
+    var entregues = noMes.filter(function (m) { return ['validacao_area', 'validacao', 'release', 'concluido'].indexOf(H.colunaDe(m)) >= 0; });
     var noPrazo = entregues.filter(function (m) { return !(PZ && PZ.atrasouNaEntrega(m)); }).length;
     var pts = 0, nomes = H.meusNomes();
     CAP.porDev(vs, mes + '-01', mes + '-31').forEach(function (r) { if (nomes.indexOf(r.nome) >= 0) pts += r.entregue; });

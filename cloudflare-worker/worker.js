@@ -242,6 +242,7 @@ const LIMITES = {
   'dev-publish':    { max: 40,  janela: 60 },
   'git-justificar': { max: 10,  janela: 60 },
   'git-justificativa-decidir': { max: 30, janela: 60 },
+  'git-conferir':   { max: 20,  janela: 60 },
   'poker-abrir':    { max: 10,  janela: 60 },
   'poker-entrar':   { max: 20,  janela: 60 },
   'poker-votar':    { max: 60,  janela: 60 },
@@ -511,7 +512,7 @@ async function loginLivre(db, base) {
 //
 // Consequencia assumida: o cumprimento so passa a valer de agora em diante. O mes
 // corrente comeca sem "comprometido no inicio", porque de fato nao houve.
-const MES_ETAPAS = ['planejado', 'em_andamento', 'validacao_area', 'validacao'];
+const MES_ETAPAS = ['planejado', 'em_andamento', 'validacao_area', 'validacao', 'release'];
 
 function mesValido(v) {
   return /^\d{4}-(0[1-9]|1[0-2])$/.test(String(v || ''));
@@ -1570,7 +1571,7 @@ async function exigePapel(env, body, papeis, headers) {
 const SP_PARA_STATUS = {
   backlog: 'recebida', levantar_req: 'recebida', planning: 'estimada',
   planejado: 'estimada', em_andamento: 'iniciada', validacao: 'iniciada',
-  concluido: 'concluida', negada: 'negada',
+  release: 'iniciada', concluido: 'concluida', negada: 'negada',
 };
 
 // Volta do `status` para a etapa, escolhendo sempre a MENOS AVANCADA quando duas
@@ -1608,7 +1609,7 @@ const STATUS_PARA_SP = {
 const PONTOS_PADRAO = 3;
 
 const ETAPAS_ALOCADA = ['planejado', 'em_andamento', 'validacao_area',
-                        'validacao', 'concluido'];
+                        'validacao', 'release', 'concluido'];
 
 function normalizaEstados(data) {
   if (!data || !Array.isArray(data.melhorias)) return 0;
@@ -1960,7 +1961,7 @@ function carimbaAreaValidacao(recebido, servidor) {
        (ele encerra o prazo) e o `validacao_area_em` some ao sair da area.
        Vale o do servidor; sem ele, aceita a data valida que veio (a carga
        retroativa pelo historico); sem nenhuma, nasce hoje ao entrar. */
-    const naValidacao = ['validacao_area', 'validacao'].includes(String(m.status_planejamento || ''));
+    const naValidacao = ['validacao_area', 'validacao', 'release'].includes(String(m.status_planejamento || ''));
     const pvServ = velha && /^\d{4}-\d{2}-\d{2}/.test(String(velha.primeira_validacao_em || ''))
       ? String(velha.primeira_validacao_em).slice(0, 10) : '';
     const pvVeio = /^\d{4}-\d{2}-\d{2}/.test(String(m.primeira_validacao_em || ''))
@@ -2273,6 +2274,13 @@ function promoveAreaVencida(data, hoje) {
     // O GitHub nao respondeu para esta (ver `conferirGitDasVencidas`): fica na area.
     if (m.__gitSegura) continue;
     m.status_planejamento = 'validacao';
+    /* O ACEITE TACITO (11/12/2026): o PM/PO pede o aceite do solicitante, e a
+       area que nao respondeu em cinco dias uteis aceitou calada. Fica escrito
+       assim — quem le o card sabe que ninguem assinou. */
+    if (!m.homologacao || !String(m.homologacao.quem || '').trim()) {
+      m.homologacao = { quem: String(m.solicitante || '').trim() || 'Área solicitante', em: ref, ok: true, tacito: true,
+                        por: 'Roadmap (automático)', obs: 'Aceite tácito: ' + DIAS_UTEIS_NA_AREA + ' dias úteis na Validação da área sem resposta.' };
+    }
     movidas.push({ id: m.id, codigo: m.codigo || m.id, dias_uteis: n, desde: de });
   }
   return movidas;
@@ -2622,7 +2630,7 @@ function fechadasNoServidor(servidor) {
  * prazo, fica fora da contagem do fechamento"): a conclusao depois do
  * fechamento nao soma fechada nem pontos na sprint fechada (sprint.js,
  * situacaoNaSprint). Sair de fechada continua proibido. */
-const ETAPAS_JA_ENTREGUES = ['validacao_area', 'validacao', 'concluido'];
+const ETAPAS_JA_ENTREGUES = ['validacao_area', 'validacao', 'release', 'concluido'];
 function chaveSprintW(r) { r = String(r || ''); return r.slice(6, 10) + r.slice(3, 5) + r.slice(1, 2); }
 function diaUtilAteW(d, fer) {
   const dt = new Date(d + 'T12:00:00Z');
@@ -2820,7 +2828,7 @@ const TIPOS_LIVRES_DA_SPRINT = [];
 const TEMAS_SEM_SPRINT = ['mvvalh3cantyz'];          // tema "Auto"
 const PROJETOS_SEM_SPRINT = ['prj-mumpeiq0-bkq6r'];  // projeto "AudaxAuto" (EP-011)
 const ETAPAS_POS_PLANNING = ['planejado', 'em_andamento', 'validacao_area',
-                             'validacao', 'concluido', 'atrasado'];
+                             'validacao', 'release', 'concluido', 'atrasado'];
 
 function alocacaoSemSprint(recebido, servidor, papel, hoje, produto) {
   if (!recebido || !Array.isArray(recebido.melhorias)) return [];
@@ -2859,7 +2867,7 @@ function alocacaoSemSprint(recebido, servidor, papel, hoje, produto) {
     if (!cruza && !comeca && !conclui) continue;
     /* TIME DE PRODUTO SEM SPRINT EM PLANEJADO, NA VALIDACAO E NO FECHAMENTO
        (24/11/2026): mesma regra de `SPRINTPO.travaDeAlocacao` com `opts.produto`. */
-    if (produto && ['planejado', 'validacao_area', 'validacao', 'concluido'].includes(depois)) continue;
+    if (produto && ['planejado', 'validacao_area', 'validacao', 'release', 'concluido'].includes(depois)) continue;
     if (TIPOS_LIVRES_DA_SPRINT.includes(String(m.tipo || '').toLowerCase())) continue;
     if (TEMAS_SEM_SPRINT.includes(String(m.tema_id || '').trim()) ||
         PROJETOS_SEM_SPRINT.includes(String(m.projeto_id || '').trim())) continue;
@@ -2925,7 +2933,7 @@ function diasDeAtraso(m, hoje) {
   // Depois de entregue, a referencia e a data da ENTREGA, e nao o dia de hoje:
   // e o que faz o atraso de quem entregou tarde congelar em vez de crescer.
   const entregue = String((m && m.entregue_em) || '').slice(0, 10);
-  const ref = (etapa === 'validacao' && /^\d{4}-\d{2}-\d{2}$/.test(entregue))
+  const ref = ((etapa === 'validacao' || etapa === 'release') && /^\d{4}-\d{2}-\d{2}$/.test(entregue))
     ? entregue : hoje;
   // O prazo EFETIVO: o combinado mais os dias parados ate `ref`.
   const entrega = prazoEfetivo(m, ref);
@@ -2959,7 +2967,7 @@ function diasDeAtraso(m, hoje) {
 // / planning, segue editavel: ali nada foi prometido, e e onde o dev de fato
 // precisa registrar uma previsao.
 const ETAPAS_DATA_TRAVADA = ['planejado', 'em_andamento', 'validacao_area',
-                             'validacao', 'concluido'];
+                             'validacao', 'release', 'concluido'];
 
 function travaDatasComprometidas(recebido, servidor) {
   if (!recebido || !Array.isArray(recebido.melhorias)) return [];
@@ -3240,57 +3248,66 @@ function entrandoEmValidacaoSemHoras(recebido, servidor) {
  *
  * "Preciso ajustar o roadmap, onde na esteira preciso travar o desenvolvimento.
  *  So permitir entregar quando a demanda tiver sido levada para MAIN."
- * "Homologacao necessito de branch, validar branch e main (PM/PO)."
  * "Quero que trave tudo. Aceitar justificativa do dev, mas o fluxo de aprovacao
- *  seguira do produto. Validar PR entao e branchs. Sobre a passagem validacao
- *  area e PM/PO, so passar apos main comprovada. Ao findar os 5 dias e nao
- *  tiver, voltar para em andamento com registro do que falta para dev."
+ *  seguira do produto. Validar PR entao e branchs."
  *
- * A REGRA, pela etapa de DESTINO (vale de qualquer origem):
- *   Validacao da area (homologacao)  a branch da demanda
- *   Validacao PM/PO                  o merge na main
- *   Concluido, sem passar pelo PM/PO o merge na main (senao seria atalho)
+ * O FLUXO ALINHADO AO GIT (11/12/2026): "hoje possui uma trava no kanban para
+ * mover para PM/PO apenas se tiver codigo na main, e nao temos uma etapa de
+ * release, nao temos flag de homolog, de develop, de aceite do solicitante".
+ * Nos repositorios o caminho e branch -> develop -> homolog -> main (a main
+ * recebe pelo PR de release/). O Kanban passou a seguir o mesmo caminho:
+ *
+ *   Validacao da area   o merge na HOMOLOG (o solicitante confere em hml)
+ *   Validacao PM/PO     o merge na homolog + o ACEITE DO SOLICITANTE
+ *   Release             o mesmo do PM/PO (o PM/PO aprovou; espera subir)
+ *   Concluido           o codigo na MAIN (ou a marca `em_producao` do deploy)
+ *
+ * A etapa Release sai SOZINHA para Concluido quando a main chega
+ * (`conferirReleases`, em toda gravacao, e o `deploy-versao`).
  *
  * TODA DEMANDA, de toda frente, Spike inclusive, e por toda porta: painel do
- * dev, API e o publish do Admin (PM/PO). EXCETO Dados/BI (08/12/2026: "essa
- * task esta marcada que e de dados, mesmo assim o dev nao consegue movimentar
- * exigindo PR ou Main, nao deveria exigir"): a demanda com `dados_bi` anda sem
- * branch e sem main, e a vencida na area sobe pela promocao normal. A unica saida e a JUSTIFICATIVA: o dev
- * escreve por que a entrega nao tem codigo (`git-justificar`) e a area de
- * produto aprova ou recusa (`git-justificativa-decidir`). Aprovada, a demanda
- * anda sem branch e sem main.
+ * dev, API e o publish do Admin (PM/PO). EXCETO Dados/BI (08/12/2026): a demanda
+ * com `dados_bi` anda sem git (o aceite continua). A saida para entrega sem
+ * codigo e a JUSTIFICATIVA: o dev escreve (`git-justificar`) e a area de
+ * produto aprova (`git-justificativa-decidir`). Aprovada, anda sem git.
  *
- * COMO SE PROVA, no GitHub da organizacao (TRAVA_GIT_ORG):
- *   branch  um PR (aberto ou mergeado) com o codigo AX-NNN no titulo ou na
- *           branch; ou, sem PR, uma branch com o codigo em algum repositorio.
- *   main    um PR MERGEADO em main (ou master) com o codigo no titulo ou na
- *           branch — ou a marca `em_producao`, que a esteira do AXCRED grava no
- *           merge para a main (o PR "homolog -> main" nao leva o codigo no
- *           titulo; o `deploy-versao` le os merges de dentro dele).
- * O corpo do PR NAO conta: ali o codigo aparece tambem como referencia
- * ("depende da AX-..."), e um PR alheio liberaria a demanda.
- * O que foi comprovado fica em `git_prova` — a tela mostra, e a promocao da
- * area nao pergunta de novo.
+ * COMO SE PROVA, no GitHub da organizacao (TRAVA_GIT_ORG), por PRs com o codigo
+ * AX-NNN no titulo ou na branch (o corpo NAO conta: ali o codigo aparece como
+ * referencia, "depende da AX-...", e um PR alheio liberaria a demanda):
+ *   develop  PR mergeado na develop (so referencia: nao trava nada)
+ *   homolog  PR mergeado na homolog; no repositorio SEM homolog, o merge na
+ *            branch de integracao dele (qualquer base que nao seja a main)
+ *   main     PR mergeado na main (ou master) com o codigo; ou, como o PR de
+ *            release (homolog -> main) nao leva o codigo, o commit da branch
+ *            ja contido na main (compare do GitHub); ou a marca `em_producao`.
+ * Main comprovada vale por homolog (o codigo passou por ela).
+ * O que foi comprovado fica em `git_prova` (data e PR de cada nivel) — o card
+ * mostra a trilha DEV / HML / PROD.
  *
- * OS CINCO DIAS DA AREA: vencidos, a demanda so sobe para o PM/PO com a main
- * comprovada. Sem ela, VOLTA para Em andamento, na sprint corrente, com o que
- * falta registrado em `git_pendencia` para o dev (`conferirGitDasVencidas`,
- * chamada antes de toda `promoveAreaVencida`). Se o GitHub nao responder, a
- * demanda fica na area ate a proxima gravacao — nao sobe e nao volta no escuro.
+ * A TRANSICAO: demanda que entrou no PM/PO antes da etapa Release existir
+ * (`TRAVA_RELEASE_DESDE`) conclui como antes, sem a main.
  *
- * O SECRET `GH_ORG_TOKEN` (token so-leitura de PRs e conteudo da organizacao)
- * LIGA A TRAVA. Sem ele, tudo segue como antes — o deploy nao trava ninguem
- * antes de o token existir. Com ele, se o GitHub nao responder, a movimentacao
- * e recusada (503) e nada e gravado: na duvida, nao entrega.
+ * OS CINCO DIAS DA AREA: vencidos, a demanda so sobe para o PM/PO com a
+ * homolog comprovada. Sem ela, VOLTA para Em andamento, na sprint corrente, com
+ * o que falta em `git_pendencia` (`conferirGitDasVencidas`, antes de toda
+ * `promoveAreaVencida`). Se o GitHub nao responder, fica na area.
+ *
+ * O SECRET `GH_ORG_TOKEN` (so-leitura de PRs e conteudo da organizacao) LIGA A
+ * TRAVA DO GIT. Sem ele, o git nao trava ninguem (o aceite trava). Com ele, se o
+ * GitHub nao responder, a movimentacao e recusada (503): na duvida, nao entrega.
  *
  *     npx wrangler secret put GH_ORG_TOKEN
  */
 const TRAVA_GIT_ORG = 'audaxcapitalsa';
 const TRAVA_GIT_MAIN = ['main', 'master'];
-const TRAVA_GIT_NOME = { validacao_area: 'Validação da área', validacao: 'Validação PM/PO', concluido: 'Concluído' };
+const TRAVA_GIT_HOMOLOG = ['homolog'];
+const TRAVA_GIT_DEVELOP = ['develop'];
+// O dia em que a etapa Release passou a existir (ver A TRANSICAO).
+const TRAVA_RELEASE_DESDE = '2026-12-11';
+const TRAVA_GIT_NOME = { validacao_area: 'Validação da área', validacao: 'Validação PM/PO', release: 'Release', concluido: 'Concluído' };
 // So o servidor escreve estes campos: as telas mandam o que leram, e o publish devolve o do servidor.
 const TRAVA_GIT_CAMPOS = ['git_prova', 'git_pendencia', 'git_justificativa'];
-// Consultas ao GitHub que a promocao da area faz por gravacao (o resto fica para a seguinte).
+// Consultas ao GitHub que a promocao da area (e a conferencia do Release) faz por gravacao.
 const TRAVA_GIT_POR_GRAVACAO = 5;
 const TRAVA_GIT_QUEM = 'Roadmap (automático)';
 
@@ -3315,6 +3332,15 @@ function isentaTravaGit(m) {
 function mainComprovada(m) {
   return !!(m && (m.em_producao || (m.git_prova && m.git_prova.main_em)));
 }
+function homologComprovada(m) {
+  return !!(m && (mainComprovada(m) || (m.git_prova && m.git_prova.homolog_em)));
+}
+/** O ACEITE DO SOLICITANTE: o registro `homologacao` (quem aceitou), o mesmo
+ *  que a Validacao da area ja pedia na tela (homologacao.js). */
+function aceiteRegistrado(m) {
+  const h = m && m.homologacao;
+  return !!(h && typeof h === 'object' && String(h.quem || '').trim() && h.ok !== false);
+}
 
 /** O publish e o painel do dev devolvem os campos do git ao valor do servidor. */
 function preservaCamposGit(recebido, servidor) {
@@ -3333,7 +3359,8 @@ function preservaCamposGit(recebido, servidor) {
   }
 }
 
-/** O que cada demanda que esta MUDANDO de etapa precisa provar no git. */
+/** O que cada demanda que esta MUDANDO de etapa precisa provar: o nivel do git
+ *  (`precisa`: homolog | main) e, para o PM/PO e o Release, o aceite. */
 function travaGitExigencias(recebido, servidor) {
   if (!recebido || !Array.isArray(recebido.melhorias)) return [];
   const antes = new Map();
@@ -3346,13 +3373,17 @@ function travaGitExigencias(recebido, servidor) {
     const orig = String(velha.status_planejamento || '');
     if (nova === orig) continue;
     let precisa = '';
-    if (nova === 'validacao_area') precisa = 'branch';
-    else if (nova === 'validacao') precisa = 'main';
-    else if (nova === 'concluido' && orig !== 'validacao') precisa = 'main';
-    if (!precisa) continue;
-    if (isentaTravaGit(m) || isentaTravaGit(velha)) continue;   // Dados/BI: sem git
+    if (nova === 'validacao_area' || nova === 'validacao' || nova === 'release') precisa = 'homolog';
+    else if (nova === 'concluido') {
+      // A TRANSICAO: quem ja estava no PM/PO antes do Release conclui como antes.
+      const entrouNoPO = String(velha.primeira_validacao_em || velha.entregue_em || '').slice(0, 10);
+      precisa = (orig === 'validacao' && entrouNoPO && entrouNoPO < TRAVA_RELEASE_DESDE) ? '' : 'main';
+    }
+    if (isentaTravaGit(m) || isentaTravaGit(velha)) precisa = '';   // Dados/BI: sem git
+    const aceite = (nova === 'validacao' || nova === 'release') && m.epico !== true && velha.epico !== true;
+    if (!precisa && !aceite) continue;
     const codigo = String(m.codigo || velha.codigo || '').trim().toUpperCase();
-    fora.push({ m, codigo, etapa: nova, precisa });
+    fora.push({ m, codigo, etapa: nova, precisa, aceite });
   }
   return fora;
 }
@@ -3370,71 +3401,97 @@ async function gqlGit(env, query, variables, buscar) {
   return j.data;
 }
 
-/** Os PRs da organizacao com o codigo no titulo ou na branch. */
+/** Os PRs da organizacao com o codigo no titulo ou na branch. Cada um diz se o
+ *  repositorio tem a branch homolog (sem ela, a integracao dele faz as vezes). */
 async function prsDoCodigo(env, codigo, buscar) {
   const q = 'query($q:String!){search(query:$q,type:ISSUE,first:50){nodes{... on PullRequest{' +
-            'title headRefName baseRefName merged state url repository{name}}}}}';
+            'title headRefName headRefOid baseRefName merged mergedAt state url ' +
+            'repository{name homolog:ref(qualifiedName:"refs/heads/homolog"){name}}}}}}';
   const d = await gqlGit(env, q, { q: 'org:' + TRAVA_GIT_ORG + ' is:pr "' + codigo + '"' }, buscar);
   if (!d.search) throw new Error('github sem busca');
   return (d.search.nodes || []).filter(pr => pr && (codigoNoTexto(codigo, pr.title) ||
                                                     codigoNoTexto(codigo, pr.headRefName)));
 }
 
-/** Uma branch com o codigo em algum repositorio da organizacao (sem PR). "repo:branch" ou "". */
-async function branchDoCodigo(env, codigo, buscar) {
-  const num = (String(codigo).match(/(\d+)$/) || [])[1];
-  if (!num) return '';
-  const q = 'query($org:String!,$cod:String!,$depois:String){organization(login:$org){' +
-            'repositories(first:100,after:$depois){pageInfo{hasNextPage endCursor}' +
-            'nodes{name refs(refPrefix:"refs/heads/",query:$cod,first:20){nodes{name}}}}}}';
-  let depois = null;
-  for (let pag = 0; pag < 5; pag++) {
-    const d = await gqlGit(env, q, { org: TRAVA_GIT_ORG, cod: num, depois }, buscar);
-    const repos = d.organization && d.organization.repositories;
-    if (!repos) throw new Error('github sem organizacao');
-    for (const r of repos.nodes || []) {
-      for (const ref of (r && r.refs && r.refs.nodes) || []) {
-        if (ref && codigoNoTexto(codigo, ref.name)) return r.name + ':' + ref.name;
-      }
+/** O commit da branch ja esta na main? (o PR de release nao leva o codigo no
+ *  titulo, mas leva os commits). `compare/main...sha`: "behind" ou "identical"
+ *  quer dizer que a main contem o commit. Devolve o PR que chegou, ou null. */
+async function mainPorCommit(env, prs, buscar) {
+  const vistos = new Set();
+  for (const pr of prs) {
+    const repo = pr && pr.repository && pr.repository.name, sha = pr && pr.headRefOid;
+    if (!repo || !sha || vistos.has(repo + sha) || vistos.size >= 3) continue;
+    vistos.add(repo + sha);
+    for (const alvo of TRAVA_GIT_MAIN) {
+      const r = await (buscar || fetch)('https://api.github.com/repos/' + TRAVA_GIT_ORG + '/' + encodeURIComponent(repo) +
+                                        '/compare/' + alvo + '...' + encodeURIComponent(sha), {
+        method: 'GET',
+        headers: { Authorization: 'bearer ' + env.GH_ORG_TOKEN, Accept: 'application/vnd.github+json', 'User-Agent': 'audax-roadmap-worker' },
+      });
+      if (r.status === 404) continue;          // o repositorio nao tem esta (main ou master)
+      if (!r.ok) throw new Error('github ' + r.status);
+      const j = await r.json();
+      if (j && (j.status === 'behind' || j.status === 'identical')) return Object.assign({}, pr, { viaCommit: true });
+      break;
     }
-    if (!repos.pageInfo || !repos.pageInfo.hasNextPage) return '';
-    depois = repos.pageInfo.endCursor;
   }
-  return '';
+  return null;
 }
 
-/** Confere no git cada demanda que esta entrando em validacao ou concluido, e
- *  grava em `git_prova` o que comprovou (limpando a pendencia).
+/** Os tres niveis do codigo no git: { develop, homolog, main, branch }. */
+async function niveisDoCodigo(env, codigo, buscar, querMain) {
+  const prs = await prsDoCodigo(env, codigo, buscar);
+  const base = pr => String(pr.baseRefName || '');
+  const merged = prs.filter(pr => pr.merged);
+  const semHomolog = pr => !(pr.repository && pr.repository.homolog);
+  const main = merged.find(pr => TRAVA_GIT_MAIN.includes(base(pr))) || null;
+  const homolog = merged.find(pr => TRAVA_GIT_HOMOLOG.includes(base(pr))) ||
+                  merged.find(pr => semHomolog(pr) && !TRAVA_GIT_MAIN.includes(base(pr))) || null;
+  const develop = merged.find(pr => TRAVA_GIT_DEVELOP.includes(base(pr))) || null;
+  const doPr = prs.find(pr => pr.merged || String(pr.state || '').toUpperCase() === 'OPEN');
+  const r = { develop, homolog, main, branch: doPr ? doPr.repository.name + ':' + doPr.headRefName : '' };
+  if (!r.main && querMain && merged.length) r.main = await mainPorCommit(env, merged, buscar);
+  return r;
+}
+
+/** Grava em `git_prova` o que os niveis comprovaram (a data e a do merge). */
+function registraProvaGit(m, r, hoje) {
+  const prova = Object.assign({}, m.git_prova || {});
+  const dia = pr => String((pr && pr.mergedAt) || '').slice(0, 10) || hoje;
+  if (r.branch && !prova.branch_em) { prova.branch_em = hoje; prova.branch = r.branch; }
+  if (r.develop && !prova.develop_em) { prova.develop_em = dia(r.develop); prova.develop_pr = r.develop.url || ''; }
+  if (r.homolog && !prova.homolog_em) { prova.homolog_em = dia(r.homolog); prova.homolog_pr = r.homolog.url || ''; }
+  if (r.main && !prova.main_em) { prova.main_em = r.main.viaCommit ? hoje : dia(r.main); prova.main_pr = r.main.url || ''; }
+  if (r.main && !prova.branch_em) { prova.branch_em = hoje; prova.branch = r.main.repository.name + ':' + r.main.headRefName; }
+  m.git_prova = prova;
+}
+
+/** Confere cada demanda que esta entrando em validacao, release ou concluido: o
+ *  aceite (sempre) e o git (com o secret), gravando em `git_prova` o comprovado.
  *  Devolve { desligada } | { erro } | { presos: [{codigo, etapa, falta}] }. */
 async function travaGit(env, recebido, servidor, buscar) {
   const exig = travaGitExigencias(recebido, servidor);
   if (!exig.length) return { presos: [] };
-  if (!travaGitLigada(env)) {
-    console.log(JSON.stringify({ acao: 'trava-git-desligada', codigos: exig.map(x => x.codigo) }));
-    return { desligada: true, presos: [] };
-  }
-  const hoje = hojeGit();
   const presos = [];
   for (const x of exig) {
+    if (x.aceite && !aceiteRegistrado(x.m)) presos.push({ codigo: x.codigo || '(sem código)', etapa: x.etapa, falta: 'aceite' });
+  }
+  const doGit = exig.filter(x => x.precisa);
+  if (!travaGitLigada(env)) {
+    if (doGit.length) console.log(JSON.stringify({ acao: 'trava-git-desligada', codigos: doGit.map(x => x.codigo) }));
+    return presos.length ? { presos } : { desligada: true, presos: [] };
+  }
+  const hoje = hojeGit();
+  for (const x of doGit) {
     if (justificativaAprovada(x.m)) continue;    // o produto liberou sem codigo
-    if (mainComprovada(x.m)) { delete x.m.git_pendencia; continue; }
+    if (x.precisa === 'homolog' ? homologComprovada(x.m) : mainComprovada(x.m)) { delete x.m.git_pendencia; continue; }
     if (!x.codigo) { presos.push({ codigo: '(sem código)', etapa: x.etapa, falta: x.precisa }); continue; }
-    let main = null, branch = '';
-    try {
-      const prs = await prsDoCodigo(env, x.codigo, buscar);
-      main = prs.find(pr => pr.merged && TRAVA_GIT_MAIN.includes(String(pr.baseRefName || ''))) || null;
-      const doPr = prs.find(pr => pr.merged || String(pr.state || '').toUpperCase() === 'OPEN');
-      if (doPr) branch = doPr.repository.name + ':' + doPr.headRefName;
-      if (!branch && !main && x.precisa === 'branch') branch = await branchDoCodigo(env, x.codigo, buscar);
-    } catch (e) {
-      return { erro: String((e && e.message) || e) };
-    }
-    const ok = x.precisa === 'branch' ? !!(branch || main) : !!main;
+    let r;
+    try { r = await niveisDoCodigo(env, x.codigo, buscar, x.precisa === 'main'); }
+    catch (e) { return { erro: String((e && e.message) || e) }; }
+    registraProvaGit(x.m, r, hoje);
+    const ok = x.precisa === 'homolog' ? !!(r.homolog || r.main) : !!r.main;
     if (!ok) { presos.push({ codigo: x.codigo, etapa: x.etapa, falta: x.precisa }); continue; }
-    const prova = Object.assign({}, x.m.git_prova || {});
-    if (branch && !prova.branch_em) { prova.branch_em = hoje; prova.branch = branch; }
-    if (main) { prova.main_em = hoje; prova.main_pr = main.url || ''; if (!prova.branch_em) { prova.branch_em = hoje; prova.branch = main.repository.name + ':' + main.headRefName; } }
-    x.m.git_prova = prova;
     delete x.m.git_pendencia;
   }
   return { presos };
@@ -3450,16 +3507,19 @@ function recusaTravaGit(res, headers) {
   }
   if (!res.presos || !res.presos.length) return null;
   const FALTA = {
-    branch: 'não achei branch nem PR com o código',
-    main: 'o código ainda não foi mergeado na main',
+    homolog: 'o código ainda não foi mergeado na homolog',
+    main: 'o código ainda não chegou à main',
+    aceite: 'falta registrar o aceite do solicitante',
   };
-  return json({ error: 'sem_codigo_no_git',
+  const soAceite = res.presos.every(p => p.falta === 'aceite');
+  return json({ error: soAceite ? 'sem_aceite' : 'sem_codigo_no_git',
                 codigos: res.presos.map(p => p.codigo),
                 demandas: res.presos,
-                detail: 'A entrega só anda com o código no git (repositórios da ' + TRAVA_GIT_ORG + '): ' +
+                detail: (soAceite ? 'A entrega só segue com o aceite do solicitante: ' : 'A entrega só anda com o código no git (repositórios da ' + TRAVA_GIT_ORG + '): ') +
                         res.presos.map(p => p.codigo + ' para ' + (TRAVA_GIT_NOME[p.etapa] || p.etapa) + ', ' + FALTA[p.falta]).join('; ') +
-                        '. A Validação da área pede a branch (AX-NNN no nome da branch ou no título do PR); a Validação PM/PO pede o merge na main. ' +
-                        'Sem código no git, registre a justificativa no card para a área de produto aprovar.' },
+                        '. A Validação da área pede o merge na homolog; a Validação PM/PO e o Release pedem também o aceite do solicitante (registrado na Validação da área); ' +
+                        'o Concluído pede o código na main. ' +
+                        (soAceite ? '' : 'Sem código no git, registre a justificativa no card para a área de produto aprovar.') },
               409, headers);
 }
 
@@ -3474,7 +3534,7 @@ function areaVencidaGit(m, feriados, ref) {
 }
 
 /** Volta para Em andamento, na sprint corrente, com o que falta para o dev. */
-function voltaDaAreaSemMain(m, ref, data) {
+function voltaDaAreaSemHomolog(m, ref, data) {
   m.status_planejamento = 'em_andamento';
   m.status = 'iniciada';
   m.validacao_area_em = '';
@@ -3483,22 +3543,25 @@ function voltaDaAreaSemMain(m, ref, data) {
   const doPO = String(m.sprint_po || '');
   if (cur && doPO !== cur && !fechadas.has(cur) && !fechadas.has(doPO)) {
     if (!Array.isArray(m.sprint_po_historico)) m.sprint_po_historico = [];
-    m.sprint_po_historico.push({ sprint: cur, em: ref, por: TRAVA_GIT_QUEM, motivo: 'Voltou da Validação da área sem merge na main' });
+    m.sprint_po_historico.push({ sprint: cur, em: ref, por: TRAVA_GIT_QUEM, motivo: 'Voltou da Validação da área sem merge na homolog' });
     m.sprint_po = cur; m.sprint_po_em = ref; m.sprint_po_por = TRAVA_GIT_QUEM;
   }
   m.git_pendencia = {
-    em: ref, origem: 'area_vencida', falta: 'main',
-    detalhe: 'Venceram os ' + DIAS_UTEIS_NA_AREA + ' dias úteis na Validação da área e o código não chegou à main. ' +
-             'Leve o PR para a main e entregue de novo, ou registre a justificativa para a área de produto aprovar.',
+    em: ref, origem: 'area_vencida', falta: 'homolog',
+    detalhe: 'Venceram os ' + DIAS_UTEIS_NA_AREA + ' dias úteis na Validação da área e o código não chegou à homolog. ' +
+             'Leve o PR para a homolog e entregue de novo, ou registre a justificativa para a área de produto aprovar.',
   };
 }
 
-/** Antes de toda `promoveAreaVencida`: a vencida sem main volta, a com main sobe
- *  (pela promocao), e a que nao deu para conferir fica marcada para nao subir. */
+/** Antes de toda `promoveAreaVencida`: a vencida sem homolog volta, a com homolog
+ *  sobe (pela promocao), e a que nao deu para conferir fica marcada para nao subir.
+ *  E, no mesmo passo, o RELEASE que ja chegou a main vai para Concluido. */
 async function conferirGitDasVencidas(env, data, buscar) {
-  if (!travaGitLigada(env) || !data || !Array.isArray(data.melhorias)) return null;
-  const feriados = new Set(feriadosISO(data));
+  if (!data || !Array.isArray(data.melhorias)) return null;
   const ref = hojeGit();
+  const concluidas = conferirReleasesSemGit(data, ref);
+  if (!travaGitLigada(env)) return null;
+  const feriados = new Set(feriadosISO(data));
   const segura = (m) => Object.defineProperty(m, '__gitSegura', { value: true, enumerable: false, configurable: true });
   const voltaram = [];
   let consultas = 0;
@@ -3506,25 +3569,51 @@ async function conferirGitDasVencidas(env, data, buscar) {
     if (!m || m.oculto || m.mesclado_em) continue;
     if (String(m.status_planejamento || '') !== 'validacao_area') continue;
     if (!areaVencidaGit(m, feriados, ref)) continue;
-    if (isentaTravaGit(m)) continue;                                 // Dados/BI: sobe pela promocao
-    if (justificativaAprovada(m) || mainComprovada(m)) continue;     // sobe pela promocao
-    if (!m.codigo) { voltaDaAreaSemMain(m, ref, data); voltaram.push(m.id); continue; }
+    if (isentaTravaGit(m)) continue;                                   // Dados/BI: sobe pela promocao
+    if (justificativaAprovada(m) || homologComprovada(m)) continue;    // sobe pela promocao
+    if (!m.codigo) { voltaDaAreaSemHomolog(m, ref, data); voltaram.push(m.id); continue; }
     if (consultas >= TRAVA_GIT_POR_GRAVACAO) { segura(m); continue; }
     consultas++;
-    let main = null;
-    try {
-      main = (await prsDoCodigo(env, m.codigo, buscar))
-        .find(pr => pr.merged && TRAVA_GIT_MAIN.includes(String(pr.baseRefName || ''))) || null;
-    } catch (e) { segura(m); continue; }
-    if (main) {
-      m.git_prova = Object.assign({}, m.git_prova || {}, { main_em: ref, main_pr: main.url || '' });
-      continue;
-    }
-    voltaDaAreaSemMain(m, ref, data);
+    let r;
+    try { r = await niveisDoCodigo(env, m.codigo, buscar, false); }
+    catch (e) { segura(m); continue; }
+    registraProvaGit(m, r, ref);
+    if (r.homolog || r.main) continue;
+    voltaDaAreaSemHomolog(m, ref, data);
     voltaram.push(m.codigo);
   }
-  if (voltaram.length) console.log(JSON.stringify({ acao: 'area-vencida-sem-main', voltaram }));
+  if (voltaram.length) console.log(JSON.stringify({ acao: 'area-vencida-sem-homolog', voltaram }));
+  // O RELEASE: o que ainda nao tem a main comprovada, conferido no GitHub (com teto).
+  for (const m of data.melhorias) {
+    if (consultas >= TRAVA_GIT_POR_GRAVACAO) break;
+    if (!m || m.oculto || m.mesclado_em || String(m.status_planejamento || '') !== 'release') continue;
+    if (!m.codigo || isentaTravaGit(m)) continue;
+    consultas++;
+    let r;
+    try { r = await niveisDoCodigo(env, m.codigo, buscar, true); }
+    catch (e) { continue; }                  // fica no Release ate a proxima gravacao
+    registraProvaGit(m, r, ref);
+    if (r.main) { concluiRelease(m, ref); concluidas.push(m.codigo); }
+  }
+  if (concluidas.length) console.log(JSON.stringify({ acao: 'release-concluido', concluidas }));
   return voltaram;
+}
+
+/** Release com a main ja comprovada (ou Dados/BI, ou justificativa): conclui. */
+function conferirReleasesSemGit(data, ref) {
+  const feitas = [];
+  for (const m of data.melhorias) {
+    if (!m || m.oculto || m.mesclado_em || String(m.status_planejamento || '') !== 'release') continue;
+    if (mainComprovada(m) || isentaTravaGit(m) || justificativaAprovada(m)) { concluiRelease(m, ref); feitas.push(m.codigo || m.id); }
+  }
+  return feitas;
+}
+function concluiRelease(m, ref) {
+  m.status_planejamento = 'concluido';
+  m.status = 'concluida';
+  if (!m.concluido_em) m.concluido_em = ref;
+  m.release_concluido = { em: ref, por: TRAVA_GIT_QUEM, motivo: m.em_producao ? 'subiu para produção' : 'código na main' };
+  delete m.git_pendencia;
 }
 
 /* ═══ SALES OPS SEM TRAVAS, POR ENQUANTO (09/11/2026) ════════════════════
@@ -4256,7 +4345,7 @@ function criandoTituloRepetido(recebido, servidor) {
    So a TRANSICAO: o que ja estava assim no servidor nao trava a gravacao de
    outra coisa. */
 function entrandoNoTrabalhoSemDev(recebido, servidor) {
-  const ETAPAS = ['em_andamento', 'validacao_area', 'validacao'];
+  const ETAPAS = ['em_andamento', 'validacao_area', 'validacao', 'release'];
   if (!recebido || !Array.isArray(recebido.melhorias)) return [];
   const antes = new Map();
   for (const m of (servidor && servidor.melhorias) || []) if (m && m.id) antes.set(m.id, m);
@@ -4571,7 +4660,7 @@ function corrigeProjetoInvalido(data) {
 // mundo por um card. Devolve a etapa para 'backlog' e informa quais mexeu, para a
 // tela avisar.
 function corrigeSemDev(data) {
-  const ETAPAS = ['planejado', 'em_andamento', 'validacao_area', 'validacao'];
+  const ETAPAS = ['planejado', 'em_andamento', 'validacao_area', 'validacao', 'release'];
   const ajustados = [];
   for (const m of (data.melhorias || [])) {
     if (!m || m.mesclado_em) continue;
@@ -5235,7 +5324,7 @@ function pokerRanking(data, agora) {
     const etapa = String(m.status_planejamento || '');
     const emMaos = etapa === 'planejado' || etapa === 'em_andamento';
     const dia = diaLocalBR(m.entregue_em || m.concluido_em || '');
-    const contaEntrega = !!dia && (etapa === 'validacao' || etapa === 'concluido');
+    const contaEntrega = !!dia && (etapa === 'validacao' || etapa === 'release' || etapa === 'concluido');
     const pts = Number(m.poker_pontos);
     const pontos = Number.isFinite(pts) ? pts : 0;
 
@@ -7592,9 +7681,11 @@ async function rotear(request, env, _histFila) {
          */
         const situacao = (m) => {
           const e = String(m.status_planejamento || '');
-          return { validada: e === 'concluido',
+          // Release (11/12/2026): o PM/PO aprovou, falta subir para a main.
+          return { validada: e === 'concluido' || e === 'release',
                    aguardando_validacao: e === 'validacao',
-                   em_esteira: !['concluido', 'validacao'].includes(e) };
+                   em_release: e === 'release',
+                   em_esteira: !['concluido', 'validacao', 'release'].includes(e) };
         };
         /* E O QUE LEVA AO GIT VAI JUNTO. `devVisao` ja carregava os tres campos de
            link; o que faltava era dizer que ELES EXISTEM, sem quem chama ter de
@@ -8355,6 +8446,52 @@ async function rotear(request, env, _histFila) {
         // Justificativa nova espera o produto: vira aviso (a decisao nao).
         if (!decidirJ) (_histFila.avisos = _histFila.avisos || []).push({ tipo: 'justificativa_git', id: alvoJ.id, codigo: alvoJ.codigo || '', quem: quemJ });
         return json({ ok: true, codigo: alvoJ.codigo || '', git_justificativa: alvoJ.git_justificativa }, 200, headers);
+      }
+    }
+
+    /* ─── CONFERIR NO GITHUB AGORA (11/12/2026) ─────────────────────────────
+       A trilha DEV / HML / PROD do card (`git_prova`) e preenchida quando a
+       demanda anda; este botao a atualiza a pedido, sem mover nada — exceto o
+       Release que ja chegou a main, que conclui (a mesma regra de toda
+       gravacao). So grava se algo mudou. */
+    if (body.action === 'git-conferir') {
+      const permC = await exigePapel(env, body, ['dev', 'admin', 'analista'], headers);
+      if (permC.recusa) return permC.recusa;
+      if (!travaGitLigada(env)) return json({ error: 'git_desligado', detail: 'A conferência do GitHub não está ligada neste ambiente.' }, 409, headers);
+      for (let tentC = 0; ; tentC++) {
+        const metaC = await gh('contents/' + FILE_PATH + '?t=' + Date.now());
+        if (!metaC.ok) return json({ error: 'Falha ao ler dados' }, 502, headers);
+        const fileC = await metaC.json();
+        const rawC = await gh('contents/' + FILE_PATH + '?raw=' + Date.now(),
+          { headers: { Accept: 'application/vnd.github.raw' } });
+        if (!rawC.ok) return json({ error: 'Falha ao ler dados' }, 502, headers);
+        const atualC = JSON.parse(await rawC.text());
+        const codC = String(body.codigo || '').trim().toUpperCase();
+        const alvoC = (atualC.melhorias || []).find(x => x && ((body.id && x.id === body.id) ||
+                                                               (codC && String(x.codigo || '').toUpperCase() === codC)));
+        if (!alvoC) return json({ error: 'nao_encontrada' }, 404, headers);
+        if (!alvoC.codigo) return json({ error: 'sem_codigo', detail: 'A demanda ainda não tem código AX-NNN.' }, 409, headers);
+        const antesC = JSON.stringify([alvoC.git_prova || null, alvoC.status_planejamento]);
+        let rC;
+        try { rC = await niveisDoCodigo(env, String(alvoC.codigo).toUpperCase(), null, true); }
+        catch (e) { return json({ error: 'git_indisponivel', detail: 'O GitHub não respondeu agora. Tente de novo em instantes.' }, 503, headers); }
+        const hojeC = hojeBR();
+        registraProvaGit(alvoC, rC, hojeC);
+        if (String(alvoC.status_planejamento || '') === 'release' && (rC.main || mainComprovada(alvoC))) concluiRelease(alvoC, hojeC);
+        if (JSON.stringify([alvoC.git_prova || null, alvoC.status_planejamento]) === antesC) {
+          return json({ ok: true, alterado: false, codigo: alvoC.codigo, git_prova: alvoC.git_prova || null, etapa: alvoC.status_planejamento }, 200, headers);
+        }
+        atualC.atualizado_em = new Date().toISOString();
+        const putC = await gh('contents/' + FILE_PATH, {
+          method: 'PUT',
+          body: JSON.stringify({ message: 'chore: ' + alvoC.codigo + ' trilha do git conferida', content: toB64(textoDaBase(atualC)), sha: fileC.sha }),
+        });
+        if (!putC.ok) {
+          const t = await putC.text();
+          if (conflitoDeSha(putC.status, t) && tentC < GRAVA_TENTATIVAS - 1) continue;
+          return json({ error: 'Falha ao salvar', detail: t.slice(0, 200) }, 502, headers);
+        }
+        return json({ ok: true, alterado: true, codigo: alvoC.codigo, git_prova: alvoC.git_prova || null, etapa: alvoC.status_planejamento }, 200, headers);
       }
     }
 

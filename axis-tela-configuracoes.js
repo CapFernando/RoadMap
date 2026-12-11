@@ -135,7 +135,7 @@
      dev "teste" (que apaga demandas e nao tem lugar numa tela de cadastro):
      com demanda ATIVA nao sai; saindo, a remocao vira decisao gravada em
      `devs_removidos`, senao a lista se remonta e o nome volta. */
-  var STATUS_BLOQUEIO = ['backlog', 'levantar_req', 'planning', 'planejado', 'em_andamento', 'validacao', 'atrasado'];
+  var STATUS_BLOQUEIO = ['backlog', 'levantar_req', 'planning', 'planejado', 'em_andamento', 'validacao', 'release', 'atrasado'];
   function devTirar(D, nome) {
     var ativas = ((D && D.melhorias) || []).filter(function (m) {
       return m && String(m.dev || '').split(/[\/,]/).map(function (d) { return d.trim(); }).indexOf(nome) >= 0 &&

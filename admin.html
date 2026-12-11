@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="eec0d8e6a4">
+<html lang="pt-BR" data-build="8b501bfa36">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -1547,6 +1547,8 @@
        etapas vizinhas da mesma cor se leem como uma so, e a pergunta "parou na
        area ou no PM/PO?" e justamente a que a etapa nova existe para responder. */
     .badge-validacao_area { background:#2E1540; color:#D8AEF0; }
+    .badge-release { background:#0E3A3A; color:#7ED8D8; }
+    .sf-btn.release.active { background:#0E3A3A; color:#7ED8D8; border-color:#2B7A7A; }
     .sf-btn.validacao_area.active { background:#2E1540; color:#D8AEF0; border-color:#7B4A9C; }
     .kb-area-tag { font-size: 10.5px; font-weight: 700; color: #D8AEF0;
       background: #2E1540; border: 1px solid #7B4A9C; border-radius: 4px;
@@ -1653,7 +1655,7 @@
   <script src="grill.js?v=cffd670be6"></script>
   <script src="abertura.js?v=8ef3cc419d"></script>
   <script src="anexo-tipos.js?v=f38cdc110c"></script>
-  <script src="prevoo.js?v=ab2758c54c"></script>
+  <script src="prevoo.js?v=db65b57834"></script>
   <script src="deck-grafico.js?v=e976ac3777"></script>
   <script src="deck-fundo.js?v=3c4f91ef7c"></script>
   <script src="dev-nome.js?v=c2db4198e7"></script>
@@ -1661,12 +1663,12 @@
   <script src="resumo-projeto.js?v=5f25c0c2ff"></script>
   <script src="fila.js?v=3e7bb2500a"></script>
 <script src="tema.js?v=5d9c25fd66"></script>
-<script src="prazo.js?v=88870a48ae"></script>
+<script src="prazo.js?v=fff45d25ba"></script>
 <script src="dialogo.js?v=bdef211258"></script>
 <script src="capa-tecnologia.js?v=4084a759ff"></script>
 <script src="requisitos.js?v=cac792c192"></script>
 <script src="pipelines.js?v=2374e11d52"></script>
-<script src="capacidade.js?v=8ee22b8e31"></script>
+<script src="capacidade.js?v=feb446f207"></script>
 <script src="apresentacao.js?v=8e03c136ab"></script>
 <script src="relatorio-ppt.js?v=9f92cf151d"></script>
 <script src="aprovacao-ppt.js?v=2ed7c9629b"></script>
@@ -1677,7 +1679,7 @@
 <script src="rede-repete.js?v=0548b95c36"></script>
 <script src="pausa.js?v=c70d0a1967"></script>
 <script src="nao-publicada.js?v=0086fe18be"></script>
-<script src="homologacao.js?v=dd3f1895a3"></script>
+<script src="homologacao.js?v=f192d1d075"></script>
 <script src="colaboradores.js?v=d81a8b5511"></script>
 <script src="senha.js?v=ae10842c4b"></script>
 <script src="catalogo.js?v=05a8c1ce93"></script>
@@ -1688,7 +1690,7 @@
 <script src="selo-validacao.js?v=b4c09d0a6d"></script>
 <script src="devolucao.js?v=d85c42cb31"></script>
 <script src="entrega-usuario.js?v=1b8aac9457"></script>
-<script src="sprint.js?v=bcf30445c3"></script>
+<script src="sprint.js?v=a0ac708fd1"></script>
 <script src="ordem-kanban.js?v=3d0630f407"></script>
 </head>
 <body>
@@ -2623,6 +2625,7 @@
           <option value="em_andamento">Em Andamento</option>
           <option value="validacao_area">Validação da área</option>
           <option value="validacao">Validação PM/PO</option>
+          <option value="release">Release</option>
           <option value="concluido">Concluído</option>
           <option value="negada">Negada</option>
         </select>
@@ -4447,6 +4450,7 @@ const STATUS_LABELS = {
   // etapa com dois nomes conforme a frase.
   validacao_area: 'Validação da área',
   validacao:    'Validação PM/PO',
+  release:      'Release',
   concluido:    'Concluído',
   atrasado:     'Atrasado',
   negada:       'Negada',
@@ -5221,6 +5225,7 @@ function renderStatusFilters() {
     { key: 'em_andamento',label: 'Em Andamento',  cls: 'em_andamento' },
     { key: 'validacao_area', label: 'Validação da área', cls: 'validacao_area' },
     { key: 'validacao',   label: 'Validação PM/PO', cls: 'validacao' },
+    { key: 'release',     label: 'Release',       cls: 'release' },
     { key: 'concluido',   label: 'Concluído',     cls: 'concluido' },
     // Atrasado segue como FILTRO: deixou de ser coluna no Kanban, mas continua
     // sendo um recorte util. A contagem vem de statusEfetivo, que deriva.
@@ -5861,6 +5866,8 @@ const KB_COLS = [
      `etapa-demanda.js` registra sobre o `atrasado`, e que ja aconteceu. */
   { key:'validacao_area', label:'Validação da área' },
   { key:'validacao',    label:'Validação PM/PO' },
+  // RELEASE (11/12/2026): aprovada pelo PM/PO, esperando o codigo chegar a main.
+  { key:'release',      label:'Release' },
   { key:'concluido',    label:'Concluído' },
   { key:'negada',       label:'Negada' },
 ];
@@ -17007,9 +17014,9 @@ function homologHTML(m, leitura) {
   const quem = HOMOLOGACAO.solicitante(m);
 
   if (reg) {
-    return '<div class="ent-aviso aprovada">✅ <strong>Homologado por ' + esc(reg.quem) +
+    return '<div class="ent-aviso aprovada">✅ <strong>' + (reg.tacito ? 'Aceite tácito' : 'Aceite de ' + esc(reg.quem)) +
       '</strong>' + (reg.em ? ' em ' + esc(new Date(reg.em).toLocaleString('pt-BR',
-        { dateStyle: 'short', timeStyle: 'short' })) : '') + '.</div>' +
+        { dateStyle: 'short', timeStyle: 'short' })) : '') + (reg.por && !reg.tacito ? ' · registrado por ' + esc(reg.por) : '') + '.</div>' +
       (reg.obs ? '<div class="ent-aviso">' + esc(reg.obs) + '</div>' : '') +
       '<p class="ent-vazio">A área conferiu. Mova a demanda para <strong>Validação PM/PO</strong> ' +
       'pela aba Dados para analisar a entrega.</p>';
@@ -17017,10 +17024,10 @@ function homologHTML(m, leitura) {
 
   const cab = cobra
     ? '<div class="ent-aviso espera">⏳ <strong>Parada há ' + dias + ' dias na área.</strong> ' +
-      'Passou dos ' + HOMOLOGACAO.DIAS_ATE_COBRAR + ' dias combinados — quem homologou?</div>'
+      'Passou dos ' + HOMOLOGACAO.DIAS_ATE_COBRAR + ' dias combinados — o solicitante aceitou?</div>'
     : '<div class="ent-aviso espera">👁 <strong>Em homologação</strong>' +
       (dias != null ? ' há ' + dias + ' dia(s)' : '') + '. ' +
-      'Assim que a área conferir, registre aqui.</div>';
+      'Quando o solicitante aceitar (conferindo em hml), registre o aceite aqui.</div>';
 
   if (leitura) return cab;
 
@@ -17160,12 +17167,18 @@ async function valDecidir(aprovar, obs, idExplicito) {
     validado_por: m.validado_por, validacao_obs: m.validacao_obs,
   };
   if (aprovar) {
-    m.status_planejamento = 'concluido';
-    m.status = 'concluida';
+    /* APROVAR LEVA AO RELEASE (11/12/2026) — o `vaiDiretoAoConcluido` do
+       axis-acoes.js: o Release conclui sozinho quando o codigo chega a main.
+       Direto ao Concluido so o que nao espera a main. */
+    const _gp = m.git_prova || {};
+    const _direto = m.dados_bi === true || m.epico === true || !!m.em_producao || !!_gp.main_em ||
+                    !!(m.git_justificativa && m.git_justificativa.status === 'aprovada');
+    m.status_planejamento = _direto ? 'concluido' : 'release';
+    m.status = _direto ? 'concluida' : 'iniciada';
     // A conclusao passa a ter data propria, a da aprovacao. NAO sobrescrevo
     // `entrega`: ela e o PRAZO, e apagar isso apagaria a informacao de que a
     // demanda atrasou. Os relatorios preferem concluido_em quando existe.
-    m.concluido_em = agora.slice(0, 10);
+    if (_direto) m.concluido_em = agora.slice(0, 10);
     m.validado_em = agora;
     m.validado_por = (_eu && (_eu.nome || _eu.login)) || 'admin';
     m.validacao_obs = '';

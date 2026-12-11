@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="cb1977e7e6">
+<html lang="pt-BR" data-build="6798f4e0c3">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -729,20 +729,20 @@
   <script src="grill.js?v=cffd670be6"></script>
   <script src="abertura.js?v=8ef3cc419d"></script>
   <script src="anexo-tipos.js?v=f38cdc110c"></script>
-  <script src="prevoo.js?v=ab2758c54c"></script>
+  <script src="prevoo.js?v=db65b57834"></script>
   <script src="dev-nome.js?v=c2db4198e7"></script>
   <script src="vinculo.js?v=f9c13f4bd1"></script>
 <script src="resumo-dev.js?v=d113e5ce31"></script>
 <script src="tema.js?v=5d9c25fd66"></script>
-<script src="prazo.js?v=88870a48ae"></script>
-<script src="capacidade.js?v=8ee22b8e31"></script>
+<script src="prazo.js?v=fff45d25ba"></script>
+<script src="capacidade.js?v=feb446f207"></script>
 <script src="dialogo.js?v=bdef211258"></script>
 <script src="leitura-estado.js?v=0242a709f1"></script>
 <script src="publicacao.js?v=d30f34e6bb"></script>
 <script src="rede-repete.js?v=0548b95c36"></script>
 <script src="pausa.js?v=c70d0a1967"></script>
 <script src="nao-publicada.js?v=0086fe18be"></script>
-<script src="homologacao.js?v=dd3f1895a3"></script>
+<script src="homologacao.js?v=f192d1d075"></script>
 <script src="colaboradores.js?v=d81a8b5511"></script>
 <script src="resumo-projeto.js?v=5f25c0c2ff"></script>
 <script src="senha.js?v=ae10842c4b"></script>
@@ -758,7 +758,7 @@
      pelo vencimento a partir de novembro. Sem o modulo, o quadro do dev
      desempataria por uma data e os do PM/PO por outra. -->
 <script src="entrega-usuario.js?v=1b8aac9457"></script>
-<script src="sprint.js?v=bcf30445c3"></script>
+<script src="sprint.js?v=a0ac708fd1"></script>
 <!-- A frente de cada um (`pipelines.js`): a vitrine e o backlog sem dono da
      sprint aparecem só para o time da mesma frente — ver `doMeuTime`. -->
 <script src="requisitos.js?v=cac792c192"></script>
@@ -3342,7 +3342,7 @@ const STATUS_POR_ETAPA = {
   backlog: 'recebida', levantar_req: 'recebida',
   planning: 'estimada', planejado: 'estimada',
   em_andamento: 'iniciada', validacao_area: 'iniciada', validacao: 'iniciada',
-  concluido: 'iniciada', atrasado: 'iniciada',
+  release: 'iniciada', concluido: 'iniciada', atrasado: 'iniciada',
 };
 const statusDaEtapa = (e) => STATUS_POR_ETAPA[e] || 'recebida';
 
@@ -3350,7 +3350,7 @@ const STATUS_LABELS = {
   backlog:'Backlog', levantar_req:'Aprov. requisitos', planejado:'Planejado',
   planning:'Planning', em_andamento:'Em Andamento',
   validacao_area:'Validação da área', validacao:'Em validação',
-  concluido:'Concluído', atrasado:'Atrasado', negada:'Negada'
+  release:'Release', concluido:'Concluído', atrasado:'Atrasado', negada:'Negada'
 };
 
 const COLUMNS = [
@@ -3390,6 +3390,8 @@ const COLUMNS = [
      existe para responder. */
   { key:'validacao_area', label:'Validação da área', color:'#B06FD4', maps:['validacao_area'] },
   { key:'validacao',    label:'Em validação',  color:'#E89C2F', maps:['validacao'] },
+  // RELEASE (11/12/2026): aprovada pelo PM/PO, esperando o codigo chegar a main.
+  { key:'release',      label:'Release',       color:'#7ED8D8', maps:['release'] },
   { key:'concluido',    label:'Concluído',    color:'#2BBFA0', maps:['concluido'] },
 ];
 
