@@ -3632,14 +3632,14 @@ function concluiRelease(m, ref) {
  * da organizacao nos ultimos dias — UMA busca, e nao uma por demanda — e
  * atualiza a trilha (`git_prova`) de toda demanda aberta que aparece neles. O
  * Release que chegou a main conclui ali mesmo. Uma vez por dia (a primeira
- * rodada) a janela e de 30 dias; nas outras, 3.
+ * rodada) a janela e de 30 dias; nas outras, 7.
  *
  * QUAIS CODIGOS UM PR CARREGA: o do titulo e o da branch (como na trava) e, dos
  * commits que entraram com ele, o da branch de cada "Merge pull request #N from
  * dono/<branch>" e o do titulo de cada squash "... (#N)". E por ai que o PR de
  * release (release/... -> main), sem codigo no titulo, leva cada demanda dele
  * para a main. Texto livre de commit nao conta (referencia nao e entrega). */
-const SINC_GIT_DIAS = 3;
+const SINC_GIT_DIAS = 7;
 const SINC_GIT_DIAS_FUNDO = 30;
 const SINC_GIT_PAGINAS = 6;
 
