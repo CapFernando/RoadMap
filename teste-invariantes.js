@@ -31275,10 +31275,10 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       const fim2 = W.indexOf('async function rotear(');
       const chamadas = [];
       const env0 = { ESTEIRA_DISPARO: '1', ESTEIRA_TOKEN: 'tk' };
-      const mod = new Function('esteiraLigada', 'esteiraDispara', 'espelhoLigado', 'espelhoCompara', 'ghCliente', 'ESTEIRA_CRON',
+      const mod = new Function('esteiraLigada', 'esteiraDispara', 'espelhoLigado', 'espelhoCompara', 'ghCliente', 'ESTEIRA_CRON', 'travaGitLigada',
         W.slice(ini2, fim2).replace('export default', 'return'))(
         E.esteiraLigada, async (env, cods) => { chamadas.push(['esteira', cods.length]); return 204; },
-        () => { chamadas.push(['espelho-ligado']); return false; }, async () => { chamadas.push(['espelho']); }, () => null, cronW);
+        () => { chamadas.push(['espelho-ligado']); return false; }, async () => { chamadas.push(['espelho']); }, () => null, cronW, () => false);
       await mod.scheduled({ cron: cronW }, env0, null);
       await mod.scheduled({ cron: cronW }, { ESTEIRA_DISPARO: '' , ESTEIRA_TOKEN: 'tk' }, null);
       await mod.scheduled({ cron: '0 9 * * *' }, env0, null);
@@ -31571,7 +31571,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       'const DIAS_UTEIS_NA_AREA = ' + (mDias ? mDias[1] : 5) + ';',
       'function hojeBR(){ return "2026-12-14"; }',
       W.slice(ini, fim),
-      'return { codigoNoTexto, travaGitExigencias, travaGit, recusaTravaGit, preservaCamposGit, conferirGitDasVencidas, promoveAreaVencida, TRAVA_GIT_ORG };',
+      'return { codigoNoTexto, travaGitExigencias, travaGit, recusaTravaGit, preservaCamposGit, conferirGitDasVencidas, promoveAreaVencida, TRAVA_GIT_ORG, codigosDoPr, aplicaSincGit, prsRecentes };',
     ].join('\n'))((b, s) => ({ b, s }), null);
 
     ok(G.codigoNoTexto('AX-1979', 'feat(operacoes): AX-1979 raio-x') && G.codigoNoTexto('AX-1979', 'feat/ax1979-raio') &&
@@ -31725,6 +31725,51 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       ok(base.melhorias[0].status_planejamento === 'release' && base.melhorias[0].git_prova.homolog_em,
          'release: ainda fora da main, fica no Release (e a trilha e atualizada)');
     })().catch((e) => ok(false, 'entrega com git: comportamento', e.message)));
+
+    // A TRILHA SOZINHA (11/12/2026): uma busca dos PRs mergeados, aplicada na base inteira.
+    {
+      const rel = { title: 'Release 2026-12-11', headRefName: 'release/2026-12-11', baseRefName: 'main', merged: true, mergedAt: '2026-12-11T20:00:00Z',
+                    url: 'https://x/pull/990', repository: { name: 'com.audax', homolog: { name: 'homolog' } },
+                    commits: { nodes: [{ commit: { messageHeadline: 'Merge pull request #951 from audaxcapitalsa/feat/AX-1766-base' } },
+                                        { commit: { messageHeadline: 'feat: AX-77 tela nova (#12)' } },
+                                        { commit: { messageHeadline: 'chore: ajuste que depende da AX-5' } }] } };
+      const cp = G.codigosDoPr(rel);
+      ok(cp.diretos.length === 0 && cp.porCommit.join() === 'AX-1766,AX-77',
+         'sincronizacao do git: o PR de release leva as demandas dos merges e squashes de dentro dele — texto livre de commit nao conta', JSON.stringify(cp));
+      const hml = { title: 'feat: AX-1766 base', headRefName: 'feat/AX-1766-base', baseRefName: 'homolog', merged: true, mergedAt: '2026-12-09T18:00:00Z',
+                    url: 'https://x/pull/951', repository: { name: 'com.audax', homolog: { name: 'homolog' } }, commits: { nodes: [] } };
+      const baseS = { melhorias: [
+        { id: '1', codigo: 'AX-1766', status_planejamento: 'em_andamento' },
+        { id: '2', codigo: 'AX-077', status_planejamento: 'release' },
+        { id: '3', codigo: 'AX-5', status_planejamento: 'validacao' },
+        { id: '4', codigo: 'AX-9', status_planejamento: 'em_andamento', dados_bi: true } ] };
+      const rs = G.aplicaSincGit(baseS, [hml, rel], '2026-12-11');
+      const [a1, a2, a3] = baseS.melhorias;
+      ok(a1.git_prova.homolog_em === '2026-12-09' && a1.git_prova.main_em === '2026-12-11' && a1.git_prova.main_pr === 'https://x/pull/990' &&
+         a1.git_prova.branch === 'com.audax:feat/AX-1766-base' && a1.status_planejamento === 'em_andamento',
+         'sincronizacao do git: a trilha da demanda aberta e atualizada (homolog pelo PR dela, main pelo release) sem mover a etapa', JSON.stringify(a1.git_prova));
+      ok(a2.status_planejamento === 'concluido' && a2.release_concluido && rs.concluidas.join() === 'AX-077' && !a3.git_prova && !baseS.melhorias[3].git_prova &&
+         rs.atualizadas.sort().join() === 'AX-077,AX-1766',
+         'sincronizacao do git: o Release que chegou a main conclui; quem nao aparece nos PRs (e Dados/BI) fica como esta', JSON.stringify(rs));
+      const vezes = [];
+      pendentes.push((async () => {
+        const pags = [{ hasNextPage: true, endCursor: 'c1', nodes: [hml] }, { hasNextPage: false, nodes: [rel, { merged: false }] }];
+        const lidos = await G.prsRecentes({ GH_ORG_TOKEN: 't' }, 3, async (u, o) => {
+          const b = JSON.parse(o.body); vezes.push(b.variables);
+          const pg = pags[vezes.length - 1];
+          return { ok: true, json: async () => ({ data: { search: { pageInfo: { hasNextPage: pg.hasNextPage, endCursor: pg.endCursor }, nodes: pg.nodes } } }) };
+        });
+        ok(lidos.length === 2 && vezes.length === 2 && vezes[1].depois === 'c1' && /is:merged merged:>=\d{4}-\d{2}-\d{2}/.test(vezes[0].q) && /org:audaxcapitalsa/.test(vezes[0].q),
+           'sincronizacao do git: uma busca paginada dos PRs mergeados da organizacao na janela', JSON.stringify(vezes));
+      })().catch((e) => ok(false, 'sincronizacao do git: busca', e.message)));
+      const sch = corpo(W, 'async scheduled(event, env, ctx) {') || '';
+      ok(/if \(travaGitLigada\(env\)\)/.test(sch) && /sincronizaGit\(env, ghCliente\(env\), filaG, fundo \? SINC_GIT_DIAS_FUNDO : SINC_GIT_DIAS\)/.test(sch) &&
+         sch.indexOf('sincronizaGit(') < sch.indexOf('if (!esteiraLigada(env)) return;') && /guardaHistorico\(env, filaG\)/.test(sch),
+         'sincronizacao do git: roda no cron de 15 minutos (antes e independente da esteira) e guarda o historico do que mudou');
+      const rotaS = corpo(W, "if (body.action === 'git-sincronizar') {") || '';
+      ok(/exigePapel\(env, body, \['admin'\], headers\)/.test(rotaS) && /'git-sincronizar':\s*\{ max: \d+/.test(W),
+         'sincronizacao do git: a rodada a pedido (primeira carga) e so do admin, com freio');
+    }
 
     // O RELEASE NA TELA (11/12/2026): so vem do PM/PO, com o aceite; e a trilha a pedido.
     {
