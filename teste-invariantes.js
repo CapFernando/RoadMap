@@ -32265,6 +32265,83 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       ok(presosS.length === 1 && presosS[0].codigo === 'AX-1', 'o Worker deixa sair so quem esta fora da foto', JSON.stringify(presosS));
     }
     ok(/!foraDaFotoW\(atual, m\.sprint_po, m\.id\)/.test(WC), 'a API de demanda segue a mesma regra');
+
+    /* OS FUROS QUE SOBRAVAM (14/12/2026): demanda APAGADA depois do fechamento
+       (a S2-11 e a S4-11 perderam uma), repontuacao, troca de dev e de trilha.
+       A foto guarda o detalhe de cada demanda. */
+    const dD = { feriados: [], sprints: [{ rotulo: R, iniciada_em: '2026-12-07' }], melhorias: [
+      dm('1', 'concluido', { primeira_validacao_em: '2026-12-08', poker_pontos: 5 }),
+      dm('2', 'validacao', { primeira_validacao_em: '2026-12-09', poker_pontos: 3, dev: 'Bia' }),
+      dm('3', 'em_andamento', { poker_pontos: 8 })] };
+    SPF.fechar(dD, R, 'F', '2026-12-13', { '3': { destino: PROX, motivo: 'nao conseguiu terminar' } }, etF);
+    const fD = SPF.registroDe(dD, R).foto;
+    ok(fD.det && fD.det['2'][1] === 3 && fD.det['2'][2] === 'Bia' && fD.det['2'][3] === 'tecnologia',
+       'a foto guarda codigo, pontos, dev e trilha de cada demanda', JSON.stringify(fD.det));
+    const pD0 = SPF.placarDaSprint(dD, R, etF);
+    dD.melhorias[1].poker_pontos = 13; dD.melhorias[1].dev = 'Caio'; dD.melhorias[1].dados_bi = true;
+    dD.melhorias.splice(0, 1);   // a 1 e apagada da base
+    const pD1 = SPF.placarDaSprint(dD, R, etF);
+    ok(pD1.total === pD0.total && pD1.entregues === pD0.entregues && pD1.pontosTotal === pD0.pontosTotal && pD1.pctPontos === pD0.pctPontos,
+       'apagar, repontuar ou trocar a trilha depois do fechamento nao mexe no total nem nos pontos', JSON.stringify([pD0.total, pD1.total, pD0.pontosTotal, pD1.pontosTotal]));
+    ok(SPF.placarDaSprint(dD, R, etF, 'tecnologia').total === pD0.total && SPF.placarDaSprint(dD, R, etF, 'dados_bi').total === 0,
+       'a conta por time e a do fechamento');
+    const rkD = SPF.rankingDaSprint(dD, R, etF);
+    ok(rkD.some((x) => x.nome === 'Bia') && !rkD.some((x) => x.nome === 'Caio'), 'o ranking da sprint fechada e o dos devs do fechamento', JSON.stringify(rkD.map((x) => x.nome)));
+
+    /* "S2-12 FORA DO PRAZO" — a sprint flutuante: reaberta depois do fechamento
+       fica no quadro da corrente, nao conta nela e conta na flutuante. */
+    const dR = { feriados: [], sprints: [{ rotulo: R, em: '2026-12-13', foto: { itens: { '1': 'v', '2': 'a' } } }, { rotulo: PROX, iniciada_em: '2026-12-14' }], melhorias: [
+      dm('1', 'em_andamento', { primeira_validacao_em: '2026-12-08', sprint_po: PROX, reaberta_fora_do_prazo: { sprint: R, em: '2026-12-14', vezes: 1 } }),
+      dm('2', 'validacao', { primeira_validacao_em: '2026-12-09', sprint_po: PROX, reaberta_fora_do_prazo: { sprint: R, em: '2026-12-14', vezes: 1 } }),
+      dm('7', 'em_andamento', { sprint_po: PROX, sprint_po_historico: [{ sprint: PROX, em: '2026-12-14', por: 'F' }] })] };
+    const pPx = SPF.placarDaSprint(dR, PROX, etF);
+    ok(pPx.total === 1 && SPF.situacaoNaSprint(dR.melhorias[0], PROX, 'em_andamento', [], SPF.fechamentoEm(dR)) === null,
+       'a reaberta nao entra na conta da sprint em que esta no quadro', JSON.stringify(pPx.total));
+    const qF = SPF.placarForaDoPrazo(dR, R, etF);
+    ok(qF.nome === 'S2-12 fora do prazo' && qF.total === 2 && qF.reentregues === 1 && qF.pendentes === 1,
+       'a flutuante conta reabertas x reentregues', JSON.stringify([qF.total, qF.reentregues, qF.pendentes]));
+    ok(SPF.placarDaSprint(dR, R, etF).entregues === 2, 'e a sprint fechada segue com as duas entregues');
+    ok(/S2-12 fora do prazo/.test(SPF.badge(dR.melhorias[0])), 'o chip do card diz "S2-12 fora do prazo"');
+    // Fechar a PROX leva a reaberta ainda aberta para a seguinte, sem motivo e fora do carry.
+    const frx = SPF.fechar(dR, PROX, 'F', '2026-12-20', { '7': { destino: '', motivo: 'despriorizada mesmo' } }, etF);
+    ok(frx.ok && frx.reabertasLevadas.join() === '1' && dR.melhorias[0].sprint_po === 'S4-12-2026' && frx.fechados === 1,
+       'fechar leva a reaberta aberta para o quadro da seguinte, sem pedir motivo', JSON.stringify(frx));
+    ok(/reabertasLevadas/.test(fs.readFileSync('admin.html', 'utf8')), 'o fechamento do admin grava as reabertas levadas');
+
+    // O Worker: carimba na devolucao, leva para a corrente, guarda o registro e aceita a marcacao manual valida.
+    const fMarca = corpo(W, 'function marcaReabertaForaDoPrazo(recebido, servidor, hoje, quem) {');
+    ok(!!fMarca && /marcaReabertaForaDoPrazo\(data, antesPub,/.test(WC) && /marcaReabertaForaDoPrazo\(data, antesDev,/.test(WC) &&
+       /marcaReabertaForaDoPrazo\(\{ melhorias: \[m\] \}/.test(WC), 'o Worker marca a reaberta nas tres portas (publish, painel do dev e API)');
+    if (fMarca) {
+      const MW = new Function("const ETAPAS_ENTREGUES_FP = ['validacao_area', 'validacao', 'release', 'concluido'];\n" +
+        [corpo(W, 'function feriadosSetW(data) {'), corpo(W, 'function segundaDaSemana(') || '', corpo(W, 'function sprintsDoMesW(ano, mes, fer) {'),
+         corpo(W, 'function sprintDaDataW(dia, fer) {'), corpo(W, 'function fechadasNoServidor(servidor) {'), corpo(W, 'function chaveSprintW(r) {'),
+         corpo(W, 'function sprintEntregueNaFotoW(servidor, id) {'), fMarca, corpo(W, 'function fechouSemFoto(recebido, servidor) {')].join('\n') +
+        '\nreturn { marca: marcaReabertaForaDoPrazo, semFoto: fechouSemFoto };')();
+      const srvR = { feriados: [], sprints: [{ rotulo: R, em: '2026-12-13', foto: { itens: { a: 'a', b: 'v', c: 's' } } }], melhorias: [
+        { id: 'a', codigo: 'AX-a', status_planejamento: 'validacao_area', sprint_po: R },
+        { id: 'b', codigo: 'AX-b', status_planejamento: 'em_andamento', sprint_po: PROX },
+        { id: 'c', codigo: 'AX-c', status_planejamento: 'em_andamento', sprint_po: PROX }] };
+      const recR = JSON.parse(JSON.stringify(srvR));
+      recR.melhorias[0].status_planejamento = 'em_andamento';                       // a area devolve a 'a'
+      recR.melhorias[1].reaberta_fora_do_prazo = { sprint: R };                     // marcacao manual valida
+      recR.melhorias[2].reaberta_fora_do_prazo = { sprint: R };                     // invalida: transbordou, nao foi entregue
+      const mk = MW.marca(recR, srvR, '2026-12-15', 'Ana');
+      const [ra, rb, rc] = recR.melhorias;
+      ok(mk.length === 2 && ra.reaberta_fora_do_prazo.sprint === R && ra.reaberta_fora_do_prazo.de === 'validacao_area' && ra.sprint_po === PROX &&
+         rb.reaberta_fora_do_prazo.de === 'marcada' && rc.reaberta_fora_do_prazo === undefined,
+         'devolvida depois do fechamento: S2-12 fora do prazo, no quadro da corrente; marcacao manual so se valer', JSON.stringify(recR.melhorias));
+      const srv2 = JSON.parse(JSON.stringify(recR)); srv2.sprints = srvR.sprints;
+      const rec2 = JSON.parse(JSON.stringify(srv2)); delete rec2.melhorias[0].reaberta_fora_do_prazo; rec2.melhorias[1].reaberta_fora_do_prazo = { sprint: 'S1-12-2026' };
+      MW.marca(rec2, srv2, '2026-12-16', 'Ana');
+      ok(rec2.melhorias[0].reaberta_fora_do_prazo && rec2.melhorias[0].reaberta_fora_do_prazo.sprint === R && rec2.melhorias[1].reaberta_fora_do_prazo.de === 'marcada',
+         'o registro e do servidor: omitido ou trocado, volta');
+      ok(MW.semFoto({ sprints: [{ rotulo: PROX, em: '2026-12-20' }] }, srvR).join() === PROX &&
+         !MW.semFoto({ sprints: [{ rotulo: PROX, em: '2026-12-20', foto: { itens: {} } }] }, srvR).length &&
+         !MW.semFoto({ sprints: srvR.sprints }, srvR).length,
+         'fechar sem foto (tela desatualizada) e recusado; com foto, ou ja fechada, passa');
+    }
+    ok(/error: 'fechamento_sem_foto'/.test(WC), 'e a recusa responde com o motivo');
   }
 
   Promise.all(pendentes).then(() => {

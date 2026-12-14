@@ -412,6 +412,32 @@
       '</section>';
   }
 
+  /* "S2-12 FORA DO PRAZO" (14/12/2026): a sprint flutuante da sprint fechada —
+     o que estava entregue nela e foi reaberto depois do fechamento, e o que
+     entrou nela depois. O numero da sprint fechada nao muda; este bloco mostra
+     o retrabalho e a reentrega (`SPRINTPO.placarForaDoPrazo`). */
+  function blocoForaDoPrazo(D, r, tr) {
+    var S = SP();
+    if (!S.placarForaDoPrazo || S.situacaoDaSprint(D, r) !== 'fechada') return '';
+    var q = S.placarForaDoPrazo(D, r, H.colunaDe, tr);
+    if (!q.total) return '';
+    var link = function (m) {
+      var ra = S.reabertaDe(m);
+      var nota = ra ? 'reaberta em ' + H.dm(ra.ultima_em || ra.em) + (Number(ra.vezes) > 1 ? ' (' + ra.vezes + ' vezes)' : '') + ' · hoje no quadro da ' + (S.doPO(m) || 'sem sprint') : 'entrou depois do fechamento';
+      return '<a class="mono" href="#item/' + encodeURIComponent(m.codigo || m.id) + '" title="' + esc((m.titulo || '') + ' — ' + nota) + '">' + esc(m.codigo || '—') + '</a>';
+    };
+    var linha = function (titulo, explica, itens) {
+      return itens.length ? '<div style="display:flex;flex-direction:column;gap:4px"><span style="font-weight:700">' + esc(titulo) + ' · ' + itens.length + '</span>' +
+        '<span class="note" style="font-size:11.5px">' + explica + '</span><span style="display:flex;flex-wrap:wrap;gap:6px 10px">' + itens.map(link).join('') + '</span></div>' : '';
+    };
+    return '<section class="sp-pn" style="display:flex;flex-direction:column;gap:12px"><div class="hh"><h2 class="h2">' + esc(q.nome) + '</h2>' +
+      '<span class="note" style="font-size:11.5px">' + q.reentregues + ' de ' + q.total + ' entregues de novo' + (q.pct != null ? ' · ' + q.pct + '%' : '') +
+      ' · não muda o número da sprint fechada</span></div>' +
+      linha('Pendentes', 'Reabertas depois do fechamento (ou entradas depois dele) e ainda com o dev. Ficam no quadro da sprint atual, mas não contam nela.', q.itens.pendentes) +
+      linha('Entregues de novo', 'Voltaram para validação ou foram concluídas depois de reabertas.', q.itens.reentregues) +
+      '</section>';
+  }
+
   function htmlTrilhas(D, r) {
     var atual = trilha(D);
     var ops = [{ k: '', nome: 'Todos' }].concat(SP().TRILHAS.map(function (t) { return { k: t.k, nome: nomeTrilha(t.k) }; }));
@@ -844,6 +870,7 @@
       : H.vazio('users', 'Ninguém nesta sprint ainda', 'O PM/PO repassa as demandas pela aba Planning ou pelo campo Sprint do card.')) + '</section>';
     h += '<div class="sp-2">' + blocoBd + blocoPp + '</div>';
     h += blocoOndeConta(D, r, p, tr);
+    h += blocoForaDoPrazo(D, r, tr);
 
     // Backlog da sprint, por dev, com o direcionar (o etapa e a gravada, como no admin).
     var admDir = AX.APP.papel === 'admin';

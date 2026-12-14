@@ -2046,6 +2046,87 @@ function fimDaSprintW(rotulo, fer) {
   const x = sprintsDoMesW(+r.slice(6, 10), +r.slice(3, 5), fer).find(y => y.rotulo === r);
   return x ? x.ate : '';
 }
+/* ═══ REABERTA DEPOIS DO FECHAMENTO: "S2-12 FORA DO PRAZO" (14/12/2026) ═════
+ *
+ * "Caso alguma demanda volte e precise ser encerrada novamente ja com sprint
+ *  fechada, crie a mesma sprint de forma flutuante, S2-12 fora do prazo."
+ *
+ * A demanda que estava ENTREGUE (validada ou em validacao) na foto de uma sprint
+ * fechada e volta para uma etapa aberta — devolvida pela area, pelo PM/PO ou
+ * reaberta pelo dev, por qualquer das tres portas — ganha o registro
+ * `reaberta_fora_do_prazo: { sprint, em, por, de, vezes }`:
+ *   - a sprint fechada nao muda (a foto segura o numero);
+ *   - ela vai para o QUADRO da sprint corrente, para o dev a ver e trabalhar,
+ *     mas NAO entra na conta de sprint nenhuma (sprint.js, `contaNaSprint` e
+ *     `situacaoNaSprint`) — antes ela entrava na seguinte "como atraso" e
+ *     derrubava a semana de quem nao a tinha;
+ *   - a conta dela e a da sprint flutuante "<sprint> fora do prazo"
+ *     (sprint.js, `placarForaDoPrazo`): reabertas x reentregues.
+ * Reaberta de novo, so soma `vezes`. O registro e do servidor: o envio que o
+ * omite (tela que remonta a demanda por lista de campos) recebe de volta.
+ * Roda ANTES de `rolaDevolvidaDaArea`, que entao ja a encontra na corrente. */
+const ETAPAS_ENTREGUES_FP = ['validacao_area', 'validacao', 'release', 'concluido'];
+function sprintEntregueNaFotoW(servidor, id) {
+  let achou = '';
+  for (const s of (servidor && servidor.sprints) || []) {
+    if (!s || !String(s.em || '').trim() || !s.foto || !s.foto.itens) continue;
+    const k = s.foto.itens[id];
+    if ((k === 'v' || k === 'a') && (!achou || chaveSprintW(s.rotulo) > chaveSprintW(achou))) achou = String(s.rotulo);
+  }
+  return achou;
+}
+function marcaReabertaForaDoPrazo(recebido, servidor, hoje, quem) {
+  if (!recebido || !Array.isArray(recebido.melhorias)) return [];
+  const antes = new Map();
+  for (const m of (servidor && servidor.melhorias) || []) if (m && m.id) antes.set(m.id, m);
+  const dia = String(hoje || hojeBR()).slice(0, 10);
+  const fer = feriadosSetW(servidor && servidor.feriados ? servidor : recebido);
+  const corrente = sprintDaDataW(dia, fer);
+  const fechadas = fechadasNoServidor(servidor);
+  const marcadas = [];
+  for (const m of recebido.melhorias) {
+    if (!m || !m.id) continue;
+    const velha = antes.get(m.id);
+    const en = String(m.status_planejamento || '');
+    const aberta = !!en && !ETAPAS_ENTREGUES_FP.includes(en) && en !== 'negada';
+    const veio = m.reaberta_fora_do_prazo;
+    // O registro e do servidor: nao se apaga nem se troca por envio.
+    if (velha && velha.reaberta_fora_do_prazo && typeof velha.reaberta_fora_do_prazo === 'object') m.reaberta_fora_do_prazo = velha.reaberta_fora_do_prazo;
+    else if (veio !== undefined) delete m.reaberta_fora_do_prazo;
+    if (!velha) continue;
+    const ea = String(velha.status_planejamento || '');
+    /* MARCADA A MAO: o PM/PO pode marcar quem ja tinha voltado antes desta
+       regra — so se ela vale (entregue na foto daquela sprint e aberta hoje). */
+    const manual = !m.reaberta_fora_do_prazo && veio && typeof veio === 'object' && aberta &&
+                   sprintEntregueNaFotoW(servidor, m.id) === String(veio.sprint || '');
+    if (!manual && (!ETAPAS_ENTREGUES_FP.includes(ea) || !aberta)) continue;
+    const sp = sprintEntregueNaFotoW(servidor, m.id);
+    if (!sp) continue;
+    const prev = m.reaberta_fora_do_prazo && m.reaberta_fora_do_prazo.sprint === sp ? m.reaberta_fora_do_prazo : null;
+    if (manual) m.reaberta_fora_do_prazo = { sprint: sp, em: dia, por: quem || '', de: 'marcada', vezes: 1, ultima_em: dia };
+    else m.reaberta_fora_do_prazo = { sprint: sp, em: prev ? prev.em : dia, por: prev ? prev.por : (quem || ''), de: prev ? prev.de : ea,
+                                      vezes: (prev && Number(prev.vezes) || 0) + 1, ultima_em: dia };
+    const de = String(m.sprint_po || '').trim();
+    if (corrente && !fechadas.has(corrente) && de !== corrente && (!de || fechadas.has(de))) {
+      const h = Array.isArray(m.sprint_po_historico) ? m.sprint_po_historico.slice() : [];
+      h.push({ sprint: corrente, de: de, em: dia, por: quem || 'Reaberta', reaberta_fora_do_prazo: sp,
+               motivo: 'Reaberta depois do fechamento da ' + sp + ': conta em ' + sp + ' fora do prazo, nao nesta sprint.' });
+      m.sprint_po = corrente; m.sprint_po_em = dia; m.sprint_po_por = quem || 'Reaberta'; m.sprint_po_historico = h;
+    }
+    marcadas.push((m.codigo || m.id) + ': ' + sp + ' fora do prazo');
+  }
+  return marcadas;
+}
+
+/* FECHAR SEM FOTO E RECUSADO (14/12/2026). A tela em cache de antes da foto
+ * fecharia a sprint sem ela, e o numero voltaria a andar. */
+function fechouSemFoto(recebido, servidor) {
+  if (!recebido || !Array.isArray(recebido.sprints)) return [];
+  const antes = fechadasNoServidor(servidor);
+  return recebido.sprints.filter(s => s && s.rotulo && String(s.em || '').trim() && !antes.has(String(s.rotulo)) &&
+    !(s.foto && typeof s.foto === 'object' && s.foto.itens && typeof s.foto.itens === 'object')).map(s => String(s.rotulo));
+}
+
 function rolaDevolvidaDaArea(recebido, servidor, hoje) {
   if (!recebido || !Array.isArray(recebido.melhorias)) return [];
   const antes = new Map();
@@ -2738,7 +2819,9 @@ function mexeuEmSprintFechada(recebido, servidor) {
       const liberado = !!lf && typeof lf === 'object' && String(lf.sprint || '') === nova &&
                        !fechadas.has(orig) && String(m.status_planejamento || '') === 'concluido';
       if (!liberado) presos.push({ codigo: m.codigo || m.id, sprint: nova, mov: 'entrar' });
-    } else if (fechadas.has(orig) && !foraDaFotoW(servidor, orig, m.id)) {
+    } else if (fechadas.has(orig) && !foraDaFotoW(servidor, orig, m.id) &&
+               !(m.reaberta_fora_do_prazo && String(m.reaberta_fora_do_prazo.sprint || '') === orig && sprintEntregueNaFotoW(servidor, m.id) === orig)) {
+      // (a reaberta da propria sprint sai para o quadro da corrente: marcaReabertaForaDoPrazo)
       presos.push({ codigo: m.codigo || m.id, sprint: orig, mov: 'sair' });
     }
   }
@@ -2764,7 +2847,13 @@ function preservaFotoDoFechamento(recebido, servidor) {
   for (const s of recebido.sprints) {
     if (!s || !s.rotulo) continue;
     const g = gravadas.get(String(s.rotulo));
-    if (g) { if (JSON.stringify(s.foto) !== JSON.stringify(g)) n += 1; s.foto = g; continue; }
+    /* O gravado vence chave a chave; chave NOVA entra (o `det` — pontos, dev e
+       trilha de cada demanda — chegou depois das primeiras fotos). */
+    if (g) {
+      const novo = Object.assign({}, (s.foto && typeof s.foto === 'object') ? s.foto : {}, g);
+      if (JSON.stringify(novo) !== JSON.stringify(s.foto)) n += 1;
+      s.foto = novo; continue;
+    }
     if (s.foto !== undefined && (!s.foto || typeof s.foto !== 'object' || !s.foto.itens || typeof s.foto.itens !== 'object' || !String(s.em || '').trim())) {
       delete s.foto;   // foto so existe em sprint fechada, e com a lista de itens
     }
@@ -8298,10 +8387,17 @@ async function rotear(request, env, _histFila) {
                           detail: 'Para tirar a demanda de Em andamento, informe as horas trabalhadas ' +
                                   '(horas_realizadas maior que zero) nesta mesma chamada.' }, 400, headers);
           }
+          const antesDaEtapa = Object.assign({}, m, { status_planejamento: etapaAntes });
           m.status_planejamento = e; mudou.push('etapa');
           // Voltou da area depois do fim da sprint: entra na atual, como atraso.
           if (rolaDevolvidaDaArea({ melhorias: [m], feriados: atual.feriados, sprints: atual.sprints },
                                   { melhorias: [{ id: m.id, status_planejamento: etapaAntes }] }).length) {
+            mudou.push('sprint_po');
+          }
+          // Entregue numa sprint fechada e reaberta: "<sprint> fora do prazo" (marcaReabertaForaDoPrazo).
+          const spAntesFp = m.sprint_po;
+          if (marcaReabertaForaDoPrazo({ melhorias: [m] }, { melhorias: [antesDaEtapa], feriados: atual.feriados, sprints: atual.sprints },
+                                       null, eu || '').length && m.sprint_po !== spAntesFp && !mudou.includes('sprint_po')) {
             mudou.push('sprint_po');
           }
         }
@@ -11072,6 +11168,12 @@ async function rotear(request, env, _histFila) {
                       detail: 'O fechamento de ' + desfeitos.join(', ') +
                               ' nao pode ser desfeito.' }, 409, headers);
       }
+      const semFoto = fechouSemFoto(data, antesPub);
+      if (semFoto.length) {
+        return json({ error: 'fechamento_sem_foto', sprints: semFoto,
+                      detail: 'A tela esta desatualizada e fecharia ' + semFoto.join(', ') + ' sem a foto do fechamento. ' +
+                              'Recarregue a pagina (Ctrl+F5) e feche de novo.' }, 409, headers);
+      }
       preservaFotoDoFechamento(data, antesPub);
       const voltaramPub = preservaChaves(data, antesPub);
       const devsForaPub = await limpaDevs(env, data);
@@ -11090,6 +11192,7 @@ async function rotear(request, env, _histFila) {
       // ANTES do historico, como o carimbo do mes: assim a entrada na area
       // tambem vira linha no card, e nao um campo que muda sozinho sem rastro.
       carimbaAreaValidacao(data, antesPub);
+      marcaReabertaForaDoPrazo(data, antesPub, null, (_ident && _ident.usuario && _ident.usuario.nome) || '');   // entregue em sprint fechada e reaberta: "<sprint> fora do prazo"
       rolaDevolvidaDaArea(data, antesPub);   // voltou da area depois da sprint: atual, como atraso
       limpaBis(data);
       registraHistorico(data, antesPub, (_ident && _ident.usuario && _ident.usuario.nome) ||
@@ -11438,6 +11541,7 @@ async function rotear(request, env, _histFila) {
       // O dev e quem mais vai mover o card para a area — sem esta linha o
       // carimbo so nasceria quando o PM/PO publicasse pelo Admin.
       carimbaAreaValidacao(data, antesDev);
+      marcaReabertaForaDoPrazo(data, antesDev, null, (_ident && _ident.usuario && _ident.usuario.nome) || '');   // entregue em sprint fechada e reaberta: "<sprint> fora do prazo"
       rolaDevolvidaDaArea(data, antesDev);   // voltou da area depois da sprint: atual, como atraso
       limpaBis(data);
       registraHistorico(data, antesDev, (_ident && _ident.usuario && _ident.usuario.nome) ||

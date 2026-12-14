@@ -352,6 +352,8 @@
    *  S1-12-2026 em diante, fica de fora. */
   function contaNaSprint(m, rotulo) {
     if (ehEpico(m)) return false;
+    // Reaberta depois do fechamento: conta só na flutuante "<sprint> fora do prazo" (placarForaDoPrazo).
+    if (reabertaDeOutra(m, rotulo)) return false;
     if (!livreDeSprint(m)) return true;
     var r = txt(rotulo);
     return !!r && chaveOrdem(r) < chaveOrdem(SEM_SPRINT_DESDE);
@@ -469,6 +471,16 @@
        parte que nunca muda entre dois cards; no `title` ele volta, porque é lá
        que alguém vai conferir de qual outubro se está falando. */
     var curto = rotuloCurto(s);
+    /* REABERTA DEPOIS DO FECHAMENTO (14/12/2026): está no quadro desta sprint,
+       mas conta na flutuante "<sprint> fora do prazo" — ver `reabertaDe`. */
+    var ra = reabertaDe(m);
+    if (ra && txt(ra.sprint) !== s) {
+      return '<span class="' + cls + ' sp-cor" style="' + estiloSprint({ sprint_po: ra.sprint }) + '" title="' +
+             esc('Entregue na ' + ra.sprint + ' e reaberta depois do fechamento (' + (ra.ultima_em || ra.em || '') + ')' +
+                 (Number(ra.vezes) > 1 ? ', ' + ra.vezes + ' vezes' : '') + '. Está no quadro da ' + s +
+                 ', mas conta em ' + rotuloCurto(ra.sprint) + ' fora do prazo, não nesta sprint.') +
+             '"><i class="axi axi-alert"></i> ' + esc(rotuloCurto(ra.sprint)) + ' fora do prazo</span>';
+    }
     /* LANCADO FORA DO PRAZO (06/11/2026): entrou na sprint depois de ela fechar,
        pela unica porta que o Worker deixa aberta. O chip diz isso, para o numero
        que mudou depois do fechamento nao parecer erro. */
@@ -796,15 +808,19 @@
    *  entrega (`sprintDaIdaValidacao`) precisa para saber se a sprint da flag
    *  ainda estava aberta quando a demanda foi para validacao. */
   function fechamentoEm(dados) {
-    var o = {}, fotos = {};
+    var o = {}, fotos = {}, dets = {};
     fechamentos(dados).forEach(function (f) {
       if (!txt(f.rotulo)) return;
       o[txt(f.rotulo)] = iso(f.em);
-      if (f.foto && typeof f.foto === 'object' && f.foto.itens && typeof f.foto.itens === 'object') fotos[txt(f.rotulo)] = f.foto.itens;
+      if (f.foto && typeof f.foto === 'object' && f.foto.itens && typeof f.foto.itens === 'object') {
+        fotos[txt(f.rotulo)] = f.foto.itens;
+        if (f.foto.det && typeof f.foto.det === 'object') dets[txt(f.rotulo)] = f.foto.det;
+      }
     });
     /* A FOTO DO FECHAMENTO viaja junto, sem aparecer nas chaves: quem percorre
        `fech` como { rotulo: dia } continua vendo so isso. Ver `fotoDoFechamento`. */
     Object.defineProperty(o, '_fotos', { value: fotos, enumerable: false });
+    Object.defineProperty(o, '_dets', { value: dets, enumerable: false });
     return o;
   }
 
@@ -855,8 +871,75 @@
     var marca = function (lista, k) { (lista || []).forEach(function (m) { if (m && m.id) itens[m.id] = k; }); };
     marca(p.itens.validados, 'v'); marca(p.itens.aguardando, 'a'); marca(p.itens.pausadas, 'p');
     marca(p.itens.emCurso, 'c'); marca(p.itens.saiu, 's'); marca(p.itens.replanejadas, 'r');
+    /* O DETALHE DE CADA UMA, no dia (14/12/2026): código, pontos, dev e trilha.
+       Sem ele, repontuar, trocar o dev, mudar a trilha ou APAGAR a demanda
+       depois do fechamento mexia nos pontos, no ranking, na conta por time e no
+       total da sprint fechada (a S2-11 e a S4-11 perderam uma demanda apagada). */
+    var det = {};
+    ((dados || {}).melhorias || []).forEach(function (m) {
+      if (m && m.id && itens[m.id]) det[m.id] = [txt(m.codigo), pontosDe(m), txt(m.dev), trilhaDe(m)];
+    });
     return { total: p.total, entregues: p.entregues, pct: p.pct,
-             pontosTotal: p.pontosTotal, pontosEntregues: p.pontosEntregues, itens: itens };
+             pontosTotal: p.pontosTotal, pontosEntregues: p.pontosEntregues, itens: itens, det: det };
+  }
+
+  /** A demanda como estava no fechamento, para a conta da sprint fechada:
+   *  pontos, dev e trilha da foto; o resto (etapa, título) é o de hoje. A que
+   *  foi APAGADA volta como um registro mínimo, para não sumir do total. */
+  function comoNaFoto(m, id, det) {
+    var d = det && det[id];
+    var o = Object.assign({}, m || { id: id, codigo: d ? d[0] : id, titulo: '(apagada depois do fechamento)', apagada: true });
+    if (d) {
+      o.poker_pontos = d[1]; o.dev = d[2];
+      o.dados_bi = d[3] === 'dados_bi'; o.sales_ops = d[3] === 'sales_ops';
+    }
+    return o;
+  }
+
+  /* ═══ "S2-12 FORA DO PRAZO" — A SPRINT FLUTUANTE (14/12/2026) ═══════════════
+   *
+   * "Caso alguma demanda volte e precise ser encerrada novamente já com sprint
+   *  fechada, crie a mesma sprint de forma flutuante, S2-12 fora do prazo."
+   *
+   * O Worker carimba `reaberta_fora_do_prazo: { sprint, em, por, de, vezes }` na
+   * demanda ENTREGUE na foto de uma sprint fechada que volta para uma etapa
+   * aberta (`marcaReabertaForaDoPrazo`) e a leva para o QUADRO da sprint
+   * corrente. Ela:
+   *   - continua entregue na sprint fechada (a foto);
+   *   - não entra na conta de sprint nenhuma (`contaNaSprint`, `situacaoNaSprint`);
+   *   - conta na flutuante `placarForaDoPrazo`: reabertas x reentregues.
+   * Entram na flutuante também as que ENTRARAM na sprint depois do fechamento
+   * (`lancado_fora_do_prazo`, `fechado_fora_do_prazo`) e não estão na foto. */
+  function reabertaDe(m) {
+    var f = (m || {}).reaberta_fora_do_prazo;
+    return (f && typeof f === 'object' && rotuloValido(txt(f.sprint))) ? f : null;
+  }
+  function reabertaDeOutra(m, rotulo) {
+    var f = reabertaDe(m);
+    return !!f && txt(f.sprint) !== txt(rotulo);
+  }
+  var ETAPAS_REENTREGUE = ['validacao_area', 'validacao', 'release', 'concluido'];
+  function placarForaDoPrazo(dados, rotulo, etapaDe, trilha) {
+    var r = txt(rotulo), fech = fechamentoEm(dados), foto = fotoDe(fech, r);
+    var q = { rotulo: r, nome: rotuloCurto(r) + ' fora do prazo', total: 0, reentregues: 0, pendentes: 0, concluidas: 0,
+              itens: { reabertas: [], entradas: [], reentregues: [], pendentes: [] } };
+    ((dados || {}).melhorias || []).forEach(function (m) {
+      if (!m || m.mesclado_em || !daTrilha(m, trilha)) return;
+      var ra = reabertaDe(m);
+      var reab = !!ra && txt(ra.sprint) === r;
+      var lf = m.lancado_fora_do_prazo, ff = m.fechado_fora_do_prazo;
+      var entrou = !reab && !!foto && !foto[m.id] &&
+        ((lf && typeof lf === 'object' && txt(lf.sprint) === r) || (ff && typeof ff === 'object' && txt(ff.sprint) === r));
+      if (!reab && !entrou) return;
+      var e = etapaDe ? etapaDe(m) : txt(m.status_planejamento);
+      if (e === 'negada') return;
+      q.total += 1;
+      (reab ? q.itens.reabertas : q.itens.entradas).push(m);
+      if (ETAPAS_REENTREGUE.indexOf(e) >= 0) { q.reentregues += 1; q.itens.reentregues.push(m); if (e === 'concluido' || e === 'release') q.concluidas += 1; }
+      else { q.pendentes += 1; q.itens.pendentes.push(m); }
+    });
+    q.pct = q.total ? Math.round(q.reentregues / q.total * 100) : null;
+    return q;
   }
 
   /** A SPRINT JÁ FOI INICIADA? É isto que libera as demandas para o time.
@@ -1540,6 +1623,24 @@
                    pulos: pulos(m) });
     });
 
+    /* A REABERTA DE OUTRA SPRINT SEGUE NO QUADRO (14/12/2026). Ela está no quadro
+       desta sprint só para o dev a ver; não conta aqui (`reabertaDe`). Ainda
+       aberta no fechamento, vai para o quadro da seguinte — sem motivo, porque
+       não é pendência desta, e fora do carry. Senão ficaria numa sprint fechada,
+       fora da janela do dev. */
+    var seguinte = sprintSeguinte(r, (dados || {}).feriados || []);
+    var levadas = [];
+    ((dados || {}).melhorias || []).forEach(function (m) {
+      if (!m || doPO(m) !== r || !reabertaDeOutra(m, r)) return;
+      var e = etapaDe ? etapaDe(m) : txt(m.status_planejamento);
+      if (ETAPAS_REENTREGUE.indexOf(e) >= 0 || e === 'negada' || !seguinte) return;
+      if (repassar(m, seguinte, quem, hoje, { fechadas: [] }).ok) {
+        var hh = historico(m);
+        if (hh.length) hh[hh.length - 1].motivo = 'Reaberta fora do prazo da ' + txt(reabertaDe(m).sprint) + ': segue no quadro da seguinte.';
+        levadas.push(m.id);
+      }
+    });
+
     /* ESCREVE NO REGISTRO QUE JÁ EXISTE, se a sprint foi iniciada. Empurrar uma
        segunda entrada com o mesmo rótulo deixaria duas verdades sobre a mesma
        semana, e `registroDe` devolveria a última — perdendo quem a iniciou. */
@@ -1553,7 +1654,7 @@
        ele que a sprint fechada mostra daqui em diante (ver `fotoDoFechamento`). */
     var foto = fotoDoFechamento(dados, r, etapaDe);
     if (foto) { foto.em = iso(hoje); reg.foto = foto; }
-    return { ok: true, fechados: carry.length,
+    return { ok: true, fechados: carry.length, reabertasLevadas: levadas,
              entregues: bal.entregues.length, aguardando: bal.aguardando.length };
   }
 
@@ -1722,6 +1823,8 @@
       if (k === 'p' || k === 'c') return 'em_curso';
       return 'saiu';   // 's' transbordou, 'r' replanejada (fora do total, pelo `carry`)
     }
+    // Reaberta depois do fechamento de outra sprint: não é desta (ver `reabertaDe`).
+    if (reabertaDeOutra(m, r)) return null;
     if (e === 'negada') return null;
     /* LANCADO FORA DO PRAZO CONTA SO NA SPRINT REGISTRADA (08/11/2026). A ida
        para validacao dessas demandas foi carimbada no dia do lancamento, e a
@@ -1852,10 +1955,25 @@
   function demandasDaSprintPorEntrega(dados, rotulo, trilha, etapaDe, fechDado) {
     var r = txt(rotulo), fer = (dados || {}).feriados || [], fech = fechDado || fechamentoEm(dados);
     var foto = fotoDe(fech, r);
+    if (foto) {
+      /* Na foto do fechamento, conta como no dia do fechamento — mesmo mesclada,
+         oculta ou APAGADA depois, e com os pontos, o dev e a trilha da foto. */
+      var det = (fech._dets || {})[r] || null, vistos = {}, lista = [];
+      ((dados || {}).melhorias || []).forEach(function (m) {
+        if (!m || !m.id || !foto[m.id]) return;
+        vistos[m.id] = true;
+        var c = comoNaFoto(m, m.id, det);
+        if (daTrilha(c, trilha)) lista.push(c);
+      });
+      Object.keys(foto).forEach(function (id) {
+        if (vistos[id]) return;
+        var c = comoNaFoto(null, id, det);
+        if (daTrilha(c, trilha)) lista.push(c);
+      });
+      return lista;
+    }
     return ((dados || {}).melhorias || []).filter(function (m) {
       if (!m || !daTrilha(m, trilha)) return false;
-      // Na foto do fechamento, conta como no dia do fechamento — mesmo mesclada ou oculta depois.
-      if (foto) return !!foto[m.id];
       if (m.oculto || m.mesclado_em || !contaNaSprint(m, r)) return false;
       var e = etapaDe ? etapaDe(m) : txt(m.status_planejamento);
       var sit = situacaoNaSprint(m, r, e, fer, fech);
@@ -2397,6 +2515,7 @@
     primeiraIdaValidacao: primeiraIdaValidacao,
     sprintDaIdaValidacao: sprintDaIdaValidacao, fechamentoEm: fechamentoEm, sprintsAnteriores: sprintsAnteriores,
     fotoDoFechamento: fotoDoFechamento, congeladaNoFechamento: congeladaNoFechamento,
+    reabertaDe: reabertaDe, placarForaDoPrazo: placarForaDoPrazo,
     sprintNoRegimeDeEntrega: sprintNoRegimeDeEntrega,
     situacaoNaSprint: situacaoNaSprint, sprintDaEntregaFeita: sprintDaEntregaFeita, concluidaForaDoPrazo: concluidaForaDoPrazo, ondeConta: ondeConta,
     situacaoComPausa: situacaoComPausa,
