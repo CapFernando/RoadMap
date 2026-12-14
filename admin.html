@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="0e57d65d99">
+<html lang="pt-BR" data-build="74cf5ad5d5">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -1690,7 +1690,7 @@
 <script src="selo-validacao.js?v=b4c09d0a6d"></script>
 <script src="devolucao.js?v=d85c42cb31"></script>
 <script src="entrega-usuario.js?v=1b8aac9457"></script>
-<script src="sprint.js?v=a0ac708fd1"></script>
+<script src="sprint.js?v=98b7b2c176"></script>
 <script src="ordem-kanban.js?v=3d0630f407"></script>
 </head>
 <body>
@@ -5361,9 +5361,11 @@ function renderEntregasSprint() {
   const sitEs = m => { const r = sitEs0(m); return r === 'aberta' && pausadaEs(m) ? 'pausada' : r; };
   const sitEs0 = m => {
     const sk = statusKey(m);
-    if (sk === 'negada') return 'negada';
+    const fechEs = SPRINTPO.fechamentoEm ? SPRINTPO.fechamentoEm(state) : null;
+    // Sprint fechada com foto: negada DEPOIS do fechamento segue na conta do fechamento (sprint.js, fotoDe).
+    if (sk === 'negada' && !(SPRINTPO.congeladaNoFechamento && SPRINTPO.congeladaNoFechamento(m, _esSprint, fechEs))) return 'negada';
     if (!regraEs) return sk === 'concluido' ? 'entregue' : 'aberta';
-    const s = SPRINTPO.situacaoNaSprint(m, _esSprint, sk, ferEs, SPRINTPO.fechamentoEm ? SPRINTPO.fechamentoEm(state) : null);
+    const s = SPRINTPO.situacaoNaSprint(m, _esSprint, sk, ferEs, fechEs);
     if (s === 'entregue' || s === 'aguardando') return s;
     if (s === 'em_curso') return 'aberta';
     return s === 'saiu' && SPRINTPO.naSprint(m, _esSprint) ? 'aberta' : null;

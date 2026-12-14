@@ -1558,7 +1558,9 @@
     var regra = !!(SPm.sprintNoRegimeDeEntrega && SPm.sprintNoRegimeDeEntrega(r, feriados));
     var sit = function (m) {
       var sk = etapa(m);
-      if (sk === 'negada') return 'negada';
+      // Sprint fechada com foto: negada DEPOIS do fechamento segue na conta do fechamento (sprint.js, fotoDe).
+      var congelada = !!(SPm.congeladaNoFechamento && SPm.congeladaNoFechamento(m, r, fech));
+      if (sk === 'negada' && !congelada) return 'negada';
       if (!regra) return sk === 'concluido' ? 'entregue' : 'aberta';
       var s = SPm.situacaoNaSprint(m, r, sk, feriados, fech);
       if (s === 'entregue' || s === 'aguardando') return s;

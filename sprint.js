@@ -713,6 +713,12 @@
    * continua assentando, e um carimbo o congelaria numa foto que já nasce
    * desatualizada. O placar é DERIVADO, sempre (ver `capacidade.js`).
    *
+   * REVISTO EM 14/12/2026: o número andou para TRÁS depois do fechamento (95%
+   * → 92%, devoluções na segunda). Agora o fechamento grava a `foto` — a
+   * situação de cada demanda, não um total solto — e a aprovação posterior
+   * ainda passa aguardando para validada, sem mexer no percentual. Ver
+   * `fotoDoFechamento`.
+   *
    * ───────────────────────────────────────────────────────────────────────────
    * FECHADA É FECHADA — decisão do Fernando: "não entra nem sai mais".
    *
@@ -790,9 +796,67 @@
    *  entrega (`sprintDaIdaValidacao`) precisa para saber se a sprint da flag
    *  ainda estava aberta quando a demanda foi para validacao. */
   function fechamentoEm(dados) {
-    var o = {};
-    fechamentos(dados).forEach(function (f) { if (txt(f.rotulo)) o[txt(f.rotulo)] = iso(f.em); });
+    var o = {}, fotos = {};
+    fechamentos(dados).forEach(function (f) {
+      if (!txt(f.rotulo)) return;
+      o[txt(f.rotulo)] = iso(f.em);
+      if (f.foto && typeof f.foto === 'object' && f.foto.itens && typeof f.foto.itens === 'object') fotos[txt(f.rotulo)] = f.foto.itens;
+    });
+    /* A FOTO DO FECHAMENTO viaja junto, sem aparecer nas chaves: quem percorre
+       `fech` como { rotulo: dia } continua vendo so isso. Ver `fotoDoFechamento`. */
+    Object.defineProperty(o, '_fotos', { value: fotos, enumerable: false });
     return o;
+  }
+
+  /* ═══ FECHADA É FECHADA, TAMBÉM NO NÚMERO (14/12/2026) ═════════════════════
+   *
+   * "Fechei a sprint final de semana, estava 95% e agora está 92%. Isso não pode
+   *  acontecer." A S2-12 fechou com 202 de 213 (95%). Na segunda, a área devolveu
+   * quatro demandas que estavam em validação (AX-894, AX-1886, AX-1889,
+   * AX-2240), o PM/PO devolveu a AX-887 e a AX-895, negada no fechamento, foi
+   * reativada ainda marcada na S2-12: 197 de 214 (92%). O placar era derivado do
+   * estado de HOJE, e o "não se guarda o placar" lá em cima deixava o número
+   * andar para trás.
+   *
+   * A FOTO: ao fechar, grava-se no registro da sprint a situação de cada demanda
+   * da conta — `itens: { id: 'v'|'a'|'p'|'c'|'s'|'r' }` (validada, aguardando
+   * aprovação, pausada, em curso, transbordou, replanejada). Na sprint fechada
+   * COM foto, a situação vem dela:
+   *   - quem não está na foto não entra na conta (reativada, entrada tardia);
+   *   - entregue no fechamento continua entregue, mesmo devolvida depois — a
+   *     devolução conta como atraso na sprint seguinte, onde ela já é contada;
+   *   - aguardando que o PM/PO aprova depois vira validada (o percentual não
+   *     muda: os dois são entrega), salvo `fechado_fora_do_prazo`;
+   *   - não entregue no fechamento continua não entregue.
+   * Total e entregues ficam iguais aos do dia do fechamento, por construção.
+   * Sprint fechada SEM foto (as anteriores a esta regra) segue a conta antiga. */
+  function fotoDe(fech, rotulo) {
+    var f = fech && fech._fotos;
+    return (f && f[txt(rotulo)]) || null;
+  }
+
+  /** A demanda está na foto do fechamento desta sprint? (a tela usa para não
+   *  tirar da conta a que foi negada DEPOIS do fechamento) */
+  function congeladaNoFechamento(m, rotulo, fech) {
+    var f = fotoDe(fech, rotulo);
+    return !!(f && m && f[m.id]);
+  }
+
+  var FOTO_DA_SITUACAO = { entregue: 'v', aguardando: 'a', pausada: 'p', em_curso: 'c' };
+
+  /** A FOTO desta sprint, pelo placar de agora: `{ em, total, entregues, pct,
+   *  pontosTotal, pontosEntregues, itens }`. Chamada no fechamento, depois do
+   *  carry-over (o transbordou precisa estar na lista `carry`). */
+  function fotoDoFechamento(dados, rotulo, etapaDe) {
+    var r = txt(rotulo);
+    if (!sprintNoRegimeDeEntrega(r, (dados || {}).feriados)) return null;
+    var p = placarDaSprint(dados, r, etapaDe, '', { semFoto: true });
+    var itens = {};
+    var marca = function (lista, k) { (lista || []).forEach(function (m) { if (m && m.id) itens[m.id] = k; }); };
+    marca(p.itens.validados, 'v'); marca(p.itens.aguardando, 'a'); marca(p.itens.pausadas, 'p');
+    marca(p.itens.emCurso, 'c'); marca(p.itens.saiu, 's'); marca(p.itens.replanejadas, 'r');
+    return { total: p.total, entregues: p.entregues, pct: p.pct,
+             pontosTotal: p.pontosTotal, pontosEntregues: p.pontosEntregues, itens: itens };
   }
 
   /** A SPRINT JÁ FOI INICIADA? É isto que libera as demandas para o time.
@@ -1485,6 +1549,10 @@
     reg.em = iso(hoje);
     reg.por = txt(quem);
     reg.carry = carry;
+    /* A FOTO, depois do carry-over e do carimbo: é o número apresentado, e é
+       ele que a sprint fechada mostra daqui em diante (ver `fotoDoFechamento`). */
+    var foto = fotoDoFechamento(dados, r, etapaDe);
+    if (foto) { foto.em = iso(hoje); reg.foto = foto; }
     return { ok: true, fechados: carry.length,
              entregues: bal.entregues.length, aguardando: bal.aguardando.length };
   }
@@ -1643,7 +1711,18 @@
   function situacaoNaSprint(m, rotulo, etapa, feriados, fech) {
     var r = txt(rotulo);
     var e = txt(etapa);
-    if (!m || !r || e === 'negada') return null;
+    if (!m || !r) return null;
+    /* SPRINT FECHADA COM FOTO: a situação é a do fechamento (ver `fotoDe`). */
+    var foto = fotoDe(fech, r);
+    if (foto) {
+      var k = foto[m.id];
+      if (!k) return null;
+      if (k === 'v') return 'entregue';
+      if (k === 'a') return ((e === 'concluido' || e === 'release') && !concluidaForaDoPrazo(m, r)) ? 'entregue' : 'aguardando';
+      if (k === 'p' || k === 'c') return 'em_curso';
+      return 'saiu';   // 's' transbordou, 'r' replanejada (fora do total, pelo `carry`)
+    }
+    if (e === 'negada') return null;
     /* LANCADO FORA DO PRAZO CONTA SO NA SPRINT REGISTRADA (08/11/2026). A ida
        para validacao dessas demandas foi carimbada no dia do lancamento, e a
        regra acima a poria TAMBEM na sprint daquele dia — a mesma entrega em
@@ -1758,14 +1837,26 @@
   }
 
   function situacaoComPausa(m, rotulo, etapa, feriados, fech) {
+    var foto = fotoDe(fech, rotulo);
+    if (foto && m && (foto[m.id] === 'p' || foto[m.id] === 'c')) return foto[m.id] === 'p' ? 'pausada' : 'em_curso';
     var sit = situacaoNaSprint(m, rotulo, etapa, feriados, fech);
     return sit === 'em_curso' && iso((m || {}).pausado_em) ? 'pausada' : sit;
   }
 
-  function demandasDaSprintPorEntrega(dados, rotulo, trilha, etapaDe) {
-    var r = txt(rotulo), fer = (dados || {}).feriados || [], fech = fechamentoEm(dados);
+  function semFotos(fech) {
+    var o = {};
+    Object.keys(fech || {}).forEach(function (k) { o[k] = fech[k]; });
+    return o;
+  }
+
+  function demandasDaSprintPorEntrega(dados, rotulo, trilha, etapaDe, fechDado) {
+    var r = txt(rotulo), fer = (dados || {}).feriados || [], fech = fechDado || fechamentoEm(dados);
+    var foto = fotoDe(fech, r);
     return ((dados || {}).melhorias || []).filter(function (m) {
-      if (!m || m.oculto || m.mesclado_em || !daTrilha(m, trilha) || !contaNaSprint(m, r)) return false;
+      if (!m || !daTrilha(m, trilha)) return false;
+      // Na foto do fechamento, conta como no dia do fechamento — mesmo mesclada ou oculta depois.
+      if (foto) return !!foto[m.id];
+      if (m.oculto || m.mesclado_em || !contaNaSprint(m, r)) return false;
       var e = etapaDe ? etapaDe(m) : txt(m.status_planejamento);
       var sit = situacaoNaSprint(m, r, e, fer, fech);
       return !!sit;
@@ -1773,15 +1864,16 @@
   }
 
   /** O PLACAR. */
-  function placarDaSprint(dados, rotulo, etapaDe, trilha) {
+  function placarDaSprint(dados, rotulo, etapaDe, trilha, opts) {
     var r = txt(rotulo);
     if (sprintNoRegimeDeEntrega(r, (dados || {}).feriados)) {
       var fer = (dados || {}).feriados || [], fechQ = fechamentoEm(dados);
+      if (opts && opts.semFoto) fechQ = semFotos(fechQ);   // a própria foto se tira pela conta viva
       var q = { rotulo: r, trilha: txt(trilha), total: 0, validados: 0, aguardando: 0, pausadas: 0, emCurso: 0, saiu: 0, replanejadas: 0, naArea: 0,
                 pontosTotal: 0, pontosValidados: 0, pontosAguardando: 0,
                 semPontuacao: 0, pct: 0, pctPontos: null, regraEntrega: true,
                 itens: { validados: [], aguardando: [], pausadas: [], emCurso: [], saiu: [], replanejadas: [] } };
-      demandasDaSprintPorEntrega(dados, r, trilha, etapaDe).forEach(function (m) {
+      demandasDaSprintPorEntrega(dados, r, trilha, etapaDe, fechQ).forEach(function (m) {
         var e = etapaDe ? etapaDe(m) : txt(m.status_planejamento);
         var sit = situacaoComPausa(m, r, e, fer, fechQ);
         var pts = pontosDe(m);
@@ -2289,6 +2381,7 @@
     REGRA_ENTREGA_DESDE: REGRA_ENTREGA_DESDE,
     primeiraIdaValidacao: primeiraIdaValidacao,
     sprintDaIdaValidacao: sprintDaIdaValidacao, fechamentoEm: fechamentoEm, sprintsAnteriores: sprintsAnteriores,
+    fotoDoFechamento: fotoDoFechamento, congeladaNoFechamento: congeladaNoFechamento,
     sprintNoRegimeDeEntrega: sprintNoRegimeDeEntrega,
     situacaoNaSprint: situacaoNaSprint, sprintDaEntregaFeita: sprintDaEntregaFeita, concluidaForaDoPrazo: concluidaForaDoPrazo, ondeConta: ondeConta,
     situacaoComPausa: situacaoComPausa,

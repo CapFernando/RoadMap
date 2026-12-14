@@ -24330,9 +24330,9 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        'a volta ao backlog guarda o motivo no proprio card');
     ok(SP.pulos(d2.melhorias[3]) === 0 && !SP.entrouAtrasada(d2.melhorias[3]),
        'e sair da sprint NAO conta como pulo — sair nao e rolar');
-    /* O PLACAR NAO E CARIMBADO. Pela regra retroativa, demanda entregue na
-       quinta e aprovada na terca seguinte entra nos pontos DESTA sprint depois
-       de ela fechada — um carimbo congelaria um numero que ainda assenta. */
+    /* O REGISTRO GUARDA O ATO; o placar do dia fica so na `foto` (14/12/2026),
+       com a situacao de cada demanda — a aprovacao depois do fechamento ainda
+       passa aguardando para validada, sem mudar o percentual. */
     const reg = SP.fechamentoDe(d2, 'S2-11-2026');
     ok(!!reg && reg.carry.length === 2 && !('pontos' in reg) && !('entregues' in reg),
        'o registro guarda o ATO, e nao o placar',
@@ -32168,6 +32168,81 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        'o app desenha a tela cheia e abre no link sem login as telas que declaram visao');
     ok(/<script src="axis-tela-tv\.js\?v=[0-9a-f]+"><\/script>/.test(AXH2) && /href="#tv"/.test(fs.readFileSync('axis-tela-sprints.js', 'utf8')),
        'a TV carrega no app e a aba Sprint atual tem o botao Modo TV');
+  }
+
+  /* FECHADA E FECHADA, TAMBEM NO NUMERO (14/12/2026): "fechei a sprint final de
+     semana, estava 95% e agora esta 92%". A S2-12 fechou com 202/213; na segunda
+     a area devolveu quatro em validacao, o PM/PO devolveu uma e uma negada foi
+     reativada ainda marcada na sprint: 197/214. O fechamento grava a foto e a
+     sprint fechada mostra o placar por ela. */
+  {
+    const SPF = require('./sprint.js');
+    const R = 'S2-12-2026', PROX = 'S3-12-2026';
+    const dm = (id, etapa, extra) => Object.assign({ id: id, codigo: 'AX-' + id, titulo: 't' + id, dev: 'Ana', tipo: 'evolucao',
+      status_planejamento: etapa, sprint_po: R, sprint_po_em: '2026-12-07', sprint_po_historico: [{ sprint: R, em: '2026-12-07', por: 'F' }] }, extra || {});
+    const dF = { feriados: [], sprints: [{ rotulo: R, iniciada_em: '2026-12-07', iniciada_por: 'F' }], melhorias: [
+      dm('1', 'concluido', { primeira_validacao_em: '2026-12-08' }),
+      dm('2', 'validacao_area', { primeira_validacao_em: '2026-12-09', validacao_area_em: '2026-12-09' }),
+      dm('3', 'validacao', { primeira_validacao_em: '2026-12-10' }),
+      dm('4', 'em_andamento'),
+      dm('5', 'negada')] };
+    const etF = (m) => m.status_planejamento;
+    const fr = SPF.fechar(dF, R, 'F', '2026-12-13', { '4': { destino: PROX, motivo: 'nao conseguiu terminar' } }, etF);
+    const regF = SPF.registroDe(dF, R);
+    ok(fr.ok && regF.foto && regF.foto.total === 4 && regF.foto.entregues === 3 && regF.foto.pct === 75 && regF.foto.em === '2026-12-13',
+       'o fechamento grava a foto da sprint: total, entregues e percentual do dia', JSON.stringify(regF && regF.foto));
+    ok(regF.foto.itens['1'] === 'v' && regF.foto.itens['2'] === 'a' && regF.foto.itens['3'] === 'a' && regF.foto.itens['4'] === 's' && !regF.foto.itens['5'],
+       'a foto guarda a situacao de cada demanda da conta, e a negada fica fora');
+    const p0 = SPF.placarDaSprint(dF, R, etF);
+    // Depois do fechamento: a area devolve a 2, o PM/PO devolve a 3, a negada 5 e reativada ainda marcada na sprint.
+    const m2 = dF.melhorias[1], m3 = dF.melhorias[2], m5 = dF.melhorias[4];
+    m2.status_planejamento = 'em_andamento'; m2.sprint_po = PROX;
+    m2.sprint_po_historico = m2.sprint_po_historico.concat([{ sprint: PROX, de: R, em: '2026-12-14', por: 'Devolvida pela area', devolvida_area: true }]);
+    m3.status_planejamento = 'em_andamento'; m3.validado_em = '2026-12-14T10:00:00Z';
+    m5.status_planejamento = 'planejado';
+    const p1 = SPF.placarDaSprint(dF, R, etF);
+    ok(p0.pct === 75 && p1.pct === 75 && p1.total === 4 && p1.entregues === 3,
+       'devolucao e reativacao depois do fechamento nao mudam o numero da sprint fechada', p0.pct + ' -> ' + p1.pct + ' ' + p1.entregues + '/' + p1.total);
+    m5.status_planejamento = 'negada'; dF.melhorias[0].status_planejamento = 'negada';
+    ok(SPF.placarDaSprint(dF, R, etF).entregues === 3, 'nem negar depois do fechamento tira da conta');
+    dF.melhorias[0].status_planejamento = 'concluido';
+    m3.status_planejamento = 'concluido';
+    const p2 = SPF.placarDaSprint(dF, R, etF);
+    ok(p2.pct === 75 && p2.validados === 2 && p2.aguardando === 1,
+       'aprovar depois do fechamento so passa de aguardando para validada; o percentual fica', JSON.stringify([p2.validados, p2.aguardando]));
+    const rk = SPF.rankingDaSprint(dF, R, etF).filter((x) => x.nome === 'Ana')[0];
+    ok(rk && rk.total === 4, 'o ranking da sprint fechada usa a mesma foto', JSON.stringify(rk));
+    const fe = SPF.fechamentoEm(dF);
+    ok(Object.keys(fe).join() === R && SPF.congeladaNoFechamento(dF.melhorias[0], R, fe) && !SPF.congeladaNoFechamento(m5, R, fe),
+       'fechamentoEm segue { rotulo: dia } nas chaves, com a foto por baixo');
+    // Sprint fechada SEM foto (anterior a regra) segue a conta viva.
+    delete regF.foto;
+    ok(SPF.placarDaSprint(dF, R, etF).entregues !== 3 || SPF.placarDaSprint(dF, R, etF).total !== 4,
+       'sem foto, a conta continua a de antes');
+    ok(/var foto = fotoDoFechamento\(dados, r, etapaDe\);/.test(fs.readFileSync('sprint.js', 'utf8')),
+       'fechar grava a foto pela mesma conta do placar');
+    ok(/SPm\.congeladaNoFechamento\(m, r, fech\)/.test(fs.readFileSync('axis-tela-sprints.js', 'utf8')) &&
+       /SPRINTPO\.congeladaNoFechamento\(m, _esSprint, fechEs\)/.test(fs.readFileSync('admin.html', 'utf8')),
+       'as telas nao tiram da conta a negada depois do fechamento');
+
+    // O Worker: a foto gravada nao muda nem some.
+    const fFoto = corpo(W, 'function preservaFotoDoFechamento(recebido, servidor) {');
+    ok(!!fFoto && /preservaFotoDoFechamento\(data, antesPub\);/.test(WC), 'o Worker preserva a foto do fechamento no publish');
+    if (fFoto) {
+      const pf = new Function(fFoto + '\nreturn preservaFotoDoFechamento;')();
+      const foto = { total: 2, entregues: 2, pct: 100, itens: { a: 'v', b: 'a' } };
+      const srv = { sprints: [{ rotulo: R, em: '2026-12-13', foto: foto }, { rotulo: PROX, iniciada_em: '2026-12-14' }] };
+      const rec = { sprints: [{ rotulo: R, em: '2026-12-13', foto: { total: 3, entregues: 2, pct: 67, itens: {} } }, { rotulo: PROX, iniciada_em: '2026-12-14', foto: { itens: {} } }] };
+      const n = pf(rec, srv);
+      ok(n === 1 && JSON.stringify(rec.sprints[0].foto) === JSON.stringify(foto) && rec.sprints[1].foto === undefined,
+         'foto trocada volta a do servidor; sprint aberta nao leva foto', JSON.stringify(rec));
+      const rec2 = { sprints: [{ rotulo: R, em: '2026-12-13' }] };
+      pf(rec2, srv);
+      ok(JSON.stringify(rec2.sprints[0].foto) === JSON.stringify(foto), 'foto omitida (tela antiga) volta a do servidor');
+      const rec3 = { sprints: [{ rotulo: R, em: '2026-12-13', foto: foto }] };
+      pf(rec3, { sprints: [{ rotulo: R, em: '2026-12-13' }] });
+      ok(rec3.sprints[0].foto === foto, 'a primeira foto de uma sprint fechada sem foto e aceita');
+    }
   }
 
   Promise.all(pendentes).then(() => {
