@@ -252,7 +252,8 @@
   /** O que vale para nova e edicao, na ordem do `saveMelhoria`/`saveNewDemand`. */
   function basicas(f, m, c) {
     if (!txt(f.titulo)) return falha('Informe o título.', 'titulo');
-    var tipo = m && m.tipo && ehDev(c) ? m.tipo : f.tipo;
+    // 14/12/2026: o dev reclassifica (Sustentacao entra na sprint atual — `sustentacaoNaSprint` do Worker).
+    var tipo = f.tipo;
     if (TIPOS.indexOf(tipo) < 0) return falha(ehDev(c) ? 'Diga se é problema (Sustentação) ou melhoria (Evolução).' : 'Selecione o tipo: Sustentação ou Evolução.', 'tipo');
     /* IMPACTO E URGENCIA SAO DA ABERTURA, e so dela (`saveMelhoria`): as
        demandas antigas nao os tem, e cobrar em toda gravacao prenderia quem so
@@ -379,7 +380,7 @@
     poe('titulo', txt(f.titulo));
     if ('descricao' in f) poe('descricao', txt(f.descricao));
     if (txt(f.tema_id)) poe('tema_id', txt(f.tema_id));
-    if (!(ehDev(c) && m.tipo)) poe('tipo', f.tipo);
+    poe('tipo', f.tipo);
     if ('solicitante' in f) {
       // Em branco na edicao fica o que estava (dev.html); o admin pode apagar.
       var sol = oficial(f.solicitante, m, c) || (ehPO(c) ? '' : txt(m.solicitante));
@@ -646,7 +647,12 @@
     var papel = AX.APP.papel, dev = papel === 'dev', livre = contaLivre(), po = H.donoDaSprint() || livre;
     var c = contexto('');
     var trava = datasTravadas(m, c);
-    var tipoTravado = dev && m && m.tipo;
+    /* SUSTENTACAO ENTRA NA SPRINT ATUAL (14/12/2026). O tipo nao trava mais para
+       o dev; a nota diz o efeito, que e do servidor (`sustentacaoNaSprint`). */
+    var tipoTravado = false;
+    var notaTipo = H.donoDaSprint()
+      ? 'Sustentação entra na sprint atual ao salvar. Desmarcar tira da sprint enquanto a demanda não foi planejada.'
+      : 'Sustentação entra na sprint atual ao salvar. Desmarcar não tira da sprint: a saída é do time de produto.';
     var h = '<div class="dlg axf" role="dialog" aria-modal="true" aria-labelledby="axf-t">' +
       '<button type="button" class="dlg-x" data-axf="fechar" aria-label="Fechar">' + H.ico('x') + '</button>' +
       '<div style="display:flex;flex-direction:column;gap:6px"><span class="lab">' + (m ? H.esc(m.codigo || 'DEMANDA') + ' · EDITAR' : 'NOVA DEMANDA') + '</span>' +
@@ -659,7 +665,7 @@
       campo('axf-titulo', 'Título', entrada('axf-titulo', m ? m.titulo : '', { dica: 'O que precisa ser feito, em uma frase' }), { lg: true, obrig: true }) +
       campo('axf-tipo', dev ? 'É problema ou melhoria?' : 'Tipo', '<select class="in" id="axf-tipo"' + (tipoTravado ? ' disabled' : '') + '>' +
         opt('', '— Selecione —', m ? m.tipo : '') + opt('sustentacao', 'Sustentação (erro, bug, ajuste)', m ? m.tipo : '') + opt('evolucao', 'Evolução (melhoria, novo)', m ? m.tipo : '') + '</select>',
-        { obrig: true, nota: tipoTravado ? 'A classificação de demanda existente é do PM/PO.' : '' }) +
+        { obrig: true, nota: notaTipo }) +
       campo('axf-tema', 'Sistema / módulo', '<select class="in" id="axf-tema">' + opcoesSistema(m ? m.tema_id : '') + '</select>' +
         '<div id="axf-tema-novo-caixa" style="display:none;flex-direction:column;gap:6px">' +
         entrada('axf-tema-novo', '', { dica: 'Ex.: NovoSistema - Módulo', extra: ' maxlength="160" aria-describedby="axf-tema-previa"' }) +

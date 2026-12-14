@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="eec0d8e6a4">
+<html lang="pt-BR" data-build="9659384eab">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -4121,6 +4121,17 @@ async function publicaAgora(tentativa = 1, redes = 0) {
           const p = (state.projetos || []).find(x => x.id === id);
           if (p && !p.codigo) p.codigo = cod;
         });
+        /* SUSTENTACAO NA SPRINT ATUAL (14/12/2026): marcar poe na sprint atual;
+           desmarcar tira (so o time de produto, e antes do Planejado). Os campos
+           entram no estado da tela para o card mostrar a sprint certa ja. */
+        const su = resp.sustentacao_na_sprint || {};
+        Object.entries(su.campos || {}).forEach(([id, c]) => {
+          const m = state.melhorias.find(x => x.id === id);
+          if (m) Object.assign(m, c);
+        });
+        if ((su.entraram || []).length) toast('🔧 Sustentação entrou na sprint atual: ' + su.entraram.join(', '), 'ok');
+        if ((su.sairam || []).length) toast('↩ Saiu da sprint ao desmarcar Sustentação: ' + su.sairam.join(', '), 'ok');
+        if ((su.ficaram || []).length) toast('⚠ Continua na sprint (já planejada ou desmarcada por quem não é do produto): ' + su.ficaram.join(', '), 'err');
       } catch (_) {}
     }
     if (!res.ok) {

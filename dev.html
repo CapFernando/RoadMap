@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="cb1977e7e6">
+<html lang="pt-BR" data-build="1bf0069233">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -3702,7 +3702,19 @@ async function saveToGitHub(patch, opts = {}) {
         if (res.status === 401) msg = 'Sessão expirada. Recarregue a página e informe a senha novamente.';
         throw new Error(msg);
       }
+      /* SUSTENTACAO NA SPRINT ATUAL (14/12/2026): o servidor pode ter posto (ou
+         mantido) a demanda na sprint. Os campos voltam na resposta e entram aqui,
+         para o card nao aparecer "fora da sprint" ate a proxima leitura. */
+      let respDev = {};
+      try { respDev = await res.json(); } catch (_) {}
+      const su = (respDev && respDev.sustentacao_na_sprint) || {};
+      Object.entries(su.campos || {}).forEach(([id, c]) => {
+        const m = (server.melhorias || []).find(x => x && x.id === id);
+        if (m) Object.assign(m, c);
+      });
       applyData(server);
+      if ((su.entraram || []).length) toast('🔧 Sustentação entrou na sprint atual: ' + su.entraram.join(', '), 'ok');
+      if ((su.ficaram || []).length) toast('⚠ Continua na sprint — a saída é do time de produto: ' + su.ficaram.join(', '), 'err');
       /* CHEGOU AO SERVIDOR: tira a marca destas, e so destas. Ver
          `nao-publicada.js` — gravar a demanda A nao prova nada sobre a B que
          falhou antes. */

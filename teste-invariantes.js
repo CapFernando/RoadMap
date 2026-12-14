@@ -24131,9 +24131,16 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
                                   { id: '2', codigo: 'AX-2', tipo: 'sustentacao' },
                                   { id: 'nova', tipo: 'sustentacao' }] };
       F(vindo, srv, 'dev');
-      ok(vindo.melhorias[0].tipo === 'evolucao',
-         'o dev NAO reclassifica evolucao como sustentacao',
-         'seria abrir a trava de alocacao por dentro');
+      /* 14/12/2026: o dev RECLASSIFICA — marcar Sustentacao poe a demanda na
+         sprint atual (`sustentacaoNaSprint`), entao a chave nao abre mais a
+         trava por dentro. */
+      ok(vindo.melhorias[0].tipo === 'sustentacao',
+         'o dev reclassifica evolucao como sustentacao (14/12/2026)');
+      const lixo = { melhorias: [{ id: '1', codigo: 'AX-1', tipo: 'qualquer' },
+                                 { id: '3', codigo: 'AX-3', tipo: '' }] };
+      F(lixo, { melhorias: [{ id: '1', tipo: 'evolucao' }, { id: '3', tipo: 'sustentacao' }] }, 'dev');
+      ok(lixo.melhorias[0].tipo === 'evolucao' && lixo.melhorias[1].tipo === 'sustentacao',
+         'mas nao grava valor fora da lista nem APAGA a classificacao que existia');
       ok(vindo.melhorias[1].tipo === 'sustentacao',
          'mas PREENCHE a classificacao que estava vazia — incluir nao e editar');
       ok(vindo.melhorias[2].tipo === 'sustentacao',
@@ -24150,6 +24157,78 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const iAloc = WC.indexOf('alocacaoSemSprint(data, antesDev');
     ok(iTipo > 0 && iAloc > iTipo,
        'e a reclassificacao e desfeita ANTES de a trava ler o tipo');
+
+    /* ═══ SUSTENTACAO ENTRA NA SPRINT ATUAL (14/12/2026) ═══════════════════
+     *
+     * "Colocar na sprint atual quando marcado sustentacao. E quando desmarcar,
+     *  retirar da sprint" + "Saida de sprint apenas time de produto". A regra
+     * e EXECUTADA com o calendario do proprio Worker, e as duas portas tem de
+     * chama-la entre a trava do PO e a de alocacao. */
+    {
+      const pecas = ['function hojeBR() {', 'function segundaDaSemana(', 'function feriadosSetW(data) {',
+                     'function sprintsDoMesW(ano, mes, fer) {', 'function sprintDaDataW(dia, fer) {',
+                     'function fimDaSprintW(rotulo, fer) {',
+                     'function sustentacaoNaSprint(recebido, servidor, dono, quem, hoje) {'].map(a => corpo(W, a));
+      ok(pecas.every(Boolean), 'a regra da Sustentacao existe no Worker, com o calendario dela');
+      if (pecas.every(Boolean)) {
+        const S = new Function("const ETAPAS_SAI_DA_SPRINT = ['', 'backlog', 'levantar_req', 'planning'];\n" +
+                               pecas.join('\n') + '\nreturn sustentacaoNaSprint;')();
+        const HOJE = '2026-12-14';               // S3-12-2026 (14 a 18/12)
+        const srv = () => ({ feriados: [], sprints: [{ rotulo: 'S2-12-2026', em: '2026-12-12' }],
+          melhorias: [{ id: 'a', codigo: 'AX-1', tipo: 'evolucao', status_planejamento: 'backlog', sprint_po: '' },
+                      { id: 'b', codigo: 'AX-2', tipo: 'sustentacao', status_planejamento: 'planning', sprint_po: 'S3-12-2026' },
+                      { id: 'c', codigo: 'AX-3', tipo: 'sustentacao', status_planejamento: 'planejado', sprint_po: 'S3-12-2026' },
+                      { id: 'd', codigo: 'AX-4', tipo: 'evolucao', status_planejamento: 'backlog', sprint_po: 'S4-12-2026' },
+                      { id: 'e', codigo: 'AX-5', tipo: 'sustentacao', status_planejamento: 'backlog', sprint_po: 'S2-12-2026' }] });
+        const vindo = (mud) => { const s = srv(); return { melhorias: s.melhorias.map(m => Object.assign({}, m, mud[m.id] || {})) }; };
+
+        let v = vindo({ a: { tipo: 'sustentacao' } });
+        let r = S(v, srv(), false, 'Leite', HOJE);
+        const a = v.melhorias[0];
+        ok(a.sprint_po === 'S3-12-2026' && r.entraram.length === 1,
+           'marcar Sustentacao poe a demanda SEM sprint na sprint atual — tambem pelo dev');
+        ok(a.sprint_po_por === 'Leite' && /Sustenta/.test((a.sprint_po_historico.slice(-1)[0] || {}).motivo || ''),
+           'com quem marcou e o motivo no historico da sprint');
+        ok(a.entrega_usuario === '2026-12-21', 'e a entrega ao usuario na segunda seguinte, como o repasse do PM/PO');
+        ok(r.campos.a && r.campos.a.sprint_po === 'S3-12-2026', 'e os campos voltam na resposta, para a tela aplicar');
+
+        v = vindo({ d: { tipo: 'sustentacao' } });
+        S(v, srv(), false, 'Leite', HOJE);
+        ok(v.melhorias[3].sprint_po === 'S4-12-2026', 'ja alocada em outra sprint fica onde esta');
+
+        v = vindo({ a: { tipo: 'sustentacao' } });
+        const fechada = srv(); fechada.sprints.push({ rotulo: 'S3-12-2026', em: '2026-12-14' });
+        S(v, fechada, true, 'Fernando', HOJE);
+        ok(!v.melhorias[0].sprint_po, 'sprint atual FECHADA nao recebe ninguem');
+
+        v = vindo({ b: { tipo: 'evolucao' } });
+        r = S(v, srv(), false, 'Leite', HOJE);
+        ok(v.melhorias[1].sprint_po === 'S3-12-2026' && r.ficaram.length === 1,
+           'desmarcada pelo dev, CONTINUA na sprint: a saida e do time de produto');
+
+        v = vindo({ b: { tipo: 'evolucao' } });
+        r = S(v, srv(), true, 'Fernando', HOJE);
+        ok(v.melhorias[1].sprint_po === '' && r.sairam.length === 1,
+           'desmarcada pelo time de produto, SAI da sprint');
+
+        v = vindo({ c: { tipo: 'evolucao' } });
+        r = S(v, srv(), true, 'Fernando', HOJE);
+        ok(v.melhorias[2].sprint_po === 'S3-12-2026' && r.ficaram.length === 1,
+           'mas ja planejada fica — depois do Planejado a demanda precisa de sprint');
+
+        v = vindo({ e: { tipo: 'evolucao' } });
+        S(v, srv(), true, 'Fernando', HOJE);
+        ok(v.melhorias[4].sprint_po === 'S2-12-2026', 'e de sprint fechada nao sai');
+      }
+      const cDev = WC.indexOf('sustentacaoNaSprint(data, antesDev');
+      ok(cDev > WC.indexOf('travaSprintDoPO(data, antesDev') && cDev > iTipo && cDev < iAloc,
+         'no painel do dev: depois da trava do PO e da classificacao, antes da alocacao');
+      const cPub = WC.indexOf('sustentacaoNaSprint(data, antesPub');
+      ok(cPub > WC.indexOf('travaSprintDoPO(data, antesPub') && cPub < WC.indexOf('alocacaoSemSprint(data, antesPub'),
+         'no publish: depois da trava do PO, antes da alocacao');
+      ok((WC.match(/sustentacao_na_sprint: sust(Pub|Dev)/g) || []).length === 2,
+         'e as duas respostas dizem o que aconteceu com a sprint');
+    }
 
     // ── A TRAVA, NO PAINEL DO DEV ──────────────────────────────────────────
     const tb = semComentario(corpo(DEV, 'function travaSprintBarra(id, colKey) {') || '');
@@ -25778,7 +25857,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(e1.ok && Object.keys(e1.patch).sort().join() === 'titulo', 'editar manda so o que mudou (vazio igual a ausente nao conta como mudanca)', Object.keys(e1.patch || {}).join());
     const e2 = F.edicao(m, Object.assign({}, f, { entrega: '2026-12-31' }), c('dev'));
     ok(!('entrega' in e2.patch), 'dev: a partir de Planejado a data e do PM/PO e nao entra no patch');
-    ok(F.edicao(m, Object.assign({}, f, { tipo: 'sustentacao' }), c('dev')).patch.tipo === undefined, 'dev: a classificacao de demanda existente nao muda');
+    // 14/12/2026: o dev reclassifica; Sustentacao entra na sprint atual pelo Worker (`sustentacaoNaSprint`).
+    ok(F.edicao(m, Object.assign({}, f, { tipo: 'sustentacao' }), c('dev')).patch.tipo === 'sustentacao', 'dev: reclassifica a demanda existente (Sustentacao vai para a sprint atual no servidor)');
     ok(F.edicao(m, Object.assign({}, f, { titulo: 'Antes', projeto_id: undefined }), c('dev')).patch === null, 'sem mudanca, nada a gravar');
     const e3 = F.edicao(m, Object.assign({}, f, { titulo: 'Antes', dev: '', prioridade: 'media' }), c('admin'));
     ok(!e3.ok && e3.campo === 'dev', 'admin: tirar o dono de uma demanda Em andamento e recusado');
