@@ -2734,6 +2734,33 @@ function mexeuEmSprintFechada(recebido, servidor) {
   return presos;
 }
 
+/** A FOTO DO FECHAMENTO NAO MUDA (14/12/2026). "Fechei a sprint final de
+ *  semana, estava 95% e agora esta 92% — isso nao pode acontecer." Ao fechar, a
+ *  tela grava em `sprints[].foto` a situacao de cada demanda da conta, e a
+ *  sprint fechada passa a mostrar o placar por ela (sprint.js, `fotoDe`). Uma
+ *  vez gravada no servidor, a foto e a do servidor: o envio que a troca ou a
+ *  omite (tela antiga, aba aberta desde antes) recebe a gravada de volta. A
+ *  primeira gravacao vale — e o proprio fechamento, ou o preenchimento de uma
+ *  sprint fechada antes desta regra. Conserta em silencio, como
+ *  `fechado_fora_do_prazo`: quem mandou nao tentou mexer no numero. */
+function preservaFotoDoFechamento(recebido, servidor) {
+  if (!recebido || !Array.isArray(recebido.sprints)) return 0;
+  const gravadas = new Map();
+  for (const s of (servidor && servidor.sprints) || []) {
+    if (s && s.rotulo && String(s.em || '').trim() && s.foto && typeof s.foto === 'object') gravadas.set(String(s.rotulo), s.foto);
+  }
+  let n = 0;
+  for (const s of recebido.sprints) {
+    if (!s || !s.rotulo) continue;
+    const g = gravadas.get(String(s.rotulo));
+    if (g) { if (JSON.stringify(s.foto) !== JSON.stringify(g)) n += 1; s.foto = g; continue; }
+    if (s.foto !== undefined && (!s.foto || typeof s.foto !== 'object' || !s.foto.itens || typeof s.foto.itens !== 'object' || !String(s.em || '').trim())) {
+      delete s.foto;   // foto so existe em sprint fechada, e com a lista de itens
+    }
+  }
+  return n;
+}
+
 /** O FECHAMENTO NAO SE DESFAZ. Sumir com o registro seria reabrir a sprint por
  *  outra porta — e reabrir foi justamente o que ficou de fora. */
 function fechamentoApagado(recebido, servidor) {
@@ -11033,6 +11060,7 @@ async function rotear(request, env, _histFila) {
                       detail: 'O fechamento de ' + desfeitos.join(', ') +
                               ' nao pode ser desfeito.' }, 409, headers);
       }
+      preservaFotoDoFechamento(data, antesPub);
       const voltaramPub = preservaChaves(data, antesPub);
       const devsForaPub = await limpaDevs(env, data);
       carimbaMeses(data, antesPub, true);
