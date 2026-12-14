@@ -211,7 +211,7 @@
   }
   function gerDataRefPontos(m) {
     return (W.CAPACIDADE ? W.CAPACIDADE.diaDaEntrega(m) : '') ||
-      (['validacao', 'concluido'].indexOf((m || {}).status_planejamento || '') >= 0
+      (['validacao', 'release', 'concluido'].indexOf((m || {}).status_planejamento || '') >= 0
         ? String((m || {}).concluido_em || '').slice(0, 10) : '');
   }
   function gerItensPontuados(S, ano, mes1) {

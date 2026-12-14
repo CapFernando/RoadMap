@@ -118,6 +118,8 @@
     { id: 'em_andamento',   rotulo: 'Em Andamento',        cor: 'ac', dot: 'var(--ac)' },
     { id: 'validacao_area', rotulo: 'Validação da área',   cor: 'wn', dot: 'var(--wn)' },
     { id: 'validacao',      rotulo: 'Validação PM/PO',     cor: 'wn', dot: 'var(--wn)' },
+    // RELEASE (11/12/2026): o PM/PO aprovou; espera o codigo chegar a main.
+    { id: 'release',        rotulo: 'Release',             cor: 'tl', dot: 'var(--tl)' },
     { id: 'concluido',      rotulo: 'Concluído',           cor: 'ok', dot: 'var(--ok)' },
     { id: 'negada',         rotulo: 'Negada',              cor: 'dg', dot: 'var(--dg)' }
   ];
@@ -724,7 +726,7 @@
     // Ja entregue pelo dev: o que importa e QUANDO entregou, e nao um atraso
     // congelado. "Atrasada" so vale quando a etapa efetiva diz atrasado — a
     // mesma leitura do banner do admin e do chip de etapa.
-    if (col === 'validacao_area' || col === 'validacao' || col === 'concluido') {
+    if (col === 'validacao_area' || col === 'validacao' || col === 'release' || col === 'concluido') {
       var fim = raiz.PRAZO && raiz.PRAZO.fimDoDev ? raiz.PRAZO.fimDoDev(m) : '';
       return fim ? { txt: (col === 'concluido' ? 'concluído ' : 'entregue ') + dm(fim), cor: 'var(--tx2)' } : { txt: '—', cor: 'var(--tx4)' };
     }

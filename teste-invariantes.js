@@ -5972,8 +5972,8 @@ ok(/PRAZO\.diasDeAtraso\(maisAntiga, statusKey\(maisAntiga\)/.test(ADMIN),
      'e validacao_area tambem nao — quem deve a resposta ali e a area',
      JSON.stringify(corre));
 })();
-ok(/ETAPAS_APOS_O_DEV = \['validacao', 'concluido'\]/.test(PRZ),
-   'validacao e conclusao medem pela entrega do dev, e nao por hoje');
+ok(/ETAPAS_APOS_O_DEV = \['validacao', 'release', 'concluido'\]/.test(PRZ),
+   'validacao, release e conclusao medem pela entrega do dev, e nao por hoje');
 
 /* ═══ O CARIMBO DA ENTREGA, EXECUTADO ═══════════════════════════════════════
  *
@@ -6117,8 +6117,7 @@ ok(/sp === 'concluido' && !String\(m\.entregue_em \|\| ''\)\.trim\(\)/.test(WC),
 
 // A API tambem congela o atraso: ela contava contra HOJE e o numero crescia todo
 // dia para quem ja tinha entregado.
-ok(/etapa === 'validacao' && \/\^\\d\{4\}-\\d\{2\}-\\d\{2\}\$\/\.test\(entregue\)/.test(WC) ||
-   /const ref = \(etapa === 'validacao'/.test(WC),
+ok(/const ref = \(\(etapa === 'validacao' \|\| etapa === 'release'\) && \/\^\\d\{4\}-\\d\{2\}-\\d\{2\}\$\/\.test\(entregue\)\)/.test(WC),
    'a API mede o atraso pela entrega quando a demanda esta em validacao');
 ok(/atrasada: diasDeAtraso\(m, hojeBR\(\)\) > 0/.test(WC),
    'e `atrasada` da API sai da mesma conta');
@@ -10782,11 +10781,12 @@ sec('Demanda herdada do mes anterior (16 vivas sumiam do Gantt em 01/08)');
      atrasa (o dev ja fez a parte dele), mas atravessa a virada do mes como
      qualquer outra aberta. Sem a correcao, 15 demandas sumiriam da conta de
      herdadas na virada, em silencio. */
-  ok(P.ETAPAS_QUE_HERDAM.length === P.ETAPAS_QUE_CORREM.length + 2 &&
+  // E o Release (11/12/2026): aprovada, mas aberta ate o codigo chegar a main.
+  ok(P.ETAPAS_QUE_HERDAM.length === P.ETAPAS_QUE_CORREM.length + 3 &&
      P.ETAPAS_QUE_CORREM.every((e) => P.ETAPAS_QUE_HERDAM.includes(e)) &&
      P.ETAPAS_QUE_HERDAM.includes('validacao') &&
-     P.ETAPAS_QUE_HERDAM.includes('validacao_area'),
-     'a lista da heranca e a do atraso mais as DUAS validacoes, e nada alem',
+     P.ETAPAS_QUE_HERDAM.includes('validacao_area') && P.ETAPAS_QUE_HERDAM.includes('release'),
+     'a lista da heranca e a do atraso mais as DUAS validacoes e o Release, e nada alem',
      P.ETAPAS_QUE_HERDAM.join(', '));
 
   const ax165 = { entrega: '2026-08-07', status_planejamento: 'validacao',
@@ -25732,8 +25732,13 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const val = { id: 'v', codigo: 'AX-1', status_planejamento: 'validacao', dev: 'Ana', horas_realizadas: 8, tipo: 'evolucao' };
     const rv = R_.validar(val, {}, ctx('admin'));
     ok(rv.ok && rv.patch.status_planejamento === 'concluido' && rv.patch.status === 'concluida' && rv.patch.validado_por === 'Paula PO' &&
-       rv.patch.validado_em === AGORA && rv.patch.concluido_em === '2026-11-05' && rv.patch.validacao_obs === '',
-       'validar grava o selo de quem validou e conclui com a data da aprovacao', JSON.stringify(rv.patch));
+       rv.patch.validado_em === AGORA && rv.patch.concluido_em === AGORA.slice(0, 10) && rv.patch.validacao_obs === '',
+       'validar grava o selo de quem validou e, por enquanto (RELEASE_NO_APROVAR desligado), conclui direto', JSON.stringify(rv.patch));
+    const rvMain = R_.validar(Object.assign({}, val, { git_prova: { main_em: '2026-11-04' } }), {}, ctx('admin'));
+    const rvBi = R_.validar(Object.assign({}, val, { dados_bi: true }), {}, ctx('admin'));
+    ok(rvMain.ok && rvMain.patch.status_planejamento === 'concluido' && rvMain.patch.concluido_em === '2026-11-05' &&
+       rvBi.ok && rvBi.patch.status_planejamento === 'concluido',
+       'validar conclui direto o que nao espera a main: codigo ja na main, ou Dados/BI (sem git)', JSON.stringify([rvMain.patch, rvBi.patch]));
     ok(R_.validar(Object.assign({}, val, { horas_realizadas: 0 }), {}, ctx('admin')).campo === 'horas', 'validar sem horas e recusado e aponta o campo');
     ok(R_.validar(Object.assign({}, val, { dev: '' }), {}, ctx('admin')).campo === 'dev', 'validar sem responsavel e recusado (concluir sem dono)');
     ok(!R_.validar(Object.assign({}, val, { status_planejamento: 'em_andamento' }), {}, ctx('admin')).ok, 'so se valida o que esta em Validacao PM/PO');
@@ -29234,7 +29239,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     // ── Mover para: o seletor unico ─────────────────────────────────────
     const opsAdm = [...((ADMIN.match(/<select id="m-status"[\s\S]*?<\/select>/) || [''])[0]).matchAll(/<option value="([a-z_]+)"/g)].map((x) => x[1]);
     const opsDev = [...((DEV.match(/<select id="ms-status"[\s\S]*?<\/select>/) || [''])[0]).matchAll(/<option value="([a-z_]+)"/g)].map((x) => x[1]);
-    ok(opsAdm.length === 9 && opsDev.join() === 'em_andamento,validacao_area,validacao', 'os selects de etapa do admin (m-status) e do dev (ms-status) foram lidos', opsAdm.join() + ' | ' + opsDev.join());
+    ok(opsAdm.length === 10 && opsDev.join() === 'em_andamento,validacao_area,validacao', 'os selects de etapa do admin (m-status) e do dev (ms-status) foram lidos', opsAdm.join() + ' | ' + opsDev.join());
     const divS = [];
     ['backlog', 'levantar_req', 'planning', 'planejado', 'em_andamento', 'validacao_area', 'validacao', 'concluido', 'negada'].forEach((e) => {
       const m = { id: 's-' + e, status_planejamento: e, dev: 'Ana', solicitante: 'Bia', tipo: 'sustentacao', sprint_po: 'S1-11-2026', horas_realizadas: 2, implementacao: 'x' };
@@ -29619,9 +29624,9 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       ok(!divV.length, 'Aprovar e Devolver so na coluna Validacao PM/PO e so para o PM/PO (o admin.html e do papel admin)', divV.join(','));
       const val = AC.REGRAS.validar(base[6], {}, ctx('admin', base));
       const dvl = AC.REGRAS.devolver(base[6], { obs: 'refazer' }, ctx('admin', base));
-      ok(val.ok && val.patch.status_planejamento === 'concluido' && dvl.ok && dvl.patch.validacao_obs === 'refazer' && !AC.REGRAS.devolver(base[6], { obs: '' }, ctx('admin', base)).ok &&
+      ok(val.ok && ['concluido', 'release'].indexOf(val.patch.status_planejamento) >= 0 && dvl.ok && dvl.patch.validacao_obs === 'refazer' && !AC.REGRAS.devolver(base[6], { obs: '' }, ctx('admin', base)).ok &&
          !AC.REGRAS.validar(base[11], {}, ctx('admin', base)).ok,
-         'e os botoes do card gravam pelas mesmas regras do Item: aprovar conclui (e recusa sem horas, como o valAprovar), devolver exige o motivo (valRejeitar)');
+         'e os botoes do card gravam pelas mesmas regras do Item: aprovar leva ao Release ou conclui (e recusa sem horas, como o valAprovar), devolver exige o motivo (valRejeitar)');
     }
     const fx = corpo(QDT, 'function faixaDevolucao(m) {');
     ok(!!fx && /DEVOLUCAO\.faixa\(m, 'kcard-devolucao'\)/.test(DEV) && /faixaDevolucao\(m\) \+/.test(QDT) && !/' devolvida', 'dg'/.test(QDT),
@@ -31350,10 +31355,10 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       const fim2 = W.indexOf('async function rotear(');
       const chamadas = [];
       const env0 = { ESTEIRA_DISPARO: '1', ESTEIRA_TOKEN: 'tk' };
-      const mod = new Function('esteiraLigada', 'esteiraDispara', 'espelhoLigado', 'espelhoCompara', 'ghCliente', 'ESTEIRA_CRON',
+      const mod = new Function('esteiraLigada', 'esteiraDispara', 'espelhoLigado', 'espelhoCompara', 'ghCliente', 'ESTEIRA_CRON', 'travaGitLigada',
         W.slice(ini2, fim2).replace('export default', 'return'))(
         E.esteiraLigada, async (env, cods) => { chamadas.push(['esteira', cods.length]); return 204; },
-        () => { chamadas.push(['espelho-ligado']); return false; }, async () => { chamadas.push(['espelho']); }, () => null, cronW);
+        () => { chamadas.push(['espelho-ligado']); return false; }, async () => { chamadas.push(['espelho']); }, () => null, cronW, () => false);
       await mod.scheduled({ cron: cronW }, env0, null);
       await mod.scheduled({ cron: cronW }, { ESTEIRA_DISPARO: '' , ESTEIRA_TOKEN: 'tk' }, null);
       await mod.scheduled({ cron: '0 9 * * *' }, env0, null);
@@ -31646,7 +31651,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       'const DIAS_UTEIS_NA_AREA = ' + (mDias ? mDias[1] : 5) + ';',
       'function hojeBR(){ return "2026-12-14"; }',
       W.slice(ini, fim),
-      'return { codigoNoTexto, travaGitExigencias, travaGit, recusaTravaGit, preservaCamposGit, conferirGitDasVencidas, promoveAreaVencida, TRAVA_GIT_ORG };',
+      'return { codigoNoTexto, travaGitExigencias, travaGit, recusaTravaGit, preservaCamposGit, conferirGitDasVencidas, promoveAreaVencida, TRAVA_GIT_ORG, codigosDoPr, aplicaSincGit, prsRecentes };',
     ].join('\n'))((b, s) => ({ b, s }), null);
 
     ok(G.codigoNoTexto('AX-1979', 'feat(operacoes): AX-1979 raio-x') && G.codigoNoTexto('AX-1979', 'feat/ax1979-raio') &&
@@ -31664,16 +31669,28 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
         git_justificativa: { status: 'aprovada', texto: 'configuracao no painel do Bitrix' } },
     ] };
     const mov = (pares) => ({ melhorias: serv.melhorias.map(m => Object.assign(JSON.parse(JSON.stringify(m)), pares[m.id] || {})) });
-    const ex = (pares) => G.travaGitExigencias(mov(pares), serv).map(x => x.codigo + ':' + x.precisa).join();
-    ok(ex({ a: { status_planejamento: 'validacao_area' } }) === 'AX-1:branch' &&
-       ex({ a: { status_planejamento: 'validacao' } }) === 'AX-1:main' &&
-       ex({ d: { status_planejamento: 'validacao' } }) === 'AX-4:main' &&
+    const ex = (pares) => G.travaGitExigencias(mov(pares), serv).map(x => x.codigo + ':' + x.precisa + (x.aceite ? '+aceite' : '')).join();
+    // O FLUXO ALINHADO AO GIT (11/12/2026): area pede homolog; PM/PO e Release pedem homolog + aceite; Concluido pede a main.
+    ok(ex({ a: { status_planejamento: 'validacao_area' } }) === 'AX-1:homolog' &&
+       ex({ a: { status_planejamento: 'validacao' } }) === 'AX-1:homolog+aceite' &&
+       ex({ d: { status_planejamento: 'validacao' } }) === 'AX-4:homolog+aceite' &&
+       ex({ e: { status_planejamento: 'release' } }) === 'AX-5:homolog+aceite' &&
        ex({ a: { status_planejamento: 'concluido' } }) === 'AX-1:main',
-       'entrega com git: a area pede a branch; o PM/PO (e concluir sem passar por ele) pede a main');
-    ok(ex({ b: { status_planejamento: 'validacao' }, c: { status_planejamento: 'validacao' } }) === 'AX-2:main' &&
-       ex({ c: { status_planejamento: 'validacao_area' } }) === '' &&
-       ex({ e: { status_planejamento: 'concluido' } }) === '' && ex({ a: { status_planejamento: 'planejado' } }) === '' && ex({}) === '',
-       'entrega com git: trava Spike e Sales Ops, mas Dados/BI anda sem git (08/12/2026); aprovar o que ja esta com o PM/PO passa');
+       'entrega com git: a area pede a homolog; o PM/PO e o Release, a homolog e o aceite; concluir pede a main');
+    ok(ex({ b: { status_planejamento: 'validacao_area' }, c: { status_planejamento: 'validacao_area' } }) === 'AX-2:homolog' &&
+       ex({ c: { status_planejamento: 'validacao' } }) === 'AX-3:+aceite' &&
+       ex({ a: { status_planejamento: 'planejado' } }) === '' && ex({}) === '',
+       'entrega com git: trava Spike e Sales Ops, mas Dados/BI anda sem git (08/12/2026) — o aceite vale para todas');
+    const servT = { melhorias: [
+      { id: 'n', codigo: 'AX-8', status_planejamento: 'validacao', primeira_validacao_em: '2026-12-14' },
+      { id: 'o', codigo: 'AX-9', status_planejamento: 'validacao', primeira_validacao_em: '2026-12-02' },
+      { id: 'p', codigo: 'AX-10', status_planejamento: 'release', primeira_validacao_em: '2026-12-14' } ] };
+    const exT = G.travaGitExigencias({ melhorias: servT.melhorias.map(m => Object.assign({}, m, { status_planejamento: 'concluido' })) }, servT)
+      .map(x => x.codigo + ':' + x.precisa).join();
+    ok(exT === 'AX-10:main', 'entrega com git: por enquanto (TRAVA_RELEASE_LIGADA desligada) o Aprovar do PM/PO conclui sem a main; o Release que existir conclui com ela', exT);
+    ok(/const TRAVA_RELEASE_LIGADA = false;/.test(W) && /var RELEASE_NO_APROVAR = false;/.test(fs.readFileSync(__dirname + '/axis-acoes.js', 'utf8')) &&
+       /const _direto = true \|\|/.test(fs.readFileSync(__dirname + '/admin.html', 'utf8')),
+       'aprovar conclui (11/12/2026): o Worker, o app e o admin.html desligados juntos');
 
     // As telas nao forjam prova, pendencia nem justificativa.
     const forja = mov({ a: { git_justificativa: { status: 'aprovada', texto: 'inventada' }, git_prova: { main_em: '2026-12-01' } } });
@@ -31682,60 +31699,84 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        forja.melhorias[5].git_justificativa.status === 'aprovada',
        'entrega com git: publish e painel do dev devolvem os campos do git ao valor do servidor');
 
-    const resposta = (nodes, branches) => async (url, o) => {
-      const q = JSON.parse(o.body).query;
-      if (/organization/.test(q)) return { ok: true, json: async () => ({ data: { organization: { repositories: {
-        pageInfo: { hasNextPage: false }, nodes: [{ name: 'repo', refs: { nodes: (branches || []).map(n => ({ name: n })) } }] } } } }) };
-      return { ok: true, json: async () => ({ data: { search: { nodes } } }) };
+    /* O GitHub de mentira: a busca de PRs (GraphQL) e o compare (REST). `naMain`
+       diz se o compare responde que a main ja contem o commit da branch. */
+    const resposta = (nodes, naMain) => async (url, o) => {
+      if (/\/compare\//.test(url)) return { ok: true, status: 200, json: async () => ({ status: naMain ? 'behind' : 'diverged' }) };
+      return { ok: true, status: 200, json: async () => ({ data: { search: { nodes } } }) };
     };
-    const pr = (o) => Object.assign({ title: 'x', headRefName: 'x', baseRefName: 'develop', merged: false, state: 'OPEN', url: 'u', repository: { name: 'r' } }, o);
+    const COM_HML = { name: 'r', homolog: { name: 'homolog' } }, SEM_HML = { name: 's', homolog: null };
+    const pr = (o) => Object.assign({ title: 'x', headRefName: 'x', headRefOid: 'abc', baseRefName: 'develop', merged: false, state: 'OPEN',
+                                      mergedAt: '', url: 'u', repository: COM_HML }, o);
+    const mg = (base, o) => pr(Object.assign({ headRefName: 'feat/AX-1-tela', merged: true, state: 'MERGED', baseRefName: base, mergedAt: '2026-12-10T12:00:00Z' }, o));
     const env = { GH_ORG_TOKEN: 't' };
+    const ACEITE = { homologacao: { quem: 'Bia', em: '2026-12-10', ok: true } };
     const area = () => mov({ a: { status_planejamento: 'validacao_area' } });
-    const pmpo = () => mov({ a: { status_planejamento: 'validacao' } });
+    const pmpo = (o) => mov({ a: Object.assign({ status_planejamento: 'validacao' }, ACEITE, o || {}) });
+    const conclui = () => mov({ a: { status_planejamento: 'concluido' } });
     pendentes.push((async () => {
-      let r = await G.travaGit({}, pmpo(), serv, resposta([]));
-      ok(r.desligada === true && G.recusaTravaGit(r, {}) === null, 'entrega com git: sem o secret GH_ORG_TOKEN a trava fica desligada');
+      let r = await G.travaGit({}, area(), serv, resposta([]));
+      ok(r.desligada === true && G.recusaTravaGit(r, {}) === null, 'entrega com git: sem o secret GH_ORG_TOKEN o git fica desligado');
+      r = await G.travaGit({}, mov({ a: { status_planejamento: 'validacao' } }), serv, resposta([]));
+      let rec = G.recusaTravaGit(r, {});
+      ok(rec && rec.s === 409 && rec.b.error === 'sem_aceite' && r.presos[0].falta === 'aceite',
+         'aceite do solicitante: mesmo sem o secret, o PM/PO sem o aceite registrado e recusado', JSON.stringify(r));
       let d = area();
-      r = await G.travaGit(env, d, serv, resposta([pr({ title: 'feat: AX-1 tela' })]));
-      ok(r.presos.length === 0 && d.melhorias[0].git_prova.branch === 'r:x', 'entrega com git: PR aberto com o codigo libera a area, e a prova fica no card');
+      r = await G.travaGit(env, d, serv, resposta([mg('develop'), mg('homolog')]));
+      const p0 = d.melhorias[0].git_prova;
+      ok(r.presos.length === 0 && p0.homolog_em === '2026-12-10' && p0.develop_em === '2026-12-10' && p0.homolog_pr === 'u' && !p0.main_em,
+         'entrega com git: merge na homolog libera a area, e a trilha (develop e homolog, com data e PR) fica no card', JSON.stringify(p0));
+      r = await G.travaGit(env, area(), serv, resposta([mg('develop'), pr({ title: 'feat: AX-1 tela', baseRefName: 'homolog' })]));
+      ok(r.presos.length === 1 && r.presos[0].falta === 'homolog', 'entrega com git: so na develop (ou PR aberto para a homolog) a area recusa');
       d = area();
-      r = await G.travaGit(env, d, serv, resposta([], ['feat/AX-1-tela']));
-      ok(r.presos.length === 0 && d.melhorias[0].git_prova.branch === 'repo:feat/AX-1-tela', 'entrega com git: sem PR, a branch com o codigo tambem vale para a area');
-      r = await G.travaGit(env, area(), serv, resposta([pr({ title: 'feat: outra', headRefName: 'feat/AX-12' })], ['feat/AX-12']));
-      ok(r.presos.length === 1 && r.presos[0].falta === 'branch', 'entrega com git: sem branch nem PR com o codigo, a area recusa');
-      r = await G.travaGit(env, pmpo(), serv, resposta([pr({ headRefName: 'feat/AX-1-tela', merged: true, state: 'MERGED', baseRefName: 'develop' })]));
-      ok(r.presos.length === 1 && r.presos[0].falta === 'main', 'entrega com git: mergeado so na develop/homolog nao libera o PM/PO');
-      d = pmpo(); d.melhorias[0].git_pendencia = { em: '2026-12-01' };
-      r = await G.travaGit(env, d, serv, resposta([pr({ title: 'release: AX-9 AX-1', merged: true, state: 'MERGED', baseRefName: 'main' })]));
+      r = await G.travaGit(env, d, serv, resposta([mg('develop', { repository: SEM_HML })]));
+      ok(r.presos.length === 0 && d.melhorias[0].git_prova.homolog_em, 'entrega com git: repositorio sem homolog — o merge na integracao dele vale pela homolog');
+      r = await G.travaGit(env, area(), serv, resposta([pr({ title: 'feat: outra', headRefName: 'feat/AX-12', merged: true, baseRefName: 'homolog' })]));
+      ok(r.presos.length === 1, 'entrega com git: PR de outra demanda (AX-12) nao libera a AX-1');
+      d = pmpo();
+      r = await G.travaGit(env, d, serv, resposta([mg('homolog')]));
+      ok(r.presos.length === 0, 'entrega com git: PM/PO com homolog e aceite passa');
+      r = await G.travaGit(env, pmpo({ homologacao: null }), serv, resposta([mg('homolog')]));
+      ok(r.presos.length === 1 && r.presos[0].falta === 'aceite', 'aceite do solicitante: PM/PO com a homolog mas sem o aceite e recusado');
+      d = conclui(); d.melhorias[0].git_pendencia = { em: '2026-12-01' };
+      r = await G.travaGit(env, d, serv, resposta([mg('homolog'), pr({ title: 'release: AX-9 AX-1', merged: true, state: 'MERGED', baseRefName: 'main' })]));
       ok(r.presos.length === 0 && d.melhorias[0].git_prova.main_em && !d.melhorias[0].git_pendencia,
-         'entrega com git: PR mergeado na main libera o PM/PO e limpa a pendencia');
-      r = await G.travaGit(env, mov({ a: { status_planejamento: 'validacao', em_producao: true } }), serv, async () => { throw new Error('nao devia chamar'); });
+         'entrega com git: PR mergeado na main com o codigo libera o Concluido e limpa a pendencia');
+      d = conclui();
+      r = await G.travaGit(env, d, serv, resposta([mg('homolog')], true));
+      ok(r.presos.length === 0 && d.melhorias[0].git_prova.main_em,
+         'entrega com git: o PR de release (homolog -> main) nao leva o codigo — o commit da branch ja na main (compare) vale');
+      r = await G.travaGit(env, conclui(), serv, resposta([mg('homolog')], false));
+      ok(r.presos.length === 1 && r.presos[0].falta === 'main', 'entrega com git: so na homolog, o Concluido recusa');
+      r = await G.travaGit(env, mov({ a: { status_planejamento: 'concluido', em_producao: true } }), serv, async () => { throw new Error('nao devia chamar'); });
       ok(r.presos.length === 0, 'entrega com git: a marca em_producao da esteira vale como main, sem ir ao GitHub');
-      r = await G.travaGit(env, mov({ f: { status_planejamento: 'validacao' } }), serv, async () => { throw new Error('nao devia chamar'); });
+      r = await G.travaGit(env, mov({ f: Object.assign({ status_planejamento: 'validacao' }, ACEITE) }), serv, async () => { throw new Error('nao devia chamar'); });
       ok(r.presos.length === 0, 'entrega com git: justificativa aprovada pelo produto libera sem codigo');
-      r = await G.travaGit(env, pmpo(), serv, async () => ({ ok: false, status: 502 }));
-      const rec = G.recusaTravaGit(r, {});
+      r = await G.travaGit(env, area(), serv, async () => ({ ok: false, status: 502 }));
+      rec = G.recusaTravaGit(r, {});
       ok(r.erro && rec && rec.s === 503 && rec.b.error === 'git_indisponivel', 'entrega com git: GitHub fora do ar recusa (na duvida, nao entrega)');
       r = await G.travaGit(env, pmpo(), serv, resposta([]));
       const rec2 = G.recusaTravaGit(r, {});
-      ok(rec2 && rec2.s === 409 && rec2.b.error === 'sem_codigo_no_git' && /AX-1 para Validação PM\/PO/.test(rec2.b.detail) && /justificativa/.test(rec2.b.detail),
-         'entrega com git: a recusa diz a demanda, a etapa, o que falta e a saida da justificativa');
+      ok(rec2 && rec2.s === 409 && rec2.b.error === 'sem_codigo_no_git' && /AX-1 para Validação PM\/PO, o código ainda não foi mergeado na homolog/.test(rec2.b.detail) && /justificativa/.test(rec2.b.detail),
+         'entrega com git: a recusa diz a demanda, a etapa, o que falta e a saida da justificativa', rec2 && rec2.b.detail);
 
       // OS CINCO DIAS DA AREA (hoje = 14/12/2026, segunda).
-      const vencida = (o) => Object.assign({ id: 'v', codigo: 'AX-7', status_planejamento: 'validacao_area', horas_realizadas: 2,
+      const vencida = (o) => Object.assign({ id: 'v', codigo: 'AX-7', status_planejamento: 'validacao_area', horas_realizadas: 2, solicitante: 'Bia',
                                              validacao_area_em: '2026-12-04', sprint_po: 'S1-12-2026', sprint_po_historico: [] }, o);
+      const mg7 = (base) => pr({ title: 'feat: AX-7', merged: true, state: 'MERGED', baseRefName: base });
       let base = { feriados: [], sprints: [], melhorias: [vencida()] };
-      await G.conferirGitDasVencidas(env, base, resposta([pr({ title: 'feat: AX-7', merged: true, state: 'MERGED', baseRefName: 'develop' })]));
+      await G.conferirGitDasVencidas(env, base, resposta([mg7('develop')]));
       G.promoveAreaVencida(base, '2026-12-14');
       const v0 = base.melhorias[0];
-      ok(v0.status_planejamento === 'em_andamento' && v0.git_pendencia && v0.git_pendencia.falta === 'main' &&
+      ok(v0.status_planejamento === 'em_andamento' && v0.git_pendencia && v0.git_pendencia.falta === 'homolog' &&
          v0.sprint_po === 'S3-12-2026' && v0.sprint_po_historico.length === 1 && !v0.validacao_area_em,
-         'entrega com git: vencida a area sem main, volta para Em andamento na sprint corrente com o que falta', JSON.stringify(v0));
+         'entrega com git: vencida a area sem homolog, volta para Em andamento na sprint corrente com o que falta', JSON.stringify(v0));
       base = { feriados: [], sprints: [], melhorias: [vencida()] };
-      await G.conferirGitDasVencidas(env, base, resposta([pr({ title: 'release: AX-7', merged: true, state: 'MERGED', baseRefName: 'main' })]));
+      await G.conferirGitDasVencidas(env, base, resposta([mg7('homolog')]));
       G.promoveAreaVencida(base, '2026-12-14');
-      ok(base.melhorias[0].status_planejamento === 'validacao' && base.melhorias[0].git_prova.main_em,
-         'entrega com git: vencida a area COM main comprovada, sobe para o PM/PO');
+      const v1 = base.melhorias[0];
+      ok(v1.status_planejamento === 'validacao' && v1.git_prova.homolog_em && v1.homologacao && v1.homologacao.tacito === true && v1.homologacao.quem === 'Bia',
+         'entrega com git: vencida a area COM homolog, sobe para o PM/PO com o aceite tacito registrado', JSON.stringify(v1));
       base = { feriados: [], sprints: [], melhorias: [vencida()] };
       await G.conferirGitDasVencidas(env, base, async () => ({ ok: false, status: 500 }));
       G.promoveAreaVencida(base, '2026-12-14');
@@ -31751,7 +31792,98 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
          'entrega com git: Dados/BI vencida na area sobe para o PM/PO sem consultar o git (08/12/2026)');
       base = { feriados: [], sprints: [], melhorias: [vencida()] };
       ok(await G.conferirGitDasVencidas({}, base) === null, 'entrega com git: sem o secret, a promocao segue como antes');
+
+      // O RELEASE CONCLUI SOZINHO quando o codigo chega a main.
+      const rel = (o) => Object.assign({ id: 'r', codigo: 'AX-5', status_planejamento: 'release', validado_por: 'Paula' }, o);
+      base = { feriados: [], sprints: [], melhorias: [rel({ em_producao: true }), rel({ id: 'r2', codigo: 'AX-6' })] };
+      await G.conferirGitDasVencidas({}, base);
+      ok(base.melhorias[0].status_planejamento === 'concluido' && base.melhorias[0].concluido_em === '2026-12-14' && base.melhorias[0].release_concluido &&
+         base.melhorias[1].status_planejamento === 'release',
+         'release: com a marca de producao conclui sozinho (mesmo sem o secret); sem nada comprovado, fica no Release');
+      base = { feriados: [], sprints: [], melhorias: [rel()] };
+      await G.conferirGitDasVencidas(env, base, resposta([pr({ title: 'feat: AX-5', merged: true, state: 'MERGED', baseRefName: 'homolog' })], true));
+      ok(base.melhorias[0].status_planejamento === 'concluido' && base.melhorias[0].git_prova.main_em,
+         'release: o commit ja na main (o PR de release) conclui sozinho na proxima gravacao');
+      base = { feriados: [], sprints: [], melhorias: [rel()] };
+      await G.conferirGitDasVencidas(env, base, resposta([pr({ title: 'feat: AX-5', merged: true, state: 'MERGED', baseRefName: 'homolog' })], false));
+      ok(base.melhorias[0].status_planejamento === 'release' && base.melhorias[0].git_prova.homolog_em,
+         'release: ainda fora da main, fica no Release (e a trilha e atualizada)');
     })().catch((e) => ok(false, 'entrega com git: comportamento', e.message)));
+
+    // A TRILHA SOZINHA (11/12/2026): uma busca dos PRs mergeados, aplicada na base inteira.
+    {
+      const rel = { title: 'Release 2026-12-11', headRefName: 'release/2026-12-11', baseRefName: 'main', merged: true, mergedAt: '2026-12-11T20:00:00Z',
+                    url: 'https://x/pull/990', repository: { name: 'com.audax', homolog: { name: 'homolog' } },
+                    commits: { nodes: [{ commit: { messageHeadline: 'Merge pull request #951 from audaxcapitalsa/feat/AX-1766-base' } },
+                                        { commit: { messageHeadline: 'feat: AX-77 tela nova (#12)' } },
+                                        { commit: { messageHeadline: 'chore: ajuste que depende da AX-5' } }] } };
+      const cp = G.codigosDoPr(rel);
+      ok(cp.diretos.length === 0 && cp.porCommit.join() === 'AX-1766,AX-77',
+         'sincronizacao do git: o PR de release leva as demandas dos merges e squashes de dentro dele — texto livre de commit nao conta', JSON.stringify(cp));
+      const hml = { title: 'feat: AX-1766 base', headRefName: 'feat/AX-1766-base', baseRefName: 'homolog', merged: true, mergedAt: '2026-12-09T18:00:00Z',
+                    url: 'https://x/pull/951', repository: { name: 'com.audax', homolog: { name: 'homolog' } }, commits: { nodes: [] } };
+      const baseS = { melhorias: [
+        { id: '1', codigo: 'AX-1766', status_planejamento: 'em_andamento' },
+        { id: '2', codigo: 'AX-077', status_planejamento: 'release' },
+        { id: '3', codigo: 'AX-5', status_planejamento: 'validacao' },
+        { id: '4', codigo: 'AX-9', status_planejamento: 'em_andamento', dados_bi: true } ] };
+      const rs = G.aplicaSincGit(baseS, [hml, rel], '2026-12-11');
+      const [a1, a2, a3] = baseS.melhorias;
+      ok(a1.git_prova.homolog_em === '2026-12-09' && a1.git_prova.main_em === '2026-12-11' && a1.git_prova.main_pr === 'https://x/pull/990' &&
+         a1.git_prova.branch === 'com.audax:feat/AX-1766-base' && a1.status_planejamento === 'em_andamento',
+         'sincronizacao do git: a trilha da demanda aberta e atualizada (homolog pelo PR dela, main pelo release) sem mover a etapa', JSON.stringify(a1.git_prova));
+      ok(a2.status_planejamento === 'concluido' && a2.release_concluido && rs.concluidas.join() === 'AX-077' && !a3.git_prova && !baseS.melhorias[3].git_prova &&
+         rs.atualizadas.sort().join() === 'AX-077,AX-1766',
+         'sincronizacao do git: o Release que chegou a main conclui; quem nao aparece nos PRs (e Dados/BI) fica como esta', JSON.stringify(rs));
+      const vezes = [];
+      pendentes.push((async () => {
+        const relGrande = Object.assign({}, rel, { id: 'R1', commits: { pageInfo: { hasNextPage: true, endCursor: 'k1' }, nodes: rel.commits.nodes } });
+        const resp = (data) => ({ ok: true, json: async () => ({ data }) });
+        const lidos = await G.prsRecentes({ GH_ORG_TOKEN: 't' }, 2, async (u, o) => {
+          const b = JSON.parse(o.body); vezes.push(b.variables);
+          if (b.variables.id) return resp({ node: { commits: { pageInfo: { hasNextPage: false }, nodes: [{ commit: { messageHeadline: 'Merge pull request #7 from audaxcapitalsa/feat/AX-4321-x' } }] } } });
+          const q = b.variables.q;
+          if (/ base:main$/.test(q)) return resp({ search: { pageInfo: { hasNextPage: false }, nodes: [relGrande] } });
+          if (/ base:master$/.test(q)) return resp({ search: { pageInfo: { hasNextPage: false }, nodes: [] } });
+          return resp({ search: b.variables.depois ? { pageInfo: { hasNextPage: false }, nodes: [{ merged: false }] }
+                                                   : { pageInfo: { hasNextPage: true, endCursor: 'c1' }, nodes: [hml] } });
+        });
+        const qs = vezes.map(v => v.q || ('node ' + v.id));
+        const fatia = qs.find(q => / -base:main -base:master$/.test(q)) || '';
+        ok(lidos.length === 2 && !lidos.incompleto && vezes.length === 5 && /org:audaxcapitalsa is:pr is:merged merged:>=\d{4}-\d{2}-\d{2} base:main/.test(qs[0]) &&
+           qs[2] === 'node R1' && /merged:\d{4}-\d{2}-\d{2}\.\.\d{4}-\d{2}-\d{2} -base:main -base:master/.test(fatia) && vezes[4].depois === 'c1' &&
+           G.codigosDoPr(lidos[0]).porCommit.includes('AX-4321'),
+           'sincronizacao do git: os releases (com todos os commits) numa busca, o resto em fatias paginadas', JSON.stringify(qs));
+        vezes.length = 0;
+        const cortado = await G.prsRecentes({ GH_ORG_TOKEN: 't' }, 2, async () => resp({ search: { pageInfo: { hasNextPage: true, endCursor: 'z' }, nodes: [hml] } }));
+        ok(cortado.incompleto === true && cortado.length === 30, 'sincronizacao do git: o teto de chamadas corta a busca e avisa (incompleto)', String(cortado.length));
+      })().catch((e) => ok(false, 'sincronizacao do git: busca', e.message)));
+      const sch = corpo(W, 'async scheduled(event, env, ctx) {') || '';
+      ok(/if \(travaGitLigada\(env\)\)/.test(sch) && /sincronizaGit\(env, ghCliente\(env\), filaG, fundo \? SINC_GIT_DIAS_FUNDO : SINC_GIT_DIAS\)/.test(sch) &&
+         sch.indexOf('sincronizaGit(') < sch.indexOf('if (!esteiraLigada(env)) return;') && /guardaHistorico\(env, filaG\)/.test(sch),
+         'sincronizacao do git: roda no cron de 15 minutos (antes e independente da esteira) e guarda o historico do que mudou');
+      const rotaS = corpo(W, "if (body.action === 'git-sincronizar') {") || '';
+      ok(/exigePapel\(env, body, \['admin'\], headers\)/.test(rotaS) && /'git-sincronizar':\s*\{ max: \d+/.test(W),
+         'sincronizacao do git: a rodada a pedido (primeira carga) e so do admin, com freio');
+    }
+
+    // O RELEASE NA TELA (11/12/2026): so vem do PM/PO, com o aceite; e a trilha a pedido.
+    {
+      const HO = require('./homologacao.js');
+      const comAceite = { status_planejamento: 'validacao', homologacao: { quem: 'Bia', ok: true } };
+      ok(HO.barra(comAceite, 'release') === null &&
+         HO.barra(Object.assign({}, comAceite, { status_planejamento: 'em_andamento' }), 'release').sugereEtapa === 'validacao' &&
+         HO.barra({ status_planejamento: 'validacao' }, 'release').campo === 'homologacao',
+         'release: so se chega vindo da Validacao PM/PO e com o aceite do solicitante');
+      const rotaC = corpo(W, "if (body.action === 'git-conferir') {") || '';
+      ok(/exigePapel\(env, body, \['dev', 'admin', 'analista'\], headers\)/.test(rotaC) && /niveisDoCodigo\(env, String\(alvoC\.codigo\)\.toUpperCase\(\), null, true\)/.test(rotaC) &&
+         /concluiRelease\(alvoC, hojeC\)/.test(rotaC) && /'git-conferir':\s*\{ max: \d+/.test(W),
+         'release: "Conferir no GitHub" atualiza a trilha do card (e conclui o Release que chegou a main), com papel e freio');
+      const APP = fs.readFileSync('axis-app.js', 'utf8'), QD = fs.readFileSync('axis-tela-quadro.js', 'utf8');
+      ok(/\{ id: 'release',\s+rotulo: 'Release'/.test(APP) && /'validacao_area', 'validacao', 'release', 'concluido'\];/.test(QD) &&
+         /\{ k: 'release', junto: \['release'\] \}/.test(QD) && /\{ key:'release',\s+label:'Release'/.test(DEV) && /\{ key:'release',\s+label:'Release' \}/.test(ADMIN),
+         'release: a etapa existe no app, nas colunas do Quadro e nos quadros do admin e do dev (senao o card some)');
+    }
 
     // Ligacoes.
     ok(/preservaCamposGit\(data, antesPub\);\s*const gitPub = recusaTravaGit\(await travaGit\(env, data, antesPub\), headers\);\s*if \(gitPub\) return gitPub;/.test(W) &&

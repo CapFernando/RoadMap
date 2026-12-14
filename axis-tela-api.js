@@ -84,7 +84,7 @@
   // ── Dados reais para os exemplos ────────────────────────────────────────
   function exemplos(ctx) {
     var vs = H.visiveis();
-    var minha = vs.filter(function (m) { return H.minha(m) && ['concluido', 'validacao', 'negada'].indexOf(H.colunaDe(m)) < 0; })[0];
+    var minha = vs.filter(function (m) { return H.minha(m) && ['concluido', 'validacao', 'release', 'negada'].indexOf(H.colunaDe(m)) < 0; })[0];
     var qualquer = minha || vs.filter(function (m) { return m.codigo && H.colunaDe(m) === 'em_andamento'; })[0] || vs[0] || {};
     var temas = ((ctx.D || {}).temas || []).slice().sort(function (a, b) { return String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR'); });
     return {

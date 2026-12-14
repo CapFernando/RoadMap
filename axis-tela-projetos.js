@@ -483,7 +483,7 @@
      etapa gravada e a base por parametro. A tela e o PPT leem de `pjaDados`,
      como no admin; a suite roda as do admin e as do app lado a lado. A base
      e a do app (`H.visiveis`): o admin conta tambem a demanda `oculto`. */
-  var PJA_EM_ANDAMENTO = ['em_andamento', 'validacao_area', 'validacao'];
+  var PJA_EM_ANDAMENTO = ['em_andamento', 'validacao_area', 'validacao', 'release'];
   var PJA_ETAPA_ROT = { validacao_area: 'Val. área', validacao: 'Val. PM/PO', planning: 'Planning', levantar_req: 'Aprov. req.', backlog: 'Backlog' };
   // S1-11-2026 -> 2026 11 1: ano, mes e semana, comparaveis como texto.
   function pjaChave(r) { var s = String(r || ''); return s.slice(6, 10) + s.slice(3, 5) + s.slice(1, 2); }
@@ -887,7 +887,7 @@
      duas leituras se contradiriam; aqui a linha diz o que aconteceu. */
   function prazoCelula(m) {
     var c = H.colunaDe(m);
-    if (c !== 'concluido' && c !== 'validacao' && c !== 'validacao_area') return H.prazoTxt(m);
+    if (c !== 'concluido' && c !== 'release' && c !== 'validacao' && c !== 'validacao_area') return H.prazoTxt(m);
     var a = H.atrasoDe(m);
     var quando = c === 'concluido' ? (m.concluido_em || m.entregue_em) : m.entregue_em;
     var txt = (c === 'concluido' ? 'concluído' : 'entregue') + (H.ehISO(quando) ? ' ' + H.dm(quando) : '');

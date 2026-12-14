@@ -104,7 +104,7 @@
   // ── Regras copiadas (com a origem) ─────────────────────────────────────
   /* COPIA de ETAPAS_DATA_TRAVADA (worker.js, `travaDatasComprometidas`): a
      partir de Planejado a data e do PM/PO e o `dev-publish` a devolve. */
-  var ETAPAS_DATA_TRAVADA = ['planejado', 'em_andamento', 'validacao_area', 'validacao', 'concluido'];
+  var ETAPAS_DATA_TRAVADA = ['planejado', 'em_andamento', 'validacao_area', 'validacao', 'release', 'concluido'];
   /* COPIA de ETAPAS_ANTES_DE_PLANEJADO (gantt.html, `promoveAoAgendar`). */
   var ETAPAS_ANTES_DE_PLANEJADO = ['backlog', 'levantar_req', 'planning'];
   /* COPIA de AUSENCIA_TIPOS (gantt.html), com as cores do AXIS — a mesma
@@ -490,7 +490,7 @@
    *  (Sprints › Planejamento) e da legenda. */
   function corDe(m) {
     var e = H.etapaDe(m);
-    return e === 'concluido' ? 'ok' : (e === 'validacao' || e === 'validacao_area') ? 'wn' : e === 'atrasado' ? 'dg'
+    return (e === 'concluido' || e === 'release') ? 'ok' : (e === 'validacao' || e === 'validacao_area') ? 'wn' : e === 'atrasado' ? 'dg'
          : e === 'em_andamento' ? 'ac' : e === 'planejado' ? 'in' : e === 'planning' ? 'tl' : 'pu';
   }
   function sprintCurto(r) { return r ? SP().rotuloCurto(r) : ''; }
@@ -1176,7 +1176,7 @@
 
   /** OS CHIPS DE ETAPA, COM A CONTAGEM (a barra de indicadores do gantt.html):
    *  clicar filtra o quadro e a fila; de novo, limpa. */
-  var ETAPAS_CHIP = ['backlog', 'levantar_req', 'planning', 'planejado', 'em_andamento', 'validacao_area', 'validacao', 'concluido', 'atrasado'];
+  var ETAPAS_CHIP = ['backlog', 'levantar_req', 'planning', 'planejado', 'em_andamento', 'validacao_area', 'validacao', 'release', 'concluido', 'atrasado'];
   function htmlChips(D, M) {
     var A = raiz.ABERTURA, ini = M.J.ini, hoje = M.hoje, HR = herdam();
     var c = contaEtapas(H.visiveis(), {
@@ -1361,7 +1361,7 @@
       var at = H.atrasoDe(m);
       return { txt: at ? 'vencida há ' + H.plural(at, 'dia', 'dias') : 'vencida', cls: 'dg' };
     }
-    if (e === 'validacao' || e === 'validacao_area') return { txt: 'entregue · ' + ((H.ETAPA_POR_ID[e] || {}).rotulo || e).toLowerCase(), cls: 'wn' };
+    if (e === 'validacao' || e === 'validacao_area' || e === 'release') return { txt: 'entregue · ' + ((H.ETAPA_POR_ID[e] || {}).rotulo || e).toLowerCase(), cls: e === 'release' ? 'ok' : 'wn' };
     var pz = x.b;   // o prazo do dev, o fim da barra
     if (!pz) return null;
     var n = Math.round((dUTC(pz) - dUTC(hoje)) / 864e5);
@@ -1812,7 +1812,7 @@
         ops.map(function (o) { return opt(o.rotulo, sprintCurto(o.rotulo) + ' · ' + H.dm(o.de) + '–' + H.dm(o.ate) + (o.agora ? ' · agora' : ''), sAtual); }).join('');
     }
     var col = String(m.status_planejamento || 'backlog');
-    var podeVoltar = (iso(m.inicio) || iso(m.entrega) || m.dev) && !trava && ['validacao_area', 'validacao', 'concluido', 'negada'].indexOf(col) < 0;
+    var podeVoltar = (iso(m.inicio) || iso(m.entrega) || m.dev) && !trava && ['validacao_area', 'validacao', 'release', 'concluido', 'negada'].indexOf(col) < 0;
     var html = '<h2>' + esc(m.codigo || '') + ' · ' + esc(m.titulo || '') + '</h2>' +
       '<div class="row" style="flex-wrap:wrap;gap:8px">' + H.chipEtapa(m) + (pontuado(m) ? chip(m.poker_pontos + ' pts', 'bk') : chip('sem pontos', 'wn')) +
       (sAtual ? chip('Sprint ' + esc(sprintCurto(sAtual)), 'ac') : chip('fora da sprint', 'bk')) +

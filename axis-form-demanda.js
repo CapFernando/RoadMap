@@ -78,7 +78,7 @@
                      em_andamento: 'iniciada', validacao_area: 'iniciada', validacao: 'iniciada', concluido: 'iniciada' };
   /* A partir de Planejado a data e do PM/PO: o servidor devolve a do dev
      (`travaDatasComprometidas`). O formulario mostra e nao deixa mexer. */
-  var ETAPAS_DATA_TRAVADA = ['planejado', 'em_andamento', 'validacao_area', 'validacao', 'concluido'];
+  var ETAPAS_DATA_TRAVADA = ['planejado', 'em_andamento', 'validacao_area', 'validacao', 'release', 'concluido'];
   var TIPOS = ['sustentacao', 'evolucao'];
 
   function ehPO(c) { return txt((c || {}).papel) === 'admin'; }

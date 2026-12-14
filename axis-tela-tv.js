@@ -59,7 +59,7 @@
        validacao, e com isso tirava da TV 21 tasks com a flag desta sprint (11
        delas em andamento, de volta da validacao). Entregue = concluida, em
        validacao (area ou PM/PO) ou pausada, a mesma regra do placar. */
-    var ENTREGUE = ['concluido', 'validacao', 'validacao_area'];
+    var ENTREGUE = ['concluido', 'release', 'validacao', 'validacao_area'];
     var ehEntregue = function (m) {
       var e = o.etapa(m);
       return ENTREGUE.indexOf(e) >= 0 || (!!iso(m.pausado_em) && e !== 'negada');
@@ -175,7 +175,7 @@
         }).map(function (k) { return { k: k, n: c[k] }; });
       })(),
       valPO: itEnt.filter(function (m) { return o.etapa(m) === 'validacao'; }).length,
-      pausadas: itEnt.filter(function (m) { var e = o.etapa(m); return e !== 'concluido' && e !== 'validacao' && e !== 'validacao_area'; }).length,
+      pausadas: itEnt.filter(function (m) { var e = o.etapa(m); return ENTREGUE.indexOf(e) < 0; }).length,
       diasCorridos: corridos, nPessoas: Object.keys(porNome).length,
       faltam: total - entregues, atrasadas: atrasadas, noPrazo: total - entregues - atrasadas,
       pctTotal: total ? Math.round(entregues / total * 100) : 0,

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="26819bc253">
+<html lang="pt-BR" data-build="76ce5c47db">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -262,6 +262,7 @@
     /* Validacao da AREA — roxo, para nao se confundir com o ambar da validacao
        do PM/PO logo ao lado no painel de parede. */
     .badge-validacao_area { background: #2E1540; color: #D8AEF0; }
+    .badge-release { background: #0E3A3A; color: #7ED8D8; }
     .badge-negada    { background: var(--red-bg);    color: var(--red-tx);    }
     .badge-levantar_req { background: #2A1A4E22;     color: #C9AEFF;          }
     .badge-planejado    { background: #0C326022;     color: #9BC8F8;          }
@@ -347,7 +348,7 @@
   <script src="etapa-demanda.js?v=710bc19507"></script>
 <script src="tema.js?v=5d9c25fd66"></script>
 <script src="axis.js?v=5a2b7be518"></script>
-<script src="prazo.js?v=88870a48ae"></script>
+<script src="prazo.js?v=fff45d25ba"></script>
 <script src="dialogo.js?v=bdef211258"></script>
   <script src="leitura-estado.js?v=0242a709f1"></script>
 <script src="anexo-cola.js?v=a860e5baad"></script>
@@ -724,6 +725,7 @@ const STATUS_META = {
      parede, ou sem cor nenhuma. */
   validacao_area: { label: 'Validação da área', cls: 'badge-validacao_area', cor: '#B06FD4' },
   validacao:    { label: 'Validação PM/PO',     cls: 'badge-em_andamento', cor: '#E89C2F' },
+  release:      { label: 'Release',             cls: 'badge-release',      cor: '#7ED8D8' },
   atrasado:     { label: 'Atrasado',            cls: 'badge-negada',       cor: '#E84444' },
   concluido:    { label: 'Concluído',           cls: 'badge-concluida',    cor: '#2BBFA0' },
   negada:       { label: 'Negada',              cls: 'badge-negada',       cor: '#E84444' },
@@ -829,7 +831,7 @@ function formatDate(s) {
 // Ordem das demandas dentro de cada tema. Por data de inicio, o que esta em
 // andamento se mistura com o que ainda nao comecou — e quem abre o dash quer
 // ver primeiro o que esta acontecendo agora. Etapa manda; a data desempata.
-const DASH_ORDEM = ['em_andamento', 'validacao_area', 'validacao', 'planejado',
+const DASH_ORDEM = ['em_andamento', 'validacao_area', 'validacao', 'release', 'planejado',
                     'planning', 'levantar_req', 'backlog', 'concluido', 'negada'];
 function ordemDash(m) {
   const i = DASH_ORDEM.indexOf(getStatusKey(m));
@@ -1000,6 +1002,7 @@ const STATUS_CARDS = [
   { key:'concluido',    label:'Concluído',           cor:'#2BBFA0' },
   { key:'validacao_area', label:'Validação da área', cor:'#B06FD4' },
   { key:'validacao',    label:'Validação PM/PO',     cor:'var(--amber)' },
+  { key:'release',      label:'Release',             cor:'#7ED8D8' },
   { key:'atrasado',     label:'Atrasado',            cor:'var(--red)' },
   { key:'negada',       label:'Negada',              cor:'var(--red)' },
 ];
@@ -1603,6 +1606,7 @@ const STATUS_BADGE_PRINT = {
   concluido:    { label: 'Concluído',     bg: '#1E4208', color: '#B2E07A' },
   validacao_area: { label: 'Validação da área', bg: '#2E1540', color: '#D8AEF0' },
   validacao:    { label: 'Validação PM/PO', bg: 'var(--amber-bg, #4A2800)', color: 'var(--amber-tx, #FFC470)' },
+  release:      { label: 'Release',       bg: '#0E3A3A', color: '#7ED8D8' },
   atrasado:     { label: 'Atrasado',      bg: '#5C0A0A', color: '#F9A0A0' },
   negada:       { label: 'Negada',        bg: '#5C0A0A', color: '#F9A0A0' },
 };

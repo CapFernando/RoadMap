@@ -78,7 +78,7 @@
   /* As colunas do admin (KB_COLS), sem `negada`: ela fica recolhida no fim,
      porque e saida do fluxo e nao etapa de trabalho. */
   var COLUNAS = ['backlog', 'levantar_req', 'planning', 'planejado', 'em_andamento',
-                 'validacao_area', 'validacao', 'concluido'];
+                 'validacao_area', 'validacao', 'release', 'concluido'];
   /* AS COLUNAS DO PAINEL DO DEV (`COLUMNS`, dev.html): com o Backlog, e com a
      Validacao da area separada da Validacao PM/PO. Planejado reune Em
      aprovacao de requisitos, como la. */
@@ -89,6 +89,7 @@
     { k: 'em_andamento', junto: ['em_andamento'] },
     { k: 'validacao_area', junto: ['validacao_area'] },
     { k: 'validacao', junto: ['validacao'] },
+    { k: 'release', junto: ['release'] },
     { k: 'concluido', junto: ['concluido'] }
   ];
   // A base real tem centenas de demandas no Backlog: a coluna pagina.
@@ -671,7 +672,15 @@
       if (dA != null) c.push(H.chip(H.ico('eye') + ' área · ' + dA + 'd', PRAZO.areaVenceu(m, hoje, feriadosISO()) ? 'wn' : 'in',
         'Esperando a área homologar.'));
     }
-    if (m.em_producao && (col === 'validacao' || col === 'validacao_area' || col === 'concluido')) c.push(H.chip('no ar', 'ok'));
+    if (m.em_producao && (col === 'validacao' || col === 'validacao_area' || col === 'release' || col === 'concluido')) c.push(H.chip('no ar', 'ok'));
+    /* ONDE O CODIGO ESTA (11/12/2026): o nivel mais adiante que o git comprovou
+       (`git_prova`), nas etapas em que ele anda. Dados/BI nao passa pelo git. */
+    if (['em_andamento', 'validacao_area', 'validacao', 'release'].indexOf(col) >= 0 && m.dados_bi !== true && !m.em_producao) {
+      var gp = m.git_prova || {};
+      var nv = gp.main_em ? ['main', 'ok'] : gp.homolog_em ? ['hml', 'in'] : gp.develop_em ? ['dev', 'bk'] : gp.branch_em ? ['branch', 'bk'] : null;
+      if (nv) c.push(H.chip(H.ico('code') + ' ' + nv[0], nv[1], 'Código no git: ' + (gp.main_em ? 'na main' : gp.homolog_em ? 'na homolog' : gp.develop_em ? 'na develop' : 'só na branch')));
+      else if (col === 'release') c.push(H.chip(H.ico('code') + ' sem main', 'wn', 'Aprovada: conclui sozinha quando o código chegar à main'));
+    }
     // Concluida fora do planejamento, pela opcao "Concluir sem sprint" da validacao.
     if (col === 'concluido' && m.concluido_sem_sprint === true) c.push(H.chip(H.ico('alert') + ' sem sprint', 'wn', 'Concluída sem sprint: tratada fora do planejamento (sem aviso ao produto ou falta de organização).'));
     if (window.SPRINTPO && SPRINTPO.ehPrioritariaDaSprint(m)) c.push(H.chip(H.ico('zap') + ' prioritária', 'ac'));

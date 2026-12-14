@@ -45,6 +45,7 @@
   var AREA = 'validacao_area';
   var PMPO = 'validacao';
   var ANDAMENTO = 'em_andamento';
+  var RELEASE = 'release';
 
   function txt(v) { return String(v == null ? '' : v).trim(); }
   function tipoDe(m) { return txt((m || {}).tipo).toLowerCase(); }
@@ -67,7 +68,8 @@
     var quem = txt(h.quem);
     if (!quem) return null;
     return { quem: quem.slice(0, 120), em: txt(h.em).slice(0, 30),
-             ok: h.ok !== false, obs: txt(h.obs).slice(0, 300) };
+             ok: h.ok !== false, obs: txt(h.obs).slice(0, 300),
+             por: txt(h.por).slice(0, 120), tacito: h.tacito === true };
   }
   function homologada(m) {
     var r = registro(m);
@@ -135,7 +137,7 @@
         /* "Aqui só perante o aceite e registro." Sair da área para o PM/PO sem
            o registro produziria um "homologado" que ninguém assinou. */
         if (!homologada(m)) {
-          return { motivo: 'Registre quem homologou na área antes de enviar ao PM/PO.',
+          return { motivo: 'Registre o aceite do solicitante antes de enviar ao PM/PO.',
                    campo: 'homologacao' };
         }
         return null;
@@ -148,9 +150,22 @@
                  campo: 'etapa', sugereEtapa: AREA };
       }
       if (!homologada(m)) {
-        return { motivo: 'Sustentação pode ir direto ao PM/PO, mas registre quem ' +
-                         'validou a entrega.',
+        return { motivo: 'Sustentação pode ir direto ao PM/PO, mas registre o ' +
+                         'aceite de quem validou a entrega.',
                  campo: 'homologacao' };
+      }
+      return null;
+    }
+
+    /* ── O RELEASE (11/12/2026) ──
+       E o PM/PO aprovando: so se chega a ele vindo da Validacao PM/PO, e com
+       o aceite do solicitante (o servidor confere o mesmo, e a homolog). */
+    if (para === RELEASE) {
+      if (de !== PMPO) {
+        return { motivo: 'O Release vem da Validação PM/PO: é o PM/PO aprovando a entrega.', campo: 'etapa', sugereEtapa: PMPO };
+      }
+      if (!homologada(m)) {
+        return { motivo: 'Falta o aceite do solicitante (registrado na Validação da área).', campo: 'homologacao' };
       }
       return null;
     }
@@ -170,7 +185,7 @@
   function podeIr(m, destino, hoje) { return !barra(m, destino, hoje); }
 
   var api = {
-    DIAS_ATE_COBRAR: DIAS_ATE_COBRAR, AREA: AREA, PMPO: PMPO, ANDAMENTO: ANDAMENTO,
+    DIAS_ATE_COBRAR: DIAS_ATE_COBRAR, AREA: AREA, PMPO: PMPO, ANDAMENTO: ANDAMENTO, RELEASE: RELEASE,
     ehEvolucao: ehEvolucao, solicitante: solicitante, registro: registro,
     homologada: homologada, diasNaArea: diasNaArea,
     cobraHomologacao: cobraHomologacao, barra: barra, podeIr: podeIr,

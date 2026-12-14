@@ -402,7 +402,7 @@
   }
   function gerDataRefPontos(m) {
     return (raiz.CAPACIDADE ? raiz.CAPACIDADE.diaDaEntrega(m) : '') ||
-      (['validacao', 'concluido'].indexOf((m || {}).status_planejamento || '') >= 0 ? String((m || {}).concluido_em || '').slice(0, 10) : '');
+      (['validacao', 'release', 'concluido'].indexOf((m || {}).status_planejamento || '') >= 0 ? String((m || {}).concluido_em || '').slice(0, 10) : '');
   }
   function gerTemDataDePlano(m) { return !!(String((m || {}).entrega || '').trim() || String((m || {}).inicio || '').trim()); }
   function gerPontuadasSemData(D) {
@@ -499,7 +499,7 @@
     var saiu = function (de, ate) {
       return vs.filter(function (m) {
         var d = C.diaDaEntrega(m);
-        return d && d >= de && d <= ate && ['validacao', 'concluido'].indexOf(m.status_planejamento || '') >= 0;
+        return d && d >= de && d <= ate && ['validacao', 'release', 'concluido'].indexOf(m.status_planejamento || '') >= 0;
       }).length;
     };
     return { agora: soma(j.de, j.ate), antes: soma(j.deAnt, j.ateAnt), entregas: saiu(j.de, j.ate), entregasAnt: saiu(j.deAnt, j.ateAnt) };
@@ -524,7 +524,7 @@
     var C = raiz.CAPACIDADE, vs = relVivasDe(D, raizF);
     var saida = function (m) { return C.diaDaEntrega(m) || m.entrega || ''; };
     var lista = vs.filter(function (m) {
-      var ok = ['validacao', 'concluido'].indexOf(m.status_planejamento || '') >= 0 || m.status === 'concluida';
+      var ok = ['validacao', 'release', 'concluido'].indexOf(m.status_planejamento || '') >= 0 || m.status === 'concluida';
       var d = saida(m);
       return ok && !!d && d >= de && d <= ate;
     });
@@ -1062,7 +1062,7 @@
   /* ── Comprometidas sem pontuacao: `ETAPAS_COMPROMETIDAS`, `semPontuacao` e
      `renderGerSemPontos` (admin.html). Nao filtra por mes: e o que esta na
      esteira agora, com data combinada e sem estimativa. */
-  var ETAPAS_COMPROMETIDAS = ['planejado', 'em_andamento', 'validacao_area', 'validacao', 'concluido'];
+  var ETAPAS_COMPROMETIDAS = ['planejado', 'em_andamento', 'validacao_area', 'validacao', 'release', 'concluido'];
   function semPontosDe(D) {
     var comprometidas = todas(D).filter(function (m) { return !m.oculto && !m.mesclado_em && ETAPAS_COMPROMETIDAS.indexOf(m.status_planejamento || '') >= 0; });
     var sem = comprometidas.filter(function (m) { return !(Number(m.poker_pontos) > 0); });

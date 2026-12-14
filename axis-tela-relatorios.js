@@ -154,11 +154,11 @@
     var agora = soma(j.de, j.ate), antes = soma(j.deAnt, j.ateAnt);
     var entregas = vivas.filter(function (m) {
       var d = CAPI.diaDaEntrega(m);
-      return d && d >= j.de && d <= j.ate && CAPI.entregues(m) >= 0 && ['validacao', 'concluido'].indexOf(m.status_planejamento || '') >= 0;
+      return d && d >= j.de && d <= j.ate && CAPI.entregues(m) >= 0 && ['validacao', 'release', 'concluido'].indexOf(m.status_planejamento || '') >= 0;
     }).length;
     var entregasAnt = vivas.filter(function (m) {
       var d = CAPI.diaDaEntrega(m);
-      return d && d >= j.deAnt && d <= j.ateAnt && ['validacao', 'concluido'].indexOf(m.status_planejamento || '') >= 0;
+      return d && d >= j.deAnt && d <= j.ateAnt && ['validacao', 'release', 'concluido'].indexOf(m.status_planejamento || '') >= 0;
     }).length;
     return { agora: agora, antes: antes, entregas: entregas, entregasAnt: entregasAnt };
   }
@@ -443,7 +443,7 @@
     var visiveis = relVivasDe(S, raizF);
     var dataSaida = function (m) { return W.CAPACIDADE.diaDaEntrega(m) || m.entrega || ''; };
     var entregues = visiveis.filter(function (m) {
-      return ['validacao', 'concluido'].indexOf(m.status_planejamento || '') >= 0 || m.status === 'concluida'
+      return ['validacao', 'release', 'concluido'].indexOf(m.status_planejamento || '') >= 0 || m.status === 'concluida'
         ? (dataSaida(m) >= C && dataSaida(m) <= D && !!dataSaida(m)) : false;
     });
     var semDataConcluidos = visiveis.filter(function (m) { return (m.status_planejamento === 'concluido' || m.status === 'concluida') && !dataSaida(m); }).length;
