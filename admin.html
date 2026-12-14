@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="aa82a2006a">
+<html lang="pt-BR" data-build="f5cbe67fb4">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -1690,7 +1690,7 @@
 <script src="selo-validacao.js?v=b4c09d0a6d"></script>
 <script src="devolucao.js?v=d85c42cb31"></script>
 <script src="entrega-usuario.js?v=1b8aac9457"></script>
-<script src="sprint.js?v=f17ab9b591"></script>
+<script src="sprint.js?v=f666b9d436"></script>
 <script src="ordem-kanban.js?v=3d0630f407"></script>
 </head>
 <body>
@@ -10322,30 +10322,37 @@ async function sprintFecharAplicar() {
      fechamentos. `fechar` mexe nas duas coisas, e desfazer só metade deixaria
      a sprint fechada com as demandas onde estavam, ou o contrário. */
   const bal = SPRINTPO.balancoDaSprint(state, _fechRotulo, m => statusKey(m));
+  /* Alem das pendentes, o fechamento leva para a seguinte as REABERTAS de outra
+     sprint que estao no quadro desta (`reabertasLevadas`, 14/12/2026): o
+     retrato e de todas as marcadas nesta sprint. */
+  const tocaveis = (state.melhorias || []).filter(m => m && SPRINTPO.doPO(m) === _fechRotulo);
   const antes = new Map();
-  bal.pendentes.forEach(m => antes.set(m.id, {
+  tocaveis.forEach(m => antes.set(m.id, {
     sprint_po: m.sprint_po, sprint_po_em: m.sprint_po_em,
     sprint_po_por: m.sprint_po_por, sprint_po_historico: m.sprint_po_historico,
     entrega_usuario: m.entrega_usuario }));
-  const sprintsAntes = state.sprints;
+  // Copia, e nao a referencia: `fechar` escreve no registro que ja existe.
+  const sprintsAntes = JSON.parse(JSON.stringify(state.sprints || []));
 
   const r = SPRINTPO.fechar(state, _fechRotulo, quem, hoje, _fechDecisoes,
                             m => statusKey(m));
   if (!r.ok) { toast(r.erro, 'err'); return; }
 
-  bal.pendentes.forEach(m => _dirtyMelhoriaIds.add(m.id));
+  const mexidas = bal.pendentes.map(m => m.id).concat(r.reabertasLevadas || []);
+  const porId = new Map((state.melhorias || []).map(m => [m.id, m]));
+  mexidas.forEach(id => _dirtyMelhoriaIds.add(id));
   _pendingEdits = true;
   document.getElementById('fech-ov')?.remove();
   renderAll();
   const okSalvo = await saveViaProxy();
   if (!okSalvo) {
-    bal.pendentes.forEach(m => { Object.assign(m, antes.get(m.id)); _dirtyMelhoriaIds.delete(m.id); });
+    mexidas.forEach(id => { const m = porId.get(id); if (m && antes.has(m.id)) Object.assign(m, antes.get(m.id)); _dirtyMelhoriaIds.delete(id); });
     state.sprints = sprintsAntes;
     renderAll();
     avisaFalha('Não consegui fechar a sprint. Nada foi alterado.');
     return;
   }
-  bal.pendentes.forEach(m => _dirtyMelhoriaIds.delete(m.id));
+  mexidas.forEach(id => _dirtyMelhoriaIds.delete(id));
   _pendingEdits = false;
   toast('🔒 ' + SPRINTPO.rotuloCurto(_fechRotulo) + ' fechada · ' + r.entregues +
         ' entregue' + (r.entregues === 1 ? '' : 's') +
