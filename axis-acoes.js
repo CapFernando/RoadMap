@@ -1616,6 +1616,12 @@
     // Quem nao e dono da sprint so abre no Backlog (`nascendoForaDoBacklog`).
     if ((rs.nascidas_no_backlog || []).length) partes.push('abriu no Backlog — só o PM/PO coloca em outra etapa e na sprint (' + rs.nascidas_no_backlog.join(', ') + ')');
     if (partes.length) H.toast('O servidor gravou com ajustes: ' + partes.join('; ') + '.', 'erro');
+    // SUSTENTACAO NA SPRINT ATUAL (14/12/2026): o que o servidor fez com a sprint, dito.
+    var su = rs.sustentacao_na_sprint || {}, sp = [];
+    if ((su.entraram || []).length) sp.push('Sustentação entrou na sprint atual: ' + su.entraram.join(', '));
+    if ((su.sairam || []).length) sp.push('saiu da sprint ao desmarcar Sustentação: ' + su.sairam.join(', '));
+    if ((su.ficaram || []).length) sp.push('continua na sprint — a saída é do time de produto: ' + su.ficaram.join(', '));
+    if (sp.length) H.toast(sp.join('; ') + '.', su.ficaram && su.ficaram.length ? 'erro' : 'ok');
   }
 
   /** Recusa da regra: aviso, e — quando o que falta e um campo do formulario

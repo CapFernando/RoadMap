@@ -2775,6 +2775,12 @@ function fechamentoApagado(recebido, servidor) {
  *
  * VALE SO PARA O PAPEL `dev`. Quem classifica demanda e o PM/PO, pelo Admin.
  */
+/* 14/12/2026: "ajustar a permissao para os dev, colocar na sprint atual quando
+ * marcado sustentacao". O dev passa a TROCAR entre Sustentacao e Evolucao — a
+ * chave deixou de abrir a trava por dentro, porque marcar Sustentacao agora
+ * POE a demanda na sprint atual (`sustentacaoNaSprint`, logo abaixo). O que
+ * segue travado e o valor fora da lista e o APAGAR uma classificacao que
+ * existia: vazio de novo seria sair da regra sem passar por ela. */
 function travaTipoDemandaExistente(recebido, servidor, papel) {
   if (String(papel || '') !== 'dev') return [];
   if (!recebido || !Array.isArray(recebido.melhorias)) return [];
@@ -2789,12 +2795,105 @@ function travaTipoDemandaExistente(recebido, servidor, papel) {
     if (String(m.tipo || '') === orig) continue;
     /* VAZIO PODE SER PREENCHIDO. Sao 117 das 158 vivas sem classificacao
        nenhuma, e deixar o dev completar o registro e o caso que a regra do
-       solicitante ja resolveu do mesmo jeito. O que nao pode e TROCAR. */
+       solicitante ja resolveu do mesmo jeito. */
     if (!orig) continue;
+    if (['sustentacao', 'evolucao'].includes(String(m.tipo || ''))) continue;
     m.tipo = velha.tipo;
     revertidas.push((m.codigo || m.id) + '.tipo');
   }
   return revertidas;
+}
+
+/* ═══ SUSTENTACAO ENTRA NA SPRINT ATUAL (14/12/2026) ═══════════════════════
+ *
+ * "Colocar na sprint atual quando marcado sustentacao. E quando desmarcar,
+ *  retirar da sprint para evitarmos erros." — e, na decisao seguinte: "Saida
+ *  de sprint apenas time de produto."
+ *
+ * MARCAR (o tipo vira `sustentacao`, inclusive ao abrir) e demanda SEM sprint:
+ * entra na sprint atual, com o repasse carimbado como o do PM/PO e o motivo no
+ * historico. Vale para qualquer conta — e a excecao autorizada a
+ * `travaSprintDoPO`, e por isso roda DEPOIS dela: o dev nao escolhe a sprint,
+ * o sistema escolhe a atual. Ja alocada fica onde esta; sprint atual fechada
+ * nao recebe ninguem ("fechada e fechada").
+ *
+ * DESMARCAR (o tipo sai de `sustentacao`): so o DONO DA SPRINT tira, e so de
+ * sprint aberta e antes do Planejado — depois dele a demanda precisa de sprint
+ * (`alocacaoSemSprint` recusaria a gravacao inteira). Desmarcado pelo dev, ou
+ * ja planejado, fica na sprint e a resposta diz que a saida e do produto.
+ *
+ * Demanda viva e com trabalho proprio: oculta, mesclada, epico, concluida e
+ * negada ficam de fora. */
+const ETAPAS_SAI_DA_SPRINT = ['', 'backlog', 'levantar_req', 'planning'];
+/** O nome que carimba o repasse automatico: o do time, como `nomeNaDemanda`. */
+function quemDaSustentacao(ident) {
+  const u = ident && ident.usuario;
+  return (u && (u.nome_demandas || u.nome || u.login)) || 'Sustentação';
+}
+function sustentacaoNaSprint(recebido, servidor, dono, quem, hoje) {
+  // `campos`: o que mudou em cada id, para a tela aplicar sem esperar a proxima leitura.
+  const r = { entraram: [], sairam: [], ficaram: [], campos: {} };
+  if (!recebido || !Array.isArray(recebido.melhorias)) return r;
+  const guarda = (m) => {
+    r.campos[m.id] = { sprint_po: m.sprint_po, sprint_po_em: m.sprint_po_em, sprint_po_por: m.sprint_po_por,
+                       sprint_po_historico: m.sprint_po_historico, entrega_usuario: m.entrega_usuario || '' };
+  };
+  const antes = new Map();
+  for (const m of (servidor && servidor.melhorias) || []) if (m && m.id) antes.set(m.id, m);
+  const dia = String(hoje || hojeBR()).slice(0, 10);
+  const fer = feriadosSetW(servidor || recebido);
+  const atual = sprintDaDataW(dia, fer);
+  /* AS FECHADAS VEM DO SERVIDOR, como em `travaSprintFechada`: quem nao e dono
+     nem manda a lista, e o corpo de quem e dono poderia trazer outra. */
+  const fechadas = new Set(((servidor && servidor.sprints) || [])
+    .filter(x => x && String(x.em || '').trim()).map(x => String(x.rotulo || '')));
+  const por = String(quem || '').trim() || 'Sustentação';
+  for (const m of recebido.melhorias) {
+    if (!m || !m.id || m.oculto || m.mesclado_em || m.epico === true) continue;
+    const etapa = String(m.status_planejamento || '');
+    if (['concluido', 'negada'].includes(etapa)) continue;
+    const velha = antes.get(m.id);
+    const tipoAntes = velha ? String(velha.tipo || '') : '';
+    const tipo = String(m.tipo || '');
+    const cod = m.codigo || m.titulo || m.id;
+    const sp = String(m.sprint_po || '').trim();
+    const h = () => (Array.isArray(m.sprint_po_historico) ? m.sprint_po_historico.slice() : []);
+    if (tipo === 'sustentacao' && tipoAntes !== 'sustentacao') {
+      if (sp || !atual || fechadas.has(atual)) continue;
+      m.sprint_po = atual;
+      m.sprint_po_em = dia;
+      m.sprint_po_por = por;
+      m.sprint_po_historico = h().concat([{ sprint: atual, em: dia, por, motivo: 'Marcada como Sustentação' }]);
+      const fim = fimDaSprintW(atual, fer);
+      if (fim) {
+        // A segunda seguinte (proximo dia util), como `entregaDaSprint` do sprint.js.
+        const d = new Date(fim + 'T12:00:00Z');
+        for (let i = 0; i < 10; i++) {
+          d.setUTCDate(d.getUTCDate() + 1);
+          const iso = d.toISOString().slice(0, 10), dow = d.getUTCDay();
+          if (dow !== 0 && dow !== 6 && !fer[iso]) { m.entrega_usuario = iso; break; }
+        }
+      }
+      guarda(m);
+      r.entraram.push(cod + ' → ' + atual);
+      continue;
+    }
+    if (tipoAntes === 'sustentacao' && tipo !== 'sustentacao' && sp) {
+      const spAntes = velha ? String(velha.sprint_po || '').trim() : '';
+      if (sp !== spAntes) continue;               // o dono mexeu na sprint neste mesmo envio
+      if (dono && !fechadas.has(sp) && ETAPAS_SAI_DA_SPRINT.includes(etapa)) {
+        m.sprint_po = '';
+        m.sprint_po_em = dia;
+        m.sprint_po_por = por;
+        m.sprint_po_historico = h().concat([{ sprint: '', de: sp, em: dia, por, motivo: 'Desmarcada como Sustentação' }]);
+        guarda(m);
+        r.sairam.push(cod + ' ← ' + sp);
+      } else {
+        r.ficaram.push(cod + ' (' + sp + ')');
+      }
+    }
+  }
+  return r;
 }
 
 /* ═══ A TRAVA DE ALOCACAO — comecar exige estar na sprint ══════════════════
@@ -10749,6 +10848,8 @@ async function rotear(request, env, _histFila) {
       const sprintsRevPub = travaSprintDoPO(data, antesPub, _donoPub);
       const nascidasNoBacklogPub = _donoPub ? [] : nascendoForaDoBacklog(data, antesPub);
       if (!_donoPub) data.sprints = (antesPub && antesPub.sprints) || [];
+      // SUSTENTACAO ENTRA NA SPRINT ATUAL — depois da trava do PO, antes da de alocacao.
+      const sustPub = sustentacaoNaSprint(data, antesPub, _donoPub, quemDaSustentacao(_ident));
       const semSprintPub = alocacaoSemSprint(data, antesPub, 'admin', undefined, _donoPub);
       if (semSprintPub.length) {
         return json({ error: 'fora_da_sprint',
@@ -10998,6 +11099,7 @@ async function rotear(request, env, _histFila) {
                     // so o dono da sprint repassa e cria fora do backlog (`ehDonoDaSprint`)
                     sprints_revertidas: sprintsRevPub,
                     nascidas_no_backlog: nascidasNoBacklogPub,
+                    sustentacao_na_sprint: sustPub,
                     espelhos_descartados: espelhos,
                     // Diz o que saiu: limpeza silenciosa vira "sumiu um dev da
                     // lista e ninguem sabe por que".
@@ -11090,6 +11192,10 @@ async function rotear(request, env, _histFila) {
          `evolucao` reclassificado no caminho seria lido como Sustentacao e a
          porta abriria de dentro, antes de a reversao desfazer a troca. */
       const tiposRevertidos = travaTipoDemandaExistente(data, antesDev, _papelDev);
+      /* SUSTENTACAO ENTRA NA SPRINT ATUAL. Depois da classificacao (le o tipo ja
+         conferido) e da trava do PO (que desfaz sprint escolhida pelo dev), e
+         antes da trava de alocacao, que ja encontra a demanda na sprint. */
+      const sustDev = sustentacaoNaSprint(data, antesDev, _donoDev, quemDaSustentacao(_ident));
       /* COMECAR EXIGE ESTAR NA SPRINT. Aqui a gravacao PARA, ao contrario das
          travas acima: nao ha valor anterior que faca sentido restaurar — o dev
          esta pedindo para comecar, e devolver o card em silencio o faria
@@ -11323,6 +11429,7 @@ async function rotear(request, env, _histFila) {
                     solicitantes_revertidos: solicitantesRevertidos,
                     sprints_revertidas: sprintsRevertidas,
                     nascidas_no_backlog: nascidasNoBacklogDev,
+                    sustentacao_na_sprint: sustDev,
                     tipos_revertidos: tiposRevertidos,
                     comite_revertidas: comiteRevDev,
                     espelhos_descartados: espelhos,
