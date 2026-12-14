@@ -2697,6 +2697,17 @@ function ancoraSprintNaEntrega(recebido, servidor) {
   return fora;
 }
 
+/* SAIR DE SPRINT FECHADA, SO QUEM ESTA FORA DA FOTO (14/12/2026). Com a foto do
+ * fechamento o numero nao depende de quem esta marcado na sprint: a demanda
+ * fora dela (a AX-895, negada no fechamento e reativada depois ainda marcada na
+ * S2-12) sai sem mexer em nada. Na foto, ou sprint fechada sem foto: presa.
+ * Espelho de `presaNaFechada` (sprint.js). */
+function foraDaFotoW(servidor, rotulo, id) {
+  const reg = ((servidor && servidor.sprints) || []).find(s => s && String(s.rotulo || '') === String(rotulo || '') && String(s.em || '').trim());
+  const itens = reg && reg.foto && typeof reg.foto === 'object' ? reg.foto.itens : null;
+  return !!(itens && typeof itens === 'object' && id && !itens[id]);
+}
+
 function mexeuEmSprintFechada(recebido, servidor) {
   if (!recebido || !Array.isArray(recebido.melhorias)) return [];
   const fechadas = fechadasNoServidor(servidor);
@@ -2727,7 +2738,7 @@ function mexeuEmSprintFechada(recebido, servidor) {
       const liberado = !!lf && typeof lf === 'object' && String(lf.sprint || '') === nova &&
                        !fechadas.has(orig) && String(m.status_planejamento || '') === 'concluido';
       if (!liberado) presos.push({ codigo: m.codigo || m.id, sprint: nova, mov: 'entrar' });
-    } else if (fechadas.has(orig)) {
+    } else if (fechadas.has(orig) && !foraDaFotoW(servidor, orig, m.id)) {
       presos.push({ codigo: m.codigo || m.id, sprint: orig, mov: 'sair' });
     }
   }
@@ -8233,7 +8244,8 @@ async function rotear(request, env, _histFila) {
           if (nova && !/^S[1-5]-(0[1-9]|1[0-2])-\d{4}$/.test(nova)) {
             return json({ error: 'sprint_po', detail: 'Sprint invalida. O formato e S1-11-2026.' }, 400, headers);
           }
-          if ((nova && fechadas.has(nova)) || (m.sprint_po && fechadas.has(String(m.sprint_po)) && nova !== m.sprint_po)) {
+          if ((nova && fechadas.has(nova)) || (m.sprint_po && fechadas.has(String(m.sprint_po)) && nova !== m.sprint_po &&
+                                               !foraDaFotoW(atual, m.sprint_po, m.id))) {
             return json({ error: 'sprint_fechada', detail: 'Sprint fechada nao recebe nem perde demanda.' }, 409, headers);
           }
           if (nova !== String(m.sprint_po || '')) {

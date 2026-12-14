@@ -24379,7 +24379,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
         corpo(W, 'function feriadosSetW(data) {'), corpo(W, 'function segundaDaSemana(') || '',
         corpo(W, 'function sprintsDoMesW(ano, mes, fer) {'), corpo(W, 'function sprintDaDataW(dia, fer) {'),
         corpo(W, 'function diaUtilAteW(d, fer) {'), corpo(W, 'function sprintDaEntregaW(m, fer) {')].join('\n');
-      const WF = new Function(fEnt + '\n' + fSet + '\n' + fFech + '\n' + fApag +
+      const WF = new Function(fEnt + '\n' + corpo(W, 'function foraDaFotoW(servidor, rotulo, id) {') + '\n' + fSet + '\n' + fFech + '\n' + fApag +
         '\nreturn { mexeu: mexeuEmSprintFechada, apagou: fechamentoApagado };')();
       /* O FIXTURE PRECISA DO CARIMBO DE FECHAMENTO. `dados.sprints` passou a
          guardar TAMBEM o inicio da sprint, entao "existe entrada" deixou de
@@ -32243,6 +32243,28 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       pf(rec3, { sprints: [{ rotulo: R, em: '2026-12-13' }] });
       ok(rec3.sprints[0].foto === foto, 'a primeira foto de uma sprint fechada sem foto e aceita');
     }
+
+    /* SAIR DE SPRINT FECHADA, SO QUEM ESTA FORA DA FOTO (14/12/2026): a AX-895,
+       negada no fechamento e reativada marcada na S2-12, vai para a sprint atual. */
+    const dS = { feriados: [], sprints: [{ rotulo: R, em: '2026-12-13', foto: { itens: { '1': 'v' } } }], melhorias: [
+      dm('1', 'concluido', { primeira_validacao_em: '2026-12-08' }), dm('9', 'planejado')] };
+    ok(SPF.repassar(dS.melhorias[1], PROX, 'F', '2026-12-14', { dados: dS }).ok && dS.melhorias[1].sprint_po === PROX,
+       'fora da foto, a demanda sai da sprint fechada para a atual');
+    ok(!SPF.repassar(dS.melhorias[0], PROX, 'F', '2026-12-14', { dados: dS }).ok,
+       'na foto, continua presa — o numero apresentado nao muda');
+    ok(!SPF.repassar(dm('8', 'planejado'), PROX, 'F', '2026-12-14', { fechadas: [R] }).ok,
+       'sem a base para ler a foto, presa como antes');
+    const fFora = corpo(W, 'function foraDaFotoW(servidor, rotulo, id) {'), fMex = corpo(W, 'function mexeuEmSprintFechada(recebido, servidor) {');
+    if (fFora && fMex) {
+      const WM = new Function([corpo(W, 'function feriadosSetW(data) {'), corpo(W, 'function segundaDaSemana(') || '', corpo(W, 'function sprintsDoMesW(ano, mes, fer) {'),
+        corpo(W, 'function sprintDaDataW(dia, fer) {'), corpo(W, 'function diaUtilAteW(d, fer) {'), corpo(W, 'function sprintDaEntregaW(m, fer) {'),
+        corpo(W, 'function fechadasNoServidor(servidor) {'), fFora, fMex].join('\n') + '\nreturn mexeuEmSprintFechada;')();
+      const srvS = JSON.parse(JSON.stringify(dS)); srvS.melhorias[1].sprint_po = R;
+      const recS = JSON.parse(JSON.stringify(srvS)); recS.melhorias.forEach((m) => { m.sprint_po = PROX; });
+      const presosS = WM(recS, srvS);
+      ok(presosS.length === 1 && presosS[0].codigo === 'AX-1', 'o Worker deixa sair so quem esta fora da foto', JSON.stringify(presosS));
+    }
+    ok(/!foraDaFotoW\(atual, m\.sprint_po, m\.id\)/.test(WC), 'a API de demanda segue a mesma regra');
   }
 
   Promise.all(pendentes).then(() => {

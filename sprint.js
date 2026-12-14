@@ -2130,6 +2130,21 @@
     return [];
   }
 
+  /* PRESA NA SPRINT FECHADA (14/12/2026). A saída de sprint fechada era proibida
+     sem exceção, para o número apresentado não mudar por subtração. Com a FOTO
+     do fechamento o número não depende mais de quem está marcado lá: a demanda
+     FORA da foto (a AX-895, negada no fechamento e reativada depois ainda
+     marcada na S2-12) pode sair sem mexer em nada. Na foto, ou sprint fechada
+     sem foto, continua presa. Sem `opts.dados` não há foto para ler: presa. */
+  function presaNaFechada(m, opts) {
+    var r = doPO(m);
+    if (!r || fechadasDe(opts).indexOf(r) < 0) return false;
+    var dados = (opts || {}).dados;
+    if (!dados) return true;
+    var f = fotoDe(fechamentoEm(dados), r);
+    return !f || !!f[m.id];
+  }
+
   /* ═══ A ENTREGA DA SPRINT ══════════════════════════════════════════════════
    *
    * "Quando repassar as tasks para sprint a data de entrega deverá ser
@@ -2202,7 +2217,7 @@
       return { ok: false, erro: 'A sprint ' + rotuloCurto(s) + ' está fechada. ' +
                                 'Escolha uma sprint aberta.' };
     }
-    if (fech.indexOf(doPO(m)) >= 0) {
+    if (presaNaFechada(m, opts)) {
       return { ok: false, erro: 'Esta demanda está em ' + rotuloCurto(doPO(m)) +
                                 ', que já foi fechada — ela não sai mais de lá.' };
     }
@@ -2235,7 +2250,7 @@
     if (foraDaSprint(m)) {
       return { ok: false, erro: 'Esta demanda já está fora da sprint.' };
     }
-    if (fechadasDe(opts).indexOf(doPO(m)) >= 0) {
+    if (presaNaFechada(m, opts)) {
       return { ok: false, erro: 'Esta demanda está em ' + rotuloCurto(doPO(m)) +
                                 ', que já foi fechada — ela não sai mais de lá.' };
     }
