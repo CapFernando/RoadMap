@@ -858,6 +858,43 @@
     return !!(f && m && f[m.id]);
   }
 
+  /* ═══ O ACOMPANHAMENTO DA SPRINT FECHADA SEGUE A FOTO (15/12/2026) ═════════
+   *
+   * "No axis, sprint S2-12 hoje está com 94%, ontem havíamos travado em 95%."
+   * O placar estava certo (202/213); a aba Entregas da sprint (axis e admin)
+   * fazia a conta dela: só as demandas ainda marcadas na sprint. As 11 que o
+   * carry levou para a S3-12 sumiram da conta e a aba mostrava 202/202, 100%.
+   *
+   * Na sprint fechada COM foto, as duas telas listam e classificam por aqui —
+   * as mesmas demandas e a mesma situação do placar, então o total e os
+   * entregues são os do fechamento:
+   *   'v'/'a' → entregue ou aguardando (`situacaoNaSprint`);
+   *   'p'     → pausada (= entregue, como no placar);
+   *   'c'/'s' → aberta (não entregue no fechamento; transbordou inclusive);
+   *   'r'     → fora (replanejada sai do total, como no placar).
+   * Negada depois do fechamento continua na conta. Sem foto: null, e a tela
+   * segue a conta dela. */
+  function situacaoNoAcompanhamento(m, rotulo, etapa, feriados, fech) {
+    var r = txt(rotulo), foto = fotoDe(fech, r);
+    if (!foto || !m) return null;
+    var k = foto[m.id];
+    if (!k || k === 'r') return null;
+    if (k === 'p') return 'pausada';
+    if (k === 'c' || k === 's') return 'aberta';
+    return situacaoNaSprint(m, r, txt(etapa), feriados, fech);
+  }
+
+  /** As demandas da sprint fechada com foto, como no placar (inclusive a
+   *  apagada, oculta ou mesclada depois, com dev e trilha da foto); `null` sem
+   *  foto. */
+  function demandasDoAcompanhamento(dados, rotulo, etapaDe, fech) {
+    var f = fech || fechamentoEm(dados);
+    if (!fotoDe(f, rotulo)) return null;
+    return demandasDaSprintPorEntrega(dados, rotulo, '', etapaDe, f).filter(function (m) {
+      return !!situacaoNoAcompanhamento(m, rotulo, etapaDe ? etapaDe(m) : txt(m.status_planejamento), (dados || {}).feriados || [], f);
+    });
+  }
+
   var FOTO_DA_SITUACAO = { entregue: 'v', aguardando: 'a', pausada: 'p', em_curso: 'c' };
 
   /** A FOTO desta sprint, pelo placar de agora: `{ em, total, entregues, pct,
@@ -2520,6 +2557,8 @@
     situacaoNaSprint: situacaoNaSprint, sprintDaEntregaFeita: sprintDaEntregaFeita, concluidaForaDoPrazo: concluidaForaDoPrazo, ondeConta: ondeConta,
     situacaoComPausa: situacaoComPausa,
     demandasDaSprintPorEntrega: demandasDaSprintPorEntrega,
+    situacaoNoAcompanhamento: situacaoNoAcompanhamento,
+    demandasDoAcompanhamento: demandasDoAcompanhamento,
     naArea: naArea,
     saiuPelaArea: saiuPelaArea,
     rankingDaSprint: rankingDaSprint,

@@ -1581,10 +1581,12 @@
      80%. O cartao Entregues soma as fechadas e as em validacao, e o quinto
      cartao (Aguardando aprovacao) saiu. A devolvida para ajuste ja nao esta em
      validacao: volta a ser item em aberto (`situacaoNaSprint`, sprint.js). */
-  function esSituacao(SPm, etapa, r, feriados, fech) {
+  function esSituacao(SPm, etapa, r, feriados, fech, comFoto) {
     var regra = !!(SPm.sprintNoRegimeDeEntrega && SPm.sprintNoRegimeDeEntrega(r, feriados));
     var sit = function (m) {
       var sk = etapa(m);
+      // Sprint fechada com foto: a situacao do placar (sprint.js, situacaoNoAcompanhamento).
+      if (comFoto) return SPm.situacaoNoAcompanhamento(m, r, sk, feriados, fech);
       // Sprint fechada com foto: negada DEPOIS do fechamento segue na conta do fechamento (sprint.js, fotoDe).
       var congelada = !!(SPm.congeladaNoFechamento && SPm.congeladaNoFechamento(m, r, fech));
       if (sk === 'negada' && !congelada) return 'negada';
@@ -1612,9 +1614,12 @@
   /** O resumo da aba. `esteira` ('' = todas) recorta a sprint; `esteiraDe(m)`
    *  diz a esteira de cada demanda. O andamento por esteira e sempre sobre a
    *  sprint inteira, como no admin. */
-  function esResumo(SPm, etapa, vivas, r, hoje, projetos, feriados, esteira, esteiraDe, fech) {
-    var S = esSituacao(SPm, etapa, r, feriados || [], fech), sit = S.sit;
-    var todas = vivas.filter(function (m) {
+  function esResumo(SPm, etapa, vivas, r, hoje, projetos, feriados, esteira, esteiraDe, fech, daFoto) {
+    /* Sprint fechada com foto (15/12/2026): `daFoto` traz as demandas do placar
+       (`SPRINTPO.demandasDoAcompanhamento`) e a conta e a do fechamento — antes
+       a S2-12 dava 202/202 (100%), sem as 11 do carry, contra 202/213 do placar. */
+    var S = esSituacao(SPm, etapa, r, feriados || [], fech, !!daFoto), sit = S.sit;
+    var todas = daFoto || vivas.filter(function (m) {
       if (!S.regra) return SPm.naSprint(m, r);
       var st = sit(m);
       return st === 'negada' ? SPm.naSprint(m, r) : !!st;
@@ -1624,7 +1629,7 @@
       var daqui = todas.filter(function (m) { return deE(m) === e[0]; });
       var l = daqui.filter(function (m) { return sit(m) !== 'negada'; });
       var agu = l.filter(function (m) { return sit(m) === 'aguardando'; }).length;
-      var ent = l.filter(function (m) { return sit(m) === 'entregue'; }).length + agu;
+      var ent = l.filter(function (m) { return sit(m) === 'entregue' || sit(m) === 'pausada'; }).length + agu;
       return { k: e[0], rot: e[1], ico: e[2], n: daqui.length, total: l.length, entregues: ent, aguardando: agu,
                pct: l.length ? Math.round(ent / l.length * 100) : 0 };
     });
@@ -1639,10 +1644,11 @@
     var ehDia = function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')); };
     var diaVenc = function (m) { return [m.entrega, m.entrega_usuario].filter(function (d) { return ehDia(d) && d < hoje; }).sort()[0] || ''; };
     var vencida = function (m) { return aberta(m) && !!diaVenc(m); };
-    var negadas = ms.filter(function (m) { return etapa(m) === 'negada'; }).length;
+    var negadas = ms.filter(function (m) { return sit(m) === 'negada'; }).length;
     var fechadas = ms.filter(function (m) { return sit(m) === 'entregue'; });
     var aguardando = ms.filter(function (m) { return sit(m) === 'aguardando'; });
-    var entregues = fechadas.concat(aguardando);
+    // Pausada = entregue, como no placar (so vem da foto do fechamento).
+    var entregues = fechadas.concat(aguardando, ms.filter(function (m) { return sit(m) === 'pausada'; }));
     var faltaCom = ms.filter(function (m) { return aberta(m) && temDono(m); });
     var faltaSem = ms.filter(function (m) { return aberta(m) && !temDono(m); });
     var validas = ms.length - negadas;
@@ -1673,7 +1679,7 @@
     var lp = x.ms.filter(daPessoa);
     // Em validacao conta como entregue (fdf14e2); o numero dela vem ao lado.
     var agu = lp.filter(function (m) { return x.sit(m) === 'aguardando'; }).length;
-    var ent = lp.filter(function (m) { return x.sit(m) === 'entregue'; }).length + agu;
+    var ent = lp.filter(function (m) { return x.sit(m) === 'entregue' || x.sit(m) === 'pausada'; }).length + agu;
     var neg = lp.filter(function (m) { return x.sit(m) === 'negada'; }).length;
     var falta = lp.filter(x.aberta);
     var val = lp.length - neg;
@@ -1787,8 +1793,10 @@
       return '<option value="' + esc(o.key) + '"' + (o.key === r ? ' selected' : '') + '>' + esc(o.label + (o.key === agora ? ' (atual)' : '') + ' · ' + o.n) + '</option>';
     }).join('');
     var PI = raiz.PIPELINES;
+    var fechEs = SP().fechamentoEm ? SP().fechamentoEm(D) : null;
+    var daFoto = (r && SP().demandasDoAcompanhamento) ? SP().demandasDoAcompanhamento(D, r, H.colunaDe, fechEs) : null;
     var x = esResumo(SP(), H.colunaDe, vivas, r, H.hoje(), D.projetos || [], fer(D), _ent.esteira,
-      function (m) { return esEsteiraDe(PI, D.devs_perfil, m); }, SP().fechamentoEm ? SP().fechamentoEm(D) : null);
+      function (m) { return esEsteiraDe(PI, D.devs_perfil, m); }, fechEs, daFoto);
     var pes = esDaPessoa(x, _ent.pessoa);
     if (!pes) _ent.pessoa = '';
     // O cartao "Aguardando aprovacao" saiu: em validacao ja esta em Entregues (fdf14e2).
