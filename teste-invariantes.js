@@ -26273,7 +26273,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       corpo(ADMIN, 'function opcoesSprintKb() {') + '\n' + corpo(ADMIN, 'function renderEntregasSprint() {') +
       '\nreturn function (s, f, p, e, v) { _esSprint = s; _esFiltro = f; _esPessoa = p || \'\'; _esEsteira = e || \'\'; _esSoVenc = !!v; renderEntregasSprint(); return _esPessoa; };');
     const esApp = new Function([(SPT.match(/^ {2}var ES_ESTEIRAS = .*$/m) || [''])[0], corpo(SPT, 'function esEsteiraDe(PI, perfis, m) {'),
-      corpo(SPT, 'function esSituacao(SPm, etapa, r, feriados, fech) {'), corpo(SPT, 'function esResumo(SPm, etapa, vivas, r, hoje, projetos, feriados, esteira, esteiraDe, fech) {'),
+      corpo(SPT, 'function esSituacao(SPm, etapa, r, feriados, fech, comFoto) {'), corpo(SPT, 'function esResumo(SPm, etapa, vivas, r, hoje, projetos, feriados, esteira, esteiraDe, fech, daFoto) {'),
       corpo(SPT, 'function esDaPessoa(x, nome) {'), corpo(SPT, 'function esGrupos(lista, temas) {'),
       corpo(SPT, 'function esGruposFalta(SPm, lista, x, feriados) {'), corpo(SPT, 'function esEntregaDev(m, hoje) {'),
       corpo(SPT, 'function esEntregaUsuario(m, hoje, aberta) {')].join('\n') + '\nreturn { esEsteiraDe, esResumo, esDaPessoa, esGrupos, esGruposFalta, esEntregaDev, esEntregaUsuario };')();
@@ -26427,7 +26427,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
          JSON.stringify({ s1: [cod(s1.fechadas), cod(s1.aguardando), cod(s1.faltaCom)], s2: [cod(s2.fechadas), cod(s2.aguardando), cod(s2.ms)] }));
     }
     ok(/var ops = spOpcoesSprint\(SP\(\), vivas, H\.hoje\(\), fer\(D\)\)\.filter\(function \(o\) \{ return o\.key && o\.key !== '__fora__'; \}\);/.test(SPT) &&
-       /var x = esResumo\(SP\(\), H\.colunaDe, vivas, r, H\.hoje\(\), D\.projetos \|\| \[\], fer\(D\), _ent\.esteira,\s*function \(m\) \{ return esEsteiraDe\(PI, D\.devs_perfil, m\); \}, SP\(\)\.fechamentoEm \? SP\(\)\.fechamentoEm\(D\) : null\);/.test(SPT) &&
+       /var fechEs = SP\(\)\.fechamentoEm \? SP\(\)\.fechamentoEm\(D\) : null;\s*var daFoto = \(r && SP\(\)\.demandasDoAcompanhamento\) \? SP\(\)\.demandasDoAcompanhamento\(D, r, H\.colunaDe, fechEs\) : null;\s*var x = esResumo\(SP\(\), H\.colunaDe, vivas, r, H\.hoje\(\), D\.projetos \|\| \[\], fer\(D\), _ent\.esteira,\s*function \(m\) \{ return esEsteiraDe\(PI, D\.devs_perfil, m\); \}, fechEs, daFoto\);/.test(SPT) &&
        /var PI = raiz\.PIPELINES;/.test(SPT) && /data-es-esteira="' \+ e\.k \+ '"/.test(SPT) && /_ent\.esteira = _ent\.esteira === evv \? '' : evv;/.test(SPT) &&
        /_ent\.esteira = selEst\.value;/.test(SPT) && /\(modoFalta \? esGruposFalta\(SP\(\), lista, x, fer\(D\)\) : esGrupos\(lista, D\.temas \|\| \[\]\)\)/.test(SPT) &&
        /var modoFalta = _ent\.filtro === 'falta_com';\s*if \(!modoFalta\) _ent\.soVenc = false;/.test(SPT) &&
@@ -32215,6 +32215,28 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const fe = SPF.fechamentoEm(dF);
     ok(Object.keys(fe).join() === R && SPF.congeladaNoFechamento(dF.melhorias[0], R, fe) && !SPF.congeladaNoFechamento(m5, R, fe),
        'fechamentoEm segue { rotulo: dia } nas chaves, com a foto por baixo');
+    /* A ABA ENTREGAS DA SPRINT = O PLACAR NA SPRINT FECHADA (15/12/2026): a S2-12
+       dava 202/202 (100%) no acompanhamento, sem as 11 do carry, contra 202/213
+       do placar. Aqui a 4 transbordou e a 2 foi devolvida para a seguinte. */
+    {
+      const SPTF = fs.readFileSync('axis-tela-sprints.js', 'utf8');
+      const esF = new Function([(SPTF.match(/^ {2}var ES_ESTEIRAS = .*$/m) || [''])[0], corpo(SPTF, 'function esSituacao(SPm, etapa, r, feriados, fech, comFoto) {'),
+        corpo(SPTF, 'function esResumo(SPm, etapa, vivas, r, hoje, projetos, feriados, esteira, esteiraDe, fech, daFoto) {'),
+        corpo(SPTF, 'function esDaPessoa(x, nome) {')].join('\n') + '\nreturn { esResumo, esDaPessoa };')();
+      const daFotoF = SPF.demandasDoAcompanhamento(dF, R, etF, fe);
+      const xF = esF.esResumo(SPF, etF, dF.melhorias, R, '2026-12-15', [], [], '', null, fe, daFotoF);
+      const pF = SPF.placarDaSprint(dF, R, etF);
+      const codF = (l) => l.map((m) => m.codigo).sort().join();
+      ok(!!daFotoF && xF.validas === pF.total && xF.entregues.length === pF.entregues && xF.pctEntregues === pF.pct &&
+         codF(xF.faltaCom) === 'AX-4' && xF.esteiras.filter((e) => e.k === 'dev')[0].pct === pF.pct &&
+         esF.esDaPessoa(xF, 'Ana').pct === pF.pct && SPF.demandasDoAcompanhamento({ melhorias: [], sprints: [] }, R, etF) === null,
+         'a aba Entregas da sprint fechada conta pela foto: o mesmo total e os mesmos entregues do placar, a que transbordou em aberto',
+         JSON.stringify({ aba: [xF.entregues.length, xF.validas, xF.pctEntregues, codF(xF.faltaCom)], placar: [pF.entregues, pF.total, pF.pct] }));
+      ok(/SPRINTPO\.demandasDoAcompanhamento\(state, _esSprint, statusKey, fechEsS\)/.test(ADMIN) &&
+         /if \(daFotoEs\) return SPRINTPO\.situacaoNoAcompanhamento\(m, _esSprint, sk, ferEs, fechEsS\);/.test(ADMIN) &&
+         /const msTodas = daFotoEs \|\|/.test(ADMIN) && /const negadas = ms\.filter\(m => sitEs\(m\) === 'negada'\)\.length;/.test(ADMIN),
+         'o admin usa as mesmas demandas e a mesma situacao na sprint fechada com foto');
+    }
     // Sprint fechada SEM foto (anterior a regra) segue a conta viva.
     delete regF.foto;
     ok(SPF.placarDaSprint(dF, R, etF).entregues !== 3 || SPF.placarDaSprint(dF, R, etF).total !== 4,

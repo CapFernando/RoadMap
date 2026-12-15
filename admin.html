@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="f5cbe67fb4">
+<html lang="pt-BR" data-build="fdeccb94c5">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -1690,7 +1690,7 @@
 <script src="selo-validacao.js?v=b4c09d0a6d"></script>
 <script src="devolucao.js?v=d85c42cb31"></script>
 <script src="entrega-usuario.js?v=1b8aac9457"></script>
-<script src="sprint.js?v=f666b9d436"></script>
+<script src="sprint.js?v=76cd8a46aa"></script>
 <script src="ordem-kanban.js?v=3d0630f407"></script>
 </head>
 <body>
@@ -5358,10 +5358,16 @@ function renderEntregasSprint() {
      ainda esta em aberto sai do faltando e soma nas entregas da sprint — a
      mesma regra do placar (`SPRINTPO.situacaoComPausa`). */
   const pausadaEs = m => !!(window.PAUSA && PAUSA.estaPausada && PAUSA.estaPausada(m));
-  const sitEs = m => { const r = sitEs0(m); return r === 'aberta' && pausadaEs(m) ? 'pausada' : r; };
+  const sitEs = m => { const r = sitEs0(m); return r === 'aberta' && !daFotoEs && pausadaEs(m) ? 'pausada' : r; };
+  /* SPRINT FECHADA COM FOTO (15/12/2026): as demandas e a situacao do placar
+     (`SPRINTPO.demandasDoAcompanhamento` / `situacaoNoAcompanhamento`). Antes a
+     S2-12 dava 202/202 (100%), sem as 11 do carry, contra 202/213 do placar. */
+  const fechEsS = SPRINTPO.fechamentoEm ? SPRINTPO.fechamentoEm(state) : null;
+  const daFotoEs = (_esSprint && SPRINTPO.demandasDoAcompanhamento) ? SPRINTPO.demandasDoAcompanhamento(state, _esSprint, statusKey, fechEsS) : null;
   const sitEs0 = m => {
     const sk = statusKey(m);
-    const fechEs = SPRINTPO.fechamentoEm ? SPRINTPO.fechamentoEm(state) : null;
+    if (daFotoEs) return SPRINTPO.situacaoNoAcompanhamento(m, _esSprint, sk, ferEs, fechEsS);
+    const fechEs = fechEsS;
     // Sprint fechada com foto: negada DEPOIS do fechamento segue na conta do fechamento (sprint.js, fotoDe).
     if (sk === 'negada' && !(SPRINTPO.congeladaNoFechamento && SPRINTPO.congeladaNoFechamento(m, _esSprint, fechEs))) return 'negada';
     if (!regraEs) return sk === 'concluido' ? 'entregue' : 'aberta';
@@ -5370,7 +5376,7 @@ function renderEntregasSprint() {
     if (s === 'em_curso') return 'aberta';
     return s === 'saiu' && SPRINTPO.naSprint(m, _esSprint) ? 'aberta' : null;
   };
-  const msTodas = (state.melhorias || []).filter(m => {
+  const msTodas = daFotoEs || (state.melhorias || []).filter(m => {
     if (ehMesclada(m)) return false;
     if (!regraEs) return SPRINTPO.naSprint(m, _esSprint);
     const st = sitEs(m);
@@ -5407,7 +5413,7 @@ function renderEntregasSprint() {
      ela faz parte. O resumo da sprint e uma linha de texto. */
   const hoje = PRAZO.hojeISO();
   const feitas = ms.filter(m => sitEs(m) === 'entregue').length;
-  const negadas = ms.filter(m => statusKey(m) === 'negada').length;
+  const negadas = ms.filter(m => sitEs(m) === 'negada').length;
   const pts = ms.reduce((t, m) => t + (Number(m.poker_pontos) || 0), 0);
   const ptsFeitos = ms.filter(m => sitEs(m) === 'entregue').reduce((t, m) => t + (Number(m.poker_pontos) || 0), 0);
   const aberta = m => sitEs(m) === 'aberta';
