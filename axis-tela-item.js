@@ -748,18 +748,43 @@
     return out;
   }
 
+  /* A PR DE HOMOLOG NO BLOCO CODIGO (16/12/2026): a que o servidor comprovou no
+     GitHub (`git_prova.homolog_pr`), e nao a que alguem digitou. E ela que
+     libera a Validacao da area. Se tambem foi digitada em "PR", a linha e uma
+     so, com a marca. Sem ela, o card diz que falta — menos em quem nao passa
+     pelo git (Dados/BI e epico), ja tem o codigo na main, ou foi concluido antes
+     de a homolog ser conferida (11/12/2026): ali ninguem procurou a PR. */
+  function comPrHomolog(m, refs) {
+    var pr = m.git_prova || {}, url = String(pr.homolog_pr || '').trim();
+    var limpa = function (u) { return String(u || '').replace(/[\/?#]+$/, '').toLowerCase(); };
+    if (url) {
+      var r = refs.filter(function (x) { return limpa(x.url) === limpa(url); })[0];
+      if (!r) { r = refsGithub({ link_pr: url })[0]; refs = [r].concat(refs); }
+      r.homolog = pr.homolog_em || true;
+      return { refs: refs, falta: false };
+    }
+    var etapa = H.colunaDe(m);
+    var isenta = m.dados_bi === true || m.epico === true || !!m.em_producao || !!pr.main_em || !!pr.homolog_em;
+    return { refs: refs, falta: !isenta && (GIT_COLS.indexOf(etapa) >= 0 ||
+      (etapa === 'concluido' && String(m.concluido_em || '').slice(0, 10) >= '2026-12-11')) };
+  }
+
   function lateral(m, ctx) {
     var h = props(m) + votosSec(m);
     var col = H.colunaDe(m);
 
     // CODIGO: o equivalente real do "PR #1912" do prototipo.
-    var gh = refsGithub(m);
+    var hml = comPrHomolog(m, refsGithub(m));
+    var gh = hml.refs;
     var AC = window.AXIS_ACOES;
     var podeRef = !!AC && permite('referencias', m, {});
-    if (gh.length || m.em_producao || m.versao || podeRef) {
-      h += sec('CÓDIGO', (gh.length || m.em_producao || m.versao ? '' : '<span class="note">Sem issue, PR ou milestone.</span>') + gh.map(function (r) {
+    if (gh.length || hml.falta || m.em_producao || m.versao || podeRef) {
+      h += sec('CÓDIGO', (gh.length || hml.falta || m.em_producao || m.versao ? '' : '<span class="note">Sem issue, PR ou milestone.</span>') +
+        (hml.falta ? '<div class="it-linha" data-hml="falta"><span>PR em homolog</span>' + H.chip('não encontrada', 'bk') + '</div>' : '') + gh.map(function (r) {
         return '<a class="it-linha" href="' + H.esc(r.url) + '" target="_blank" rel="noopener noreferrer" title="' + H.esc(r.url) + '">' +
-          '<span class="ell"><span class="mono">' + H.esc(r.rot) + '</span>' + (r.repo ? ' · ' + H.esc(r.repo) : '') + '</span>' + H.ico('external', 'style="color:var(--tx4)"') + '</a>';
+          '<span class="ell"><span class="mono">' + H.esc(r.rot) + '</span>' + (r.repo ? ' · ' + H.esc(r.repo) : '') + '</span>' +
+          (r.homolog ? H.chip('homolog' + (r.homolog !== true ? ' ' + H.dm(r.homolog) : ''), 'ok') : '') +
+          H.ico('external', 'style="color:var(--tx4)"') + '</a>';
       }).join('') + (m.em_producao || m.versao ? '<div class="it-linha"><span>Produção</span><span>' +
         (m.em_producao ? H.chip('no ar' + (m.producao_em ? ' desde ' + H.dm(m.producao_em) : ''), 'ok') : H.chip('fora do ar', 'bk')) +
         (m.versao ? ' <span class="mono" style="font-size:12px;color:var(--tx3)">' + H.esc(m.versao) + '</span>' : '') + '</span></div>' : ''),

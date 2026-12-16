@@ -3863,7 +3863,8 @@ function concluiRelease(m, ref) {
  *
  * O cron da esteira (15 em 15 minutos, horario comercial) le os PRs MERGEADOS
  * da organizacao nos ultimos dias — UMA busca, e nao uma por demanda — e
- * atualiza a trilha (`git_prova`) de toda demanda aberta que aparece neles. O
+ * atualiza a trilha (`git_prova`) de toda demanda aberta que aparece neles (e
+ * da concluida que ainda nao tem a PR de homolog). O
  * Release que chegou a main conclui ali mesmo. Uma vez por dia (a primeira
  * rodada) a janela e de 14 dias; nas outras, ontem e hoje.
  *
@@ -3973,7 +3974,11 @@ function aplicaSincGit(data, prs, ref) {
   for (const m of (data && data.melhorias) || []) {
     if (!m || m.oculto || m.mesclado_em || isentaTravaGit(m)) continue;
     const e = String(m.status_planejamento || '');
-    if (e === 'concluido' || e === 'negada') continue;
+    if (e === 'negada') continue;
+    /* A CONCLUIDA SEM A PR DE HOMOLOG AINDA E ACOMPANHADA (16/12/2026): quem
+       concluiu por justificativa ("sobe no proximo pacote") ganha a PR no card
+       quando ela for mergeada. So a trilha muda; a etapa nao. */
+    if (e === 'concluido' && m.git_prova && m.git_prova.homolog_em) continue;
     const lista = porCod.get(chaveCodigo(m.codigo));
     if (!lista) continue;
     const antes = JSON.stringify(m.git_prova || null);
@@ -11372,9 +11377,13 @@ async function rotear(request, env, _histFila) {
                               'que foi implementado. No card, use "Registrar entrega" e preencha os dois — é o que a ' +
                               'área e o PM/PO leem para validar.' }, 400, headers);
       }
-      // A ENTREGA SO COM O CODIGO NO GIT (ver TRAVA_GIT_ORG).
-      preservaCamposGit(data, antesDev);
-      const gitDev = recusaTravaGit(await travaGit(env, data, antesDev), headers);
+      /* A ENTREGA SO COM O CODIGO NO GIT (ver TRAVA_GIT_ORG), na lista INTEIRA
+         (16/12/2026): o Kanban livre solta o card das travas de sprint e etapa,
+         mas nao da PR. Conferir `data` aqui deixava passar sem PR o que essas
+         contas moviam (a AX-2302 foi assim), e a API ja cobrava delas. */
+      const todasGit = { melhorias: _todasDev };
+      preservaCamposGit(todasGit, antesDev);
+      const gitDev = recusaTravaGit(await travaGit(env, todasGit, antesDev), headers);
       if (gitDev) return gitDev;
       // Nada entra em Concluido sem custo registrado. A recusa vem ANTES de
       // registraHistorico: gravar historico de uma publicacao que sera recusada
