@@ -31835,6 +31835,14 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       ok(a2.status_planejamento === 'concluido' && a2.release_concluido && rs.concluidas.join() === 'AX-077' && !a3.git_prova && !baseS.melhorias[3].git_prova &&
          rs.atualizadas.sort().join() === 'AX-077,AX-1766',
          'sincronizacao do git: o Release que chegou a main conclui; quem nao aparece nos PRs (e Dados/BI) fica como esta', JSON.stringify(rs));
+      const baseC = { melhorias: [
+        { id: '1', codigo: 'AX-1766', status_planejamento: 'concluido', git_prova: { branch_em: '2026-12-01', branch: 'r:b' } },
+        { id: '2', codigo: 'AX-1766', status_planejamento: 'concluido', git_prova: { homolog_em: '2026-12-01', homolog_pr: 'velha' } },
+        { id: '3', codigo: 'AX-1766', status_planejamento: 'negada' } ] };
+      G.aplicaSincGit(baseC, [hml], '2026-12-11');
+      ok(baseC.melhorias[0].git_prova.homolog_pr === 'https://x/pull/951' && baseC.melhorias[0].status_planejamento === 'concluido' &&
+         baseC.melhorias[1].git_prova.homolog_pr === 'velha' && !baseC.melhorias[2].git_prova,
+         'sincronizacao do git: a concluida sem PR de homolog ganha a PR quando ela e mergeada, sem mudar de etapa', JSON.stringify(baseC));
       const vezes = [];
       pendentes.push((async () => {
         const relGrande = Object.assign({}, rel, { id: 'R1', commits: { pageInfo: { hasNextPage: true, endCursor: 'k1' }, nodes: rel.commits.nodes } });
@@ -31889,8 +31897,23 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(/preservaCamposGit\(data, antesPub\);\s*const gitPub = recusaTravaGit\(await travaGit\(env, data, antesPub\), headers\);\s*if \(gitPub\) return gitPub;/.test(W) &&
        W.indexOf('const gitPub') < W.indexOf("registraHistorico(data, antesPub"),
        'entrega com git: o publish do Admin (PM/PO) confere antes de registrar o historico');
-    ok(/preservaCamposGit\(data, antesDev\);\s*const gitDev = recusaTravaGit\(await travaGit\(env, data, antesDev\), headers\);\s*if \(gitDev\) return gitDev;/.test(W),
-       'entrega com git: o painel do dev confere');
+    ok(/const todasGit = \{ melhorias: _todasDev \};\s*preservaCamposGit\(todasGit, antesDev\);\s*const gitDev = recusaTravaGit\(await travaGit\(env, todasGit, antesDev\), headers\);\s*if \(gitDev\) return gitDev;/.test(W),
+       'entrega com git: o painel do dev confere a lista INTEIRA — o Kanban livre (Sales Ops) nao dispensa a PR');
+    {
+      const IT = fs.readFileSync('axis-tela-item.js', 'utf8');
+      const CP = new Function('H', IT.match(/var GIT_COLS = [^\n]+/)[0] + corpoDeFuncao(IT, 'function refsGithub(m) {') + corpoDeFuncao(IT, 'function comPrHomolog(m, refs) {') +
+        '; return (m) => comPrHomolog(m, refsGithub(m));')({ colunaDe: (m) => m.status_planejamento });
+      const U = 'https://github.com/audaxcapitalsa/com.audax/pull/951', P = { homolog_em: '2026-12-09', homolog_pr: U };
+      const c1 = CP({ status_planejamento: 'validacao_area', git_prova: P, link_issue: 'https://github.com/audaxcapitalsa/com.audax/issues/7' });
+      ok(c1.refs.length === 2 && c1.refs[0].rot === 'PR #951' && c1.refs[0].repo === 'com.audax' && c1.refs[0].homolog === '2026-12-09' && !c1.refs[1].homolog && !c1.falta,
+         'bloco Codigo: mostra a PR de homolog que o servidor comprovou, com numero e repositorio', JSON.stringify(c1));
+      const c2 = CP({ status_planejamento: 'validacao', git_prova: P, link_pr: U + '/ https://github.com/audaxcapitalsa/com.audax/pull/900' });
+      ok(c2.refs.length === 2 && c2.refs[0].homolog && !c2.refs[1].homolog, 'bloco Codigo: a PR digitada que e a de homolog nao aparece duas vezes', JSON.stringify(c2));
+      const falta = (m) => CP(Object.assign({ status_planejamento: 'em_andamento' }, m)).falta;
+      ok(falta({}) && falta({ status_planejamento: 'concluido', concluido_em: '2026-12-15' }) && !falta({ status_planejamento: 'concluido', concluido_em: '2026-11-30' }) && !falta({ status_planejamento: 'backlog' }) &&
+         !falta({ dados_bi: true }) && !falta({ epico: true }) && !falta({ em_producao: true }) && !falta({ git_prova: { main_em: 'x' } }),
+         'bloco Codigo: sem a PR de homolog diz que falta, menos antes do andamento, em Dados/BI, epico e codigo ja na main');
+    }
     ok(/normalizaEstados\(atual\);\s*(\/\/[^\n]*\n\s*)*const gitApi = recusaTravaGit\(await travaGit\(env, atual, base\), headers\);\s*if \(gitApi\) return gitApi;\s*registraHistorico\(atual, base, eu \|\| ident\.papel, 'api'\);/.test(W),
        'entrega com git: a API (demanda-atualizar e demanda-entregar) confere antes de gravar');
     const chamadas = (WC.match(/^\s+promoveAreaVencida\((\w+)\);/gm) || []).length;
