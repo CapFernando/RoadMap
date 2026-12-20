@@ -480,6 +480,35 @@
     return vistas.map(function (v) { return v.t; }).join(' → ') + (ult ? '. Último motivo: ' + ult : '');
   }
 
+  /** A TAG DO PULO EM TEXTO PURO, para toda tela que desenha card (admin, dev
+   *  e o app Axis). `null` quando a demanda não rolou. Uma regra só: o Axis
+   *  tinha o próprio chip de sprint e continuou mostrando só "S4-12" depois
+   *  que o admin e o dev ganharam a tag (visto no quadro em 20/12/2026).
+   *    { veio, imediato, puladas, repasses, origem, de, atual,
+   *      texto: 'veio da S3-12 · pulou 2 sprints', titulo: '…trilha…' } */
+  function tagPulo(m, feriados) {
+    var s = doPO(m), n = pulos(m);
+    if (!s || !n) return null;
+    var fer = feriados || feriadosDaTela();
+    var pul = sprintsPuladas(m, fer);
+    var orig = sprintDeOrigem(m), de = sprintDeOnde(m);
+    var veio = veioDaPassada(m, null, fer);
+    var imediato = !!de && de === sprintAnterior(s, fer);
+    var txtPul = 'pulou ' + pul + (pul === 1 ? ' sprint' : ' sprints');
+    var deOnde = imediato
+      ? 'veio da ' + rotuloCurto(de) + (orig && orig !== de ? ' (desde ' + rotuloCurto(orig) + ')' : '')
+      : 'desde ' + rotuloCurto(orig);
+    return {
+      veio: veio, imediato: imediato, puladas: pul, repasses: n,
+      origem: orig, de: de, atual: s, deOnde: deOnde, pulou: txtPul,
+      texto: deOnde + ' · ' + txtPul,
+      titulo: 'Sprint ' + s + ' — ENTROU ATRASADA: compromisso original na ' + orig +
+        ', ' + txtPul + ' (' + n + (n === 1 ? ' repasse' : ' repasses') + ')' +
+        (veio ? '. Transbordou da sprint passada (' + de + ') para a atual' : '') +
+        '. Trilha: ' + trilhaTexto(m) + '.'
+    };
+  }
+
   function esc(t) {
     return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
@@ -573,22 +602,11 @@
        O transbordo da sprint passada para a de hoje ganha `sp-veio`, que as
        telas acendem mais forte: é o que precisa de atenção nesta semana.
        No `title`, a trilha inteira com data, quem repassou e o último motivo. */
-    var fer = feriadosDaTela();
-    var pul = sprintsPuladas(m, fer);
-    var orig = sprintDeOrigem(m), de = sprintDeOnde(m);
-    var veio = veioDaPassada(m, null, fer);
-    var imediato = !!de && de === sprintAnterior(s, fer);
-    var txtPul = 'pulou ' + pul + (pul === 1 ? ' sprint' : ' sprints');
-    var corpo = imediato
-      ? 'veio da ' + esc(rotuloCurto(de)) + (orig && orig !== de ? ' (desde ' + esc(rotuloCurto(orig)) + ')' : '')
-      : 'desde ' + esc(rotuloCurto(orig));
-    return '<span class="' + cls + ' sp-atrasada sp-cor' + (veio ? ' sp-veio' : '') + '" style="' + estiloSprint(m) +
-           '" title="' + esc('Sprint ' + s + ' — ENTROU ATRASADA: compromisso original na ' + orig +
-             ', ' + txtPul + ' (' + n + (n === 1 ? ' repasse' : ' repasses') + ')' +
-             (veio ? '. Transbordou da sprint passada (' + de + ') para a atual' : '') +
-             '. Trilha: ' + trilhaTexto(m) + '.') +
-           '"><i class="axi axi-refresh"></i> ' + (veio ? '↪ ' : '') + esc(curto) + ' · ' + corpo +
-           ' · <b>' + txtPul + '</b></span>';
+    var tg = tagPulo(m);
+    return '<span class="' + cls + ' sp-atrasada sp-cor' + (tg.veio ? ' sp-veio' : '') + '" style="' + estiloSprint(m) +
+           '" title="' + esc(tg.titulo) +
+           '"><i class="axi axi-refresh"></i> ' + (tg.veio ? '↪ ' : '') + esc(curto) + ' · ' + esc(tg.deOnde) +
+           ' · <b>' + esc(tg.pulou) + '</b></span>';
   }
 
   /* ═══ A TRAVA DE ALOCAÇÃO — começar exige estar na sprint ═════════════════
@@ -2619,6 +2637,7 @@
     sprintsPuladas: sprintsPuladas,
     sprintDeOnde: sprintDeOnde,
     veioDaPassada: veioDaPassada,
+    tagPulo: tagPulo,
     badge: badge,
     MIN_MOTIVO_CARRY: MIN_MOTIVO_CARRY,
     registros: registros,
