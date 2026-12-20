@@ -704,7 +704,12 @@
     }
     var sp = window.SPRINTPO ? SPRINTPO.doPO(m) : '';
     if (!somaEp) row('Sprint', (sp ? '<span title="' + H.esc(sp) + '">' + H.esc(SPRINTPO.rotuloCurto(sp)) + '</span>' +
-      (SPRINTPO.entrouAtrasada(m) ? ' <span class="dim">· veio de ' + H.esc(SPRINTPO.rotuloCurto(SPRINTPO.sprintDeOrigem(m) || '')) + '</span>' : '')
+      /* A TAG DO PULO (`SPRINTPO.tagPulo`, 20/12/2026): de onde veio e quantas
+         sprints pulou, em vermelho, com a trilha no title. */
+      (function () {
+        var tg = SPRINTPO.tagPulo ? SPRINTPO.tagPulo(m, (AX.APP.D || {}).feriados || []) : null;
+        return tg ? ' ' + H.chip(H.ico('refresh') + ' ' + (tg.veio ? '↪ ' : '') + H.esc(tg.deOnde) + ' · <b>' + H.esc(tg.pulou) + '</b>', 'dg', tg.titulo) : '';
+      })()
       : '<span class="dim">fora de sprint</span>') +
       // O dono da sprint repassa, move ou tira daqui (`sprintEscolher`, admin.html), como no chip do card.
       (AC && AC.GESTOS && AC.GESTOS.sprint && H.donoDaSprint && H.donoDaSprint() ? ' ' + AC.botao('sprint', m, sp ? 'Trocar' : 'Repassar', 'btns it-pbt',

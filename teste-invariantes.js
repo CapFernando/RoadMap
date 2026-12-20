@@ -30298,7 +30298,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     // ── 4. A sprint pelo chip do card e do Item ──────────────────────────
     const so = corpo(ADMIN, 'function sprintOpcoes(atual) {'), se = corpo(ADMIN, 'async function sprintEscolher(ev, id) {');
     ok(!!so && !!se && typeof AC.sprintOpcoes === 'function' && typeof AC.REGRAS.sprint === 'function' &&
-       /AC\.botao\('sprint', m, sp \? SPRINTPO\.rotuloCurto\(sp\) : 'Sprint…', 'qd-spb'/.test(QDT) && /AC\.botao\('sprint', m, sp \? 'Trocar' : 'Repassar', 'btns it-pbt'/.test(ITT) &&
+       /AC\.botao\('sprint', m, spRot, 'qd-spb' \+ spCls/.test(QDT) && /var spRot = sp \? SPRINTPO\.rotuloCurto\(sp\)[^\n]*: 'Sprint…';/.test(QDT) && /AC\.botao\('sprint', m, sp \? 'Trocar' : 'Repassar', 'btns it-pbt'/.test(ITT) &&
        /GESTOS\.sprint = async function \(m\) \{/.test(ACJ) && /return aplicar\('sprint', m, \{ sprint: v\.sprint \}\);/.test(ACJ),
        'O gesto "Sprint…" existe no chip do Kanban do admin (sprintEscolher) e no card e no Item do app (o gesto `sprint` de axis-acoes.js)');
     if (so && se) {

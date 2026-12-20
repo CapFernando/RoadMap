@@ -282,6 +282,13 @@
       '.axa .qd-card.meu.comsp{box-shadow:inset 3px 0 0 var(--ac),inset 7px 0 0 var(--sp-cor)}',
       '.axa .qd-spb{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 5px;border-radius:7px;border:1px dashed var(--sp-cor,var(--bd4));background:transparent;color:var(--tx2);font:inherit;font-family:var(--font-mono);font-size:10.5px;cursor:pointer;white-space:nowrap}',
       '.axa .qd-spb:hover{border-style:solid;color:var(--tx)}',
+      // Pulou de sprint: vermelho; transbordou da passada para a atual, cheio.
+      '.axa .qd-spb.atr,.axa .qd-mini.atr{border:1px solid var(--dg-t);color:var(--dg-t);font-weight:700}',
+      '.axa .qd-mini.atr{padding:1px 5px;border-radius:7px}',
+      '.axa .qd-spb.veio,.axa .qd-mini.veio{background:#B42318;border-color:#F97066;color:#fff}',
+      '.axa .chip.c-pulo{font-weight:700;border:1px solid rgba(var(--dg-rgb),.55)}',
+      '.axa .chip.c-pulo.veio{background:#B42318;border-color:#F97066;color:#fff}',
+      '.axa .chip.c-pulo b{font-weight:800}',
       '.axa .qd-proj{cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}',
       '.axa .qd-proj:hover{color:var(--tx)}',
       // Os vinculos (`renderDepSection`, dev.html): a principal, as filhas, a soma, a trava e o "+ Vincular".
@@ -564,6 +571,14 @@
   }
 
   /* `prazo.js` le os feriados como texto ISO; a base guarda `{ data, nome }`. */
+  /** A TAG DO PULO (`SPRINTPO.tagPulo`, a mesma do admin e do dev): de onde a
+   *  demanda veio e quantas sprints pulou. `null` se nao rolou ou e epico. */
+  function puloDe(m) {
+    if (!window.SPRINTPO || !SPRINTPO.tagPulo) return null;
+    if (window.VINCULO && VINCULO.ehEpico && VINCULO.ehEpico(m)) return null;
+    return SPRINTPO.tagPulo(m, (AX.APP.D || {}).feriados || []);
+  }
+
   function feriadosISO() {
     return ((AX.APP.D || {}).feriados || []).map(function (f) { return f && typeof f === 'object' ? f.data : f; });
   }
@@ -660,6 +675,16 @@
       if (d === 0) c.push(H.chip('vence hoje', 'dg'));
       else if (d === 1) c.push(H.chip('vence amanhã', 'wn'));
     }
+    /* PULOU DE SPRINT (20/12/2026): "perceba q ainda nao esta claro". O chip
+       da sprint no rodape so dizia "S4-12"; agora o card diz, no corpo e em
+       vermelho, de onde veio e quantas sprints pulou. O transbordo da sprint
+       passada para a atual leva a seta e o fundo cheio (`c-pulo veio`). */
+    /* Chamada aqui dentro, e nao por `puloDe`: o teste extrai `chipsDoCard`
+       sozinha (as invariantes do Quadro x admin). */
+    var tg = window.SPRINTPO && SPRINTPO.tagPulo && !(window.VINCULO && VINCULO.ehEpico && VINCULO.ehEpico(m))
+      ? SPRINTPO.tagPulo(m, (AX.APP.D || {}).feriados || []) : null;
+    if (tg) c.unshift('<span class="chip c-dg c-pulo' + (tg.veio ? ' veio' : '') + '" title="' + H.esc(tg.titulo) + '">' +
+      H.ico('refresh') + ' ' + (tg.veio ? '↪ ' : '') + H.esc(tg.deOnde) + ' · <b>' + H.esc(tg.pulou) + '</b></span>');
     if (sit === 'pausada') {
       var dp = window.PRAZO ? PRAZO.diasPausados(m, hoje) : 0;
       c.push(H.chipPausa(m, 'pausada' + (dp ? ' · ' + dp + 'd' : '')));
@@ -784,9 +809,14 @@
        chip e o botao "Sprint…" (repassar, mover ou tirar); para os outros, so
        o rotulo. */
     var dono = !!(AC && AC.GESTOS && AC.GESTOS.sprint && H.donoDaSprint && H.donoDaSprint());
+    /* Com pulo, o chip da sprint tambem fica vermelho e leva a contagem:
+       "S4-12 · pulou 2" (a origem esta no chip do corpo e no title). */
+    var tgSp = sp ? puloDe(m) : null;
+    var spRot = sp ? SPRINTPO.rotuloCurto(sp) + (tgSp ? ' · pulou ' + tgSp.puladas : '') : 'Sprint…';
+    var spCls = tgSp ? ' atr' + (tgSp.veio ? ' veio' : '') : '';
     var spCel = epico ? '' : dono
-      ? AC.botao('sprint', m, sp ? SPRINTPO.rotuloCurto(sp) : 'Sprint…', 'qd-spb', { titulo: sp ? 'Sprint ' + sp + ' — clique para mover para outra sprint ou tirar da sprint' : 'Fora da sprint — clique para repassar para uma sprint' })
-      : sp ? '<span class="qd-mini mono" title="' + attr(sp) + '">' + H.esc(SPRINTPO.rotuloCurto(sp)) + '</span>' : '';
+      ? AC.botao('sprint', m, spRot, 'qd-spb' + spCls, { titulo: sp ? (tgSp ? tgSp.titulo + ' ' : 'Sprint ' + sp + ' — ') + 'Clique para mover para outra sprint ou tirar da sprint.' : 'Fora da sprint — clique para repassar para uma sprint' })
+      : sp ? '<span class="qd-mini mono' + spCls + '" title="' + attr(tgSp ? tgSp.titulo : sp) + '">' + H.esc(spRot) + '</span>' : '';
     var lista = (AX.APP.D || {}).melhorias || [];
     var vincular = AC && AC.permite && AC.GESTOS && AC.GESTOS.vincular && AC.permite('vincular', m, {})
       ? AC.botao('vincular', m, 'Vincular demanda', 'btns qd-vinc', { ico: 'plus', titulo: 'Pendura neste card uma parte (vinculada) ou uma dependência' }) : '';

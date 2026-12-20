@@ -653,7 +653,10 @@
       : H.chip('Ainda não subiu para produção' + (m.versao ? ' · prevista ' + H.esc(m.versao) : ''), 'bk'));
     if (m.horas_realizadas) chips.push(H.chip(H.esc(String(m.horas_realizadas)) + ' h registradas', 'bk'));
     var sp = sprintDe(m);
-    if (sp) chips.push(H.chip('Sprint ' + H.esc(W.SPRINTPO ? W.SPRINTPO.rotuloCurto(sp) : sp), 'bk'));
+    var tgB = sp && W.SPRINTPO && W.SPRINTPO.tagPulo ? W.SPRINTPO.tagPulo(m, ((W.AX && W.AX.APP && W.AX.APP.D) || {}).feriados || []) : null;
+    if (sp) chips.push(tgB
+      ? H.chip(H.ico('refresh') + ' Sprint ' + H.esc(W.SPRINTPO.rotuloCurto(sp)) + ' · ' + H.esc(tgB.deOnde) + ' · <b>' + H.esc(tgB.pulou) + '</b>', 'dg', tgB.titulo)
+      : H.chip('Sprint ' + H.esc(W.SPRINTPO ? W.SPRINTPO.rotuloCurto(sp) : sp), 'bk'));
     (m.anexos || []).slice(0, 3).forEach(function (a) { chips.push(H.chip(H.ico('clip') + ' ' + H.esc(a.nome || 'arquivo'), 'bk')); });
     if ((m.anexos || []).length > 3) chips.push(H.chip('+' + ((m.anexos || []).length - 3) + ' anexos', 'bk'));
     if (m.spike) chips.push(H.chip(H.ico('search') + ' Spike: as aprovações ficam na seção Entrega do Item', 'pu'));
