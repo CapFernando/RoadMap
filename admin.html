@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="fdeccb94c5">
+<html lang="pt-BR" data-build="ea4c64bf02">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -518,6 +518,13 @@
       border:1px dashed var(--border,#2E2E2B); }
     .kb-sprint.sp-atrasada { color:var(--red-tx,#F9A0A0);
       background:var(--red-bg,#5C0A0A); border-color:#B5484D; }
+    /* TRANSBORDOU DA SPRINT PASSADA PARA A ATUAL (20/12/2026): o mesmo
+       vermelho, mais aceso — borda dupla e fundo cheio —, para o PM/PO achar
+       de relance o que rolou nesta virada. O texto do chip diz de onde veio e
+       quantas sprints pulou (`SPRINTPO.badge`). */
+    .kb-sprint.sp-atrasada.sp-veio { color:#fff; background:#B42318;
+      border:1px solid #F97066; box-shadow:0 0 0 1px #B42318; }
+    .kb-sprint.sp-atrasada b, .kcard-sprint.sp-atrasada b { font-weight:800; }
     /* ═══ O DIÁLOGO DO REPASSE EM LOTE ═════════════════════════════════════
        Mais largo que os outros diálogos porque cada linha carrega cinco coisas
        (código, título, prioridade, dev, sprint atual) — e é a sprint atual que
@@ -1690,7 +1697,7 @@
 <script src="selo-validacao.js?v=b4c09d0a6d"></script>
 <script src="devolucao.js?v=d85c42cb31"></script>
 <script src="entrega-usuario.js?v=1b8aac9457"></script>
-<script src="sprint.js?v=76cd8a46aa"></script>
+<script src="sprint.js?v=278e39a65f"></script>
 <script src="ordem-kanban.js?v=3d0630f407"></script>
 </head>
 <body>

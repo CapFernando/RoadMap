@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="6ad12dbeb1">
+<html lang="pt-BR" data-build="60562b7287">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -566,6 +566,11 @@
        PM/PO, para o dev e ele não lerem o mesmo card de jeitos diferentes. */
     .kcard-sprint.sp-atrasada { color:var(--red-tx,#F9A0A0);
       background:var(--red-bg,#5C0A0A); border-color:#B5484D; }
+    /* TRANSBORDOU DA SPRINT PASSADA PARA A ATUAL (20/12/2026): mesmo desenho
+       do quadro do PM/PO, para os dois lerem o card igual. */
+    .kcard-sprint.sp-atrasada.sp-veio { color:#fff; background:#B42318;
+      border:1px solid #F97066; box-shadow:0 0 0 1px #B42318; }
+    .kcard-sprint.sp-atrasada b { font-weight:800; }
     /* SEM DONO, EM CIANO: não é um estado da sprint (verde/vermelho/apagado),
        é um convite. Cor própria para não ser lido como mais um grau do mesmo. */
     .kcard-pool { font-size:10px; font-weight:700; color:var(--cyan-tx,#8AD5F0);
@@ -758,7 +763,7 @@
      pelo vencimento a partir de novembro. Sem o modulo, o quadro do dev
      desempataria por uma data e os do PM/PO por outra. -->
 <script src="entrega-usuario.js?v=1b8aac9457"></script>
-<script src="sprint.js?v=76cd8a46aa"></script>
+<script src="sprint.js?v=278e39a65f"></script>
 <!-- A frente de cada um (`pipelines.js`): a vitrine e o backlog sem dono da
      sprint aparecem só para o time da mesma frente — ver `doMeuTime`. -->
 <script src="requisitos.js?v=cac792c192"></script>
