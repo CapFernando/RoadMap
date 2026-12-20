@@ -412,6 +412,74 @@
     return h.length ? txt(h[0].sprint) : '';
   }
 
+  /** OS FERIADOS DA TELA, para o chip achar a sprint de hoje e a anterior.
+   *  admin e dev guardam em `state.feriados` (um `let` de topo, visível aqui na
+   *  hora da chamada). Fora delas (teste, node), sem feriado: o rótulo da
+   *  sprint só muda com feriado em segunda-feira, e o chip segue válido. */
+  function feriadosDaTela() {
+    try {
+      /* global state */
+      return (typeof state !== 'undefined' && state && Array.isArray(state.feriados)) ? state.feriados : [];
+    } catch (e) { return []; }
+  }
+
+  /** QUANTAS SPRINTS A DEMANDA PULOU desde o compromisso original (20/12/2026):
+   *  "Traga TAG mais clara e com a quantidade de sprints que foram puladas".
+   *
+   *  CONTA NO CALENDÁRIO, da sprint de origem até a atual, e não só os
+   *  repasses: uma demanda repassada direto da S1 para a S3 pulou DUAS sprints
+   *  com um repasse só, e "pulou 1" esconderia a S2 que passou sem ela.
+   *  Se a origem não for achada andando para trás (rótulo torto, ou demanda
+   *  trazida para uma sprint ANTERIOR), fica a contagem de repasses. */
+  function sprintsPuladas(m, feriados) {
+    var n = pulos(m);
+    if (!n) return 0;
+    var atual = doPO(m), orig = sprintDeOrigem(m);
+    if (!rotuloValido(atual) || !rotuloValido(orig) || orig === atual) return n;
+    var fer = feriados || feriadosDaTela();
+    var r = atual, k = 0;
+    while (k < 60 && r && r !== orig) { r = sprintAnterior(r, fer); k++; }
+    return r === orig ? k : n;
+  }
+
+  /** DE ONDE ELA VEIO NO ÚLTIMO PULO: a sprint de antes da atual na trilha. */
+  function sprintDeOnde(m) {
+    var atual = doPO(m), e = entradas(m);
+    for (var i = e.length - 1; i >= 0; i--) {
+      var s = txt(e[i].sprint);
+      if (s && s !== atual) return s;
+    }
+    return '';
+  }
+
+  /** VEIO DA SPRINT PASSADA PARA A ATUAL: está na sprint de hoje e o último
+   *  pulo saiu da sprint imediatamente anterior. É o transbordo que o PM/PO e
+   *  o dev precisam ver primeiro na semana. */
+  function veioDaPassada(m, hoje, feriados) {
+    var atual = doPO(m);
+    if (!rotuloValido(atual) || !pulos(m)) return false;
+    var fer = feriados || feriadosDaTela();
+    if (atual !== sprintCorrente(hoje, fer)) return false;
+    var de = sprintDeOnde(m);
+    return !!de && de === sprintAnterior(atual, fer);
+  }
+
+  /** A TRILHA DO CARD, para o `title`: "S1-12 (01/12, Fulano) → S2-12 → …". */
+  function trilhaTexto(m) {
+    var vistas = [];
+    entradas(m).forEach(function (e) {
+      var s = txt(e.sprint);
+      if (vistas.length && vistas[vistas.length - 1].s === s) return;
+      var dia = iso(e.em);
+      vistas.push({ s: s, t: rotuloCurto(s) + (dia ? ' (' + dia.slice(8, 10) + '/' + dia.slice(5, 7) +
+        (txt(e.por) ? ', ' + txt(e.por) : '') + ')' : ''), motivo: txt(e.motivo) });
+    });
+    var ult = '';
+    for (var i = vistas.length - 1; i > 0; i--) if (vistas[i].motivo) { ult = vistas[i].motivo; break; }
+    ult = ult.replace(/[.\s]+$/, '');
+    return vistas.map(function (v) { return v.t; }).join(' → ') + (ult ? '. Último motivo: ' + ult : '');
+  }
+
   function esc(t) {
     return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
@@ -497,10 +565,30 @@
              (txt((m || {}).sprint_po_por) ? ', repassada por ' + esc(m.sprint_po_por) : '') +
              '."><i class="axi axi-refresh"></i> ' + esc(curto) + '</span>';
     }
-    return '<span class="' + cls + ' sp-atrasada sp-cor" style="' + estiloSprint(m) + '" title="Sprint ' + esc(s) +
-           ' — ENTROU ATRASADA: veio de ' + esc(sprintDeOrigem(m)) + ' e já rolou ' +
-           n + (n === 1 ? ' sprint' : ' sprints') + '."><i class="axi axi-refresh"></i> ' + esc(curto) +
-           ' · atrasada ' + n + '×</span>';
+    /* A TAG DO PULO (20/12/2026): "deixe mais claro o que pulou de uma sprint
+       p/ outra no card, principalmente da passada para atual". O chip passa a
+       dizer, sem passar o mouse, DE ONDE veio e QUANTAS sprints pulou:
+         ↪ S3-12 · veio da S2-12 · pulou 1 sprint   (transbordo da passada)
+         ⟳ S3-12 · desde S1-12 · pulou 2 sprints     (rolou de mais longe)
+       O transbordo da sprint passada para a de hoje ganha `sp-veio`, que as
+       telas acendem mais forte: é o que precisa de atenção nesta semana.
+       No `title`, a trilha inteira com data, quem repassou e o último motivo. */
+    var fer = feriadosDaTela();
+    var pul = sprintsPuladas(m, fer);
+    var orig = sprintDeOrigem(m), de = sprintDeOnde(m);
+    var veio = veioDaPassada(m, null, fer);
+    var imediato = !!de && de === sprintAnterior(s, fer);
+    var txtPul = 'pulou ' + pul + (pul === 1 ? ' sprint' : ' sprints');
+    var corpo = imediato
+      ? 'veio da ' + esc(rotuloCurto(de)) + (orig && orig !== de ? ' (desde ' + esc(rotuloCurto(orig)) + ')' : '')
+      : 'desde ' + esc(rotuloCurto(orig));
+    return '<span class="' + cls + ' sp-atrasada sp-cor' + (veio ? ' sp-veio' : '') + '" style="' + estiloSprint(m) +
+           '" title="' + esc('Sprint ' + s + ' — ENTROU ATRASADA: compromisso original na ' + orig +
+             ', ' + txtPul + ' (' + n + (n === 1 ? ' repasse' : ' repasses') + ')' +
+             (veio ? '. Transbordou da sprint passada (' + de + ') para a atual' : '') +
+             '. Trilha: ' + trilhaTexto(m) + '.') +
+           '"><i class="axi axi-refresh"></i> ' + (veio ? '↪ ' : '') + esc(curto) + ' · ' + corpo +
+           ' · <b>' + txtPul + '</b></span>';
   }
 
   /* ═══ A TRAVA DE ALOCAÇÃO — começar exige estar na sprint ═════════════════
@@ -2528,6 +2616,9 @@
     pulos: pulos,
     entrouAtrasada: entrouAtrasada,
     sprintDeOrigem: sprintDeOrigem,
+    sprintsPuladas: sprintsPuladas,
+    sprintDeOnde: sprintDeOnde,
+    veioDaPassada: veioDaPassada,
     badge: badge,
     MIN_MOTIVO_CARRY: MIN_MOTIVO_CARRY,
     registros: registros,
