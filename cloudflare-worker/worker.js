@@ -3420,6 +3420,107 @@ function travaMovimentosQa(recebido, servidor, ident, papelConta, quem) {
   }
   return recusas;
 }
+/* ═══ QUEM TESTA O CARD (EP-035, AX-2652) ═════════════════════════════════
+ *
+ * "Todo card que chega ao QA ja chega com a pessoa que vai testar." O campo
+ * `qa` do card e como o `dev`: o nome da pessoa nas demandas.
+ *
+ * AUTOMATICO NA ENTRADA DAS ETAPAS DO QA (Analise QA, Validacao da area de card
+ * da esteira e Teste de Release): com um QA ativo, ele; com mais de um, o de
+ * menor fila; nunca o dev do card. Roda em toda gravacao, junto da promocao da
+ * area (`esteiraQaAtribui`), entao pega tambem o que o sistema moveu sozinho
+ * (a main comprovada que leva a Release ao Teste de Release).
+ *
+ * TROCA A MAO so pelo PM/PO (admin) ou por um QA, para outro QA ativo que nao
+ * seja o dev do card; o resto volta ao valor do servidor. Toda troca vai para a
+ * trilha. O QA recebe aviso pela mensageria da V2 (`qa_atribuido`). */
+const QA_ETAPAS_DO_QA = ['analise_qa', 'validacao_area', 'teste_release'];
+
+async function contasQaAtivas(env) {
+  if (!ESTEIRA_QA_LIGADA || !env || !env.POKER_DB) return [];
+  try {
+    const r = await env.POKER_DB.prepare(
+      `SELECT login, nome, nome_demandas, v2_id FROM usuario
+        WHERE qa = 1 AND ativo = 1 AND COALESCE(pendente, 0) = 0 ORDER BY nome`).all();
+    return r.results || [];
+  } catch (_) { return []; }
+}
+/** O nome com que o QA aparece no card: o primeiro declarado, ou o da conta. */
+function nomeQaDaConta(c) {
+  const d = String((c && c.nome_demandas) || '').split(/[\/,;]/).map(x => x.trim()).filter(Boolean)[0];
+  return d || String((c && c.nome) || '').trim();
+}
+function ehDevPeloNome(m, nome) {
+  const n = normaNomeQa(nome);
+  return !!n && String((m && m.dev) || '').split(/[\/,;]/).map(x => normaNomeQa(x)).filter(Boolean).includes(n);
+}
+function qaNaEtapaDoQa(m) {
+  const e = String((m && m.status_planejamento) || '');
+  return QA_ETAPAS_DO_QA.includes(e) && (e !== 'validacao_area' || !!m.esteira_qa_em);
+}
+/** A fila de cada QA: cards dele nas etapas do QA. */
+function filaDoQa(data, nome) {
+  const n = normaNomeQa(nome);
+  return ((data && data.melhorias) || []).filter(m => m && !m.oculto && !m.mesclado_em && qaNaEtapaDoQa(m) &&
+    normaNomeQa(m.qa) === n).length;
+}
+/** Quem testa: o QA ativo de menor fila que nao e o dev do card (empate: nome). */
+function escolheQa(data, m, contas) {
+  const nomes = (contas || []).map(nomeQaDaConta).filter(Boolean).filter(n => !ehDevPeloNome(m, n));
+  if (!nomes.length) return '';
+  return nomes.map(n => ({ n, f: filaDoQa(data, n) }))
+    .sort((a, b) => a.f - b.f || a.n.localeCompare(b.n))[0].n;
+}
+function trilhaQa(m, item) {
+  m.qa_trilha = (Array.isArray(m.qa_trilha) ? m.qa_trilha : []).concat([item]).slice(-60);
+}
+function avisaQa(fila, m, nome) {
+  if (fila && nome) (fila.avisos = fila.avisos || []).push({ tipo: 'qa_atribuido', id: m.id, codigo: m.codigo || '', quem: nome });
+}
+/** A TROCA A MAO, numa gravacao inteira. Devolve os codigos revertidos. */
+function travaQaManual(recebido, servidor, ident, papelConta, quem, contas, fila) {
+  const revertidos = [];
+  if (!ESTEIRA_QA_LIGADA || !recebido || !Array.isArray(recebido.melhorias)) return revertidos;
+  const antes = new Map();
+  for (const v of (servidor && servidor.melhorias) || []) if (v && v.id) antes.set(v.id, v);
+  const podeTrocar = papelConta === 'admin' || !!(ident && ident.usuario && ident.usuario.qa);
+  const validos = new Set((contas || []).map(c => normaNomeQa(nomeQaDaConta(c))));
+  for (const m of recebido.melhorias) {
+    const velha = m && antes.get(m.id);
+    if (!velha) { if (m) delete m.qa; continue; }   // cadastro novo nasce sem QA
+    const era = String(velha.qa || '');
+    const vem = m.qa === undefined ? era : String(m.qa || '').trim();
+    if (vem === era) { if (era) m.qa = era; else delete m.qa; continue; }
+    const ok = podeTrocar && (!vem || (validos.has(normaNomeQa(vem)) && !ehDevPeloNome(m, vem)));
+    if (!ok) { if (era) m.qa = era; else delete m.qa; revertidos.push(m.codigo || m.id); continue; }
+    if (vem) m.qa = vem; else delete m.qa;
+    trilhaQa(m, { tipo: 'qa', de: era, para: vem, por: String(quem || '').slice(0, 120), em: new Date().toISOString(), motivo: '' });
+    if (vem && qaNaEtapaDoQa(m)) avisaQa(fila, m, vem);
+  }
+  return revertidos;
+}
+/** O AUTOMATICO: card nas etapas do QA sem QA (ou com o proprio dev) ganha um. */
+function atribuiQaAuto(data, contas, fila) {
+  const feitos = [];
+  if (!ESTEIRA_QA_LIGADA || !data || !Array.isArray(data.melhorias) || !(contas || []).length) return feitos;
+  for (const m of data.melhorias) {
+    if (!m || m.oculto || m.mesclado_em || m.epico === true || !qaNaEtapaDoQa(m)) continue;
+    if (m.qa && !ehDevPeloNome(m, m.qa)) continue;
+    const nome = escolheQa(data, m, contas);
+    if (!nome || nome === m.qa) continue;
+    trilhaQa(m, { tipo: 'qa_auto', de: String(m.qa || ''), para: nome, por: 'AXIS', em: new Date().toISOString(),
+                  motivo: 'menor fila entre os QAs ativos' });
+    m.qa = nome;
+    avisaQa(fila, m, nome);
+    feitos.push({ codigo: m.codigo || m.id, qa: nome });
+  }
+  return feitos;
+}
+async function esteiraQaAtribui(env, data, fila) {
+  if (!ESTEIRA_QA_LIGADA) return [];
+  return atribuiQaAuto(data, await contasQaAtivas(env), fila);
+}
+
 function recusaMovimentosQa(recusas, headers) {
   if (!recusas.length) return null;
   return json({ error: 'movimento_qa', codigos: recusas.map(r => r.codigo), demandas: recusas,
@@ -5470,6 +5571,8 @@ async function contasMigrarAgora(db) {
   /* MARCA QA (EP-035): quem testa. Cumulativa com qualquer papel (dev + QA,
      Dados/BI + QA) ou isolada (conta de consulta com a marca). Padrao 0. */
   await colunaSeFaltar(db, 'usuario', 'qa', 'INTEGER NOT NULL DEFAULT 0');
+  // O id da pessoa no cadastro da V2: o aviso de teste vai direto a ela (AX-2652).
+  await colunaSeFaltar(db, 'usuario', 'v2_id', 'TEXT');
   try {
     const jaK = await db.prepare('SELECT 1 AS x FROM usuario WHERE kanban_livre = 1 LIMIT 1').first();
     if (!jaK) {
@@ -6333,6 +6436,7 @@ const AVISO_EVENTOS = {
   pausa_pedida:      'Pedido de pausa',
   justificativa_git: 'Justificativa de entrega sem código no git',
   validacao_pmpo:    'Demanda chegou na Validação PM/PO',
+  qa_atribuido:      'Card na sua fila de teste (QA)',
 };
 const AVISO_TIPOS_DESTINO = ['GROUP', 'DIRECT', 'DEPARTMENT', 'PHONE'];
 const MENSAGERIA_URL_PADRAO = 'https://axcredv2-api.audaxcapitalsa.com.br/message';
@@ -6342,7 +6446,7 @@ const AXIS_URL = 'https://capfernando.github.io/RoadMap/axis.html';
 function avisoConfigPadrao() {
   return { ligado: false, sender: '', channel_account_id: '',
            destino: { type: 'GROUP', group_id: '', ids: [], department: '', phone: '' },
-           eventos: { pausa_pedida: true, justificativa_git: true, validacao_pmpo: false },
+           eventos: { pausa_pedida: true, justificativa_git: true, validacao_pmpo: false, qa_atribuido: true },
            atualizado_em: '', por: '' };
 }
 
@@ -6435,6 +6539,9 @@ function avisoTexto(ev, m) {
     lin.push('Aprove ou recuse no card.');
   } else if (ev.tipo === 'validacao_pmpo') {
     lin.push('Movida por: ' + (ev.quem || '—'));
+  } else if (ev.tipo === 'qa_atribuido') {
+    lin.push('Teste com: ' + ((m && m.qa) || ev.quem || '—'));
+    lin.push('Etapa: ' + (TRAVA_GIT_NOME[String((m && m.status_planejamento) || '')] || String((m && m.status_planejamento) || '—')));
   } else if (ev.tipo === 'teste') {
     lin.length = 0;
     lin.push('Teste dos avisos do RoadMap/Axis', 'Se esta mensagem chegou, os avisos ao time de produto estão funcionando.', 'Enviado por: ' + (ev.quem || 'admin'));
@@ -6594,9 +6701,17 @@ async function avisosDispara(env, eventos, fetchFn) {
     const m = porId.get(ev.id) || null;
     const marca = ev.tipo === 'pausa_pedida' ? String((m && m.pausa_pedido && m.pausa_pedido.em) || '')
       : ev.tipo === 'justificativa_git' ? String((m && m.git_justificativa && (m.git_justificativa.em + (m.git_justificativa.texto || '').length)) || '')
+      : ev.tipo === 'qa_atribuido' ? String((m && m.qa) || ev.quem || '') + ':' + String((m && m.status_planejamento) || '') + ':' + hojeBR()
       : String((m && m.validacao_area_em) || '') + hojeBR();
+    /* O AVISO DE TESTE VAI DIRETO AO QA quando a conta dele tem o id da V2;
+       sem o id, segue para o destino configurado (o grupo do produto). */
+    let cfgEv = cfg;
+    if (ev.tipo === 'qa_atribuido') {
+      const conta = (await contasQaAtivas(env)).find(c => normaNomeQa(nomeQaDaConta(c)) === normaNomeQa((m && m.qa) || ev.quem));
+      if (conta && conta.v2_id) cfgEv = Object.assign({}, cfg, { destino: { type: 'DIRECT', ids: [String(conta.v2_id)], group_id: '', department: '', phone: '' } });
+    }
     try {
-      const r = await mensageriaEnvia(env, cfg, avisoTexto(ev, m), 'roadmap:' + ev.tipo + ':' + ev.id + ':' + marca, fetchFn);
+      const r = await mensageriaEnvia(env, cfgEv, avisoTexto(ev, m), 'roadmap:' + ev.tipo + ':' + ev.id + ':' + marca, fetchFn);
       if (r.ok) enviados++;
       await avisoRegistra(db, ev.tipo, (m && m.codigo) || ev.codigo, { situacao: r.ok ? 'enviado' : 'falhou', status: r.status, id: r.id, detalhe: r.detalhe });
     } catch (e) {
@@ -7395,6 +7510,7 @@ async function rotear(request, env, _histFila) {
                           'planning poker');
         await conferirGitDasVencidas(env, data);   // a vencida sem main volta ao dev
         promoveAreaVencida(data);   // 5 dias uteis na area: segue para o PM/PO (toda gravacao)
+        await esteiraQaAtribui(env, data, _histFila);   // esteira de QA: quem testa (EP-035)
         carimbaCasoDeUso(data);   // entrou em Em aprovacao de requisitos: abre o caso de uso
         tiraInicioDoBacklog(data);   // voltou ao Backlog: sem data de inicio
         marcaDadosBiPorTema(data);   // tema de dados: flag Dados/BI
@@ -7459,6 +7575,7 @@ async function rotear(request, env, _histFila) {
         registraHistorico(dataE, { melhorias: [antesE] }, quemE, 'planning poker');
         await conferirGitDasVencidas(env, dataE);   // a vencida sem main volta ao dev
         promoveAreaVencida(dataE);   // 5 dias uteis na area: segue para o PM/PO (toda gravacao)
+        await esteiraQaAtribui(env, dataE, _histFila);   // esteira de QA: quem testa (EP-035)
         carimbaCasoDeUso(dataE);   // entrou em Em aprovacao de requisitos: abre o caso de uso
         tiraInicioDoBacklog(dataE);   // voltou ao Backlog: sem data de inicio
         marcaDadosBiPorTema(dataE);   // tema de dados: flag Dados/BI
@@ -7521,6 +7638,7 @@ async function rotear(request, env, _histFila) {
         registraHistorico(dataN, { melhorias: [antesN] }, quemN, 'planning poker');
         await conferirGitDasVencidas(env, dataN);   // a vencida sem main volta ao dev
         promoveAreaVencida(dataN);   // 5 dias uteis na area: segue para o PM/PO (toda gravacao)
+        await esteiraQaAtribui(env, dataN, _histFila);   // esteira de QA: quem testa (EP-035)
         carimbaCasoDeUso(dataN);   // entrou em Em aprovacao de requisitos: abre o caso de uso
         tiraInicioDoBacklog(dataN);   // voltou ao Backlog: sem data de inicio
         marcaDadosBiPorTema(dataN);   // tema de dados: flag Dados/BI
@@ -7621,6 +7739,7 @@ async function rotear(request, env, _histFila) {
       alvoM.mensagens = anteriorM.concat([entradaM]).slice(-MSG_MAX);
       await conferirGitDasVencidas(env, dataM);   // a vencida sem main volta ao dev
       promoveAreaVencida(dataM);   // 5 dias uteis na area: segue para o PM/PO (toda gravacao)
+      await esteiraQaAtribui(env, dataM, _histFila);   // esteira de QA: quem testa (EP-035)
       carimbaCasoDeUso(dataM);   // entrou em Em aprovacao de requisitos: abre o caso de uso
       tiraInicioDoBacklog(dataM);   // voltou ao Backlog: sem data de inicio
       marcaDadosBiPorTema(dataM);   // tema de dados: flag Dados/BI
@@ -7975,6 +8094,9 @@ async function rotear(request, env, _histFila) {
         nome: (a && (a.nome || a.login)) || '', em: (a && a.em) || '' })),
       // Mesma razao do `enxuta` do poker: lista fechada, e o painel do dev
       // tambem mostra de qual time a demanda e.
+      // Quem testa (esteira de QA, AX-2652) e quantas vezes voltou ao dev.
+      qa: m.qa || '',
+      qa_devolucoes: Number(m.qa_devolucoes) || 0,
       dados_bi: !!m.dados_bi,
       sales_ops: !!m.sales_ops,
       sprint_prioritaria: m.sprint_prioritaria || null,
@@ -8990,6 +9112,7 @@ async function rotear(request, env, _histFila) {
       // A ESTEIRA DE QA (EP-035): a API segue o mesmo caminho das telas.
       const qaApi = recusaMovimentosQa(travaMovimentosQa(atual, base, ident, ident.papel, eu || ident.papel), headers);
       if (qaApi) return qaApi;
+      travaQaManual(atual, base, ident, ident.papel, eu || ident.papel, await contasQaAtivas(env), _histFila);
       // A ENTREGA SO COM O CODIGO NO GIT (ver TRAVA_GIT_ORG). Antes da promocao
       // automatica da area, para nao cobrar de quem chamou o que ele nao moveu.
       // (Os campos do git nao estao na lista de setters da API: so o servidor os escreve.)
@@ -9000,6 +9123,7 @@ async function rotear(request, env, _histFila) {
       corrigeProjetoInvalido(atual);
       await conferirGitDasVencidas(env, atual);   // a vencida sem main volta ao dev
       promoveAreaVencida(atual);   // 5 dias uteis na area: segue para o PM/PO (toda gravacao)
+      await esteiraQaAtribui(env, atual, _histFila);   // esteira de QA: quem testa (EP-035)
       carimbaCasoDeUso(atual);   // entrou em Em aprovacao de requisitos: abre o caso de uso
       tiraInicioDoBacklog(atual);   // voltou ao Backlog: sem data de inicio
       marcaDadosBiPorTema(atual);   // tema de dados: flag Dados/BI
@@ -9090,6 +9214,7 @@ async function rotear(request, env, _histFila) {
         corrigeProjetoInvalido(atualJ);
         await conferirGitDasVencidas(env, atualJ);
         promoveAreaVencida(atualJ);   // 5 dias uteis na area: segue para o PM/PO (toda gravacao)
+        await esteiraQaAtribui(env, atualJ, _histFila);   // esteira de QA: quem testa (EP-035)
         carimbaCasoDeUso(atualJ);   // entrou em Em aprovacao de requisitos: abre o caso de uso
         tiraInicioDoBacklog(atualJ);   // voltou ao Backlog: sem data de inicio
         marcaDadosBiPorTema(atualJ);   // tema de dados: flag Dados/BI
@@ -9132,7 +9257,9 @@ async function rotear(request, env, _histFila) {
       const quemQ = nomeNaDemanda(identQ) || 'QA';
       const paraQ = String(body.etapa || '').trim();
       const motivoQ = limpaTexto(body.motivo, 1000) || '';
-      if (!SP_PARA_STATUS[paraQ]) {
+      // `qa` troca quem testa (AX-2652); sem `etapa`, o card fica onde esta.
+      const trocaQ = typeof body.qa === 'string';
+      if (paraQ ? !SP_PARA_STATUS[paraQ] : !trocaQ) {
         return json({ error: 'etapa', detail: 'Informe a etapa de destino.' }, 400, headers);
       }
       for (let tentQ = 0; ; tentQ++) {
@@ -9156,12 +9283,19 @@ async function rotear(request, env, _histFila) {
         }
         const hQ = body.homologacao && typeof body.homologacao === 'object' ? homologRegistro(body.homologacao) : null;
         if (hQ && hQ.ok) alvoQ.homologacao = Object.assign({}, hQ, { registrado_por: quemQ });
-        alvoQ.status_planejamento = paraQ;
-        alvoQ.status = SP_PARA_STATUS[paraQ];
-        if (paraQ === 'concluido' && !alvoQ.concluido_em) alvoQ.concluido_em = hojeBR();
+        if (paraQ) {
+          alvoQ.status_planejamento = paraQ;
+          alvoQ.status = SP_PARA_STATUS[paraQ];
+          if (paraQ === 'concluido' && !alvoQ.concluido_em) alvoQ.concluido_em = hojeBR();
+        }
         alvoQ.qa_motivo = motivoQ;
+        if (trocaQ) alvoQ.qa = limpaTexto(body.qa, 120) || '';
         const recQ = recusaMovimentosQa(travaMovimentosQa(atualQ, baseQ, identQ, identQ.papel, quemQ), headers);
         if (recQ) return recQ;
+        const contasQ = await contasQaAtivas(env);
+        if (travaQaManual(atualQ, baseQ, identQ, identQ.papel, quemQ, contasQ, _histFila).length) {
+          return json({ error: 'qa', detail: 'O QA escolhido precisa ser um QA ativo e não pode ser o dev do card.' }, 400, headers);
+        }
         const homQ = entrandoSemHomologacao(atualQ, baseQ);
         if (homQ.length) {
           return json({ error: 'homologacao', campo: homQ[0].campo, detail: homQ.map(x => x.codigo + ': ' + x.motivo).join(' | ') }, 400, headers);
@@ -9185,11 +9319,12 @@ async function rotear(request, env, _histFila) {
         corrigeProjetoInvalido(atualQ);
         await conferirGitDasVencidas(env, atualQ);
         promoveAreaVencida(atualQ);   // 5 dias uteis na area: segue para o PM/PO (toda gravacao)
+        await esteiraQaAtribui(env, atualQ, _histFila);   // esteira de QA: quem testa (EP-035)
         carimbaCasoDeUso(atualQ);
         tiraInicioDoBacklog(atualQ);
         marcaDadosBiPorTema(atualQ);
         atualQ.atualizado_em = new Date().toISOString();
-        const msgQ = 'chore: ' + (alvoQ.codigo || alvoQ.id) + ' ' + (TRAVA_GIT_NOME[paraQ] || paraQ) + ' por ' + quemQ + ' (QA)';
+        const msgQ = 'chore: ' + (alvoQ.codigo || alvoQ.id) + ' ' + (paraQ ? (TRAVA_GIT_NOME[paraQ] || paraQ) : 'QA ' + (alvoQ.qa || '-')) + ' por ' + quemQ + ' (QA)';
         const putQ = await gh('contents/' + FILE_PATH, {
           method: 'PUT',
           body: JSON.stringify({ message: msgQ, content: toB64(textoDaBase(atualQ)), sha: fileQ.sha }),
@@ -9199,7 +9334,7 @@ async function rotear(request, env, _histFila) {
           if (conflitoDeSha(putQ.status, t) && tentQ < GRAVA_TENTATIVAS - 1) continue;   // outra tela gravou: rele e reaplica
           return json({ error: 'Falha ao salvar', detail: t.slice(0, 200) }, 502, headers);
         }
-        return json({ ok: true, codigo: alvoQ.codigo || '', etapa: alvoQ.status_planejamento,
+        return json({ ok: true, codigo: alvoQ.codigo || '', etapa: alvoQ.status_planejamento, qa: alvoQ.qa || '',
                       qa_devolucoes: alvoQ.qa_devolucoes || 0 }, 200, headers);
       }
     }
@@ -9432,6 +9567,7 @@ async function rotear(request, env, _histFila) {
       registraHistorico(atual, base, quem, 'deploy');
       await conferirGitDasVencidas(env, atual);   // a vencida sem main volta ao dev
       promoveAreaVencida(atual);   // 5 dias uteis na area: segue para o PM/PO (toda gravacao)
+      await esteiraQaAtribui(env, atual, _histFila);   // esteira de QA: quem testa (EP-035)
       carimbaCasoDeUso(atual);   // entrou em Em aprovacao de requisitos: abre o caso de uso
       tiraInicioDoBacklog(atual);   // voltou ao Backlog: sem data de inicio
       marcaDadosBiPorTema(atual);   // tema de dados: flag Dados/BI
@@ -9801,6 +9937,7 @@ async function rotear(request, env, _histFila) {
       atribuiCodigosProjeto(atual);
       await conferirGitDasVencidas(env, atual);   // a vencida sem main volta ao dev
       promoveAreaVencida(atual);   // 5 dias uteis na area: segue para o PM/PO (toda gravacao)
+      await esteiraQaAtribui(env, atual, _histFila);   // esteira de QA: quem testa (EP-035)
       carimbaCasoDeUso(atual);   // entrou em Em aprovacao de requisitos: abre o caso de uso
       tiraInicioDoBacklog(atual);   // voltou ao Backlog: sem data de inicio
       marcaDadosBiPorTema(atual);   // tema de dados: flag Dados/BI
@@ -10113,6 +10250,7 @@ async function rotear(request, env, _histFila) {
       corrigeSemDev(atual);
       await conferirGitDasVencidas(env, atual);   // a vencida sem main volta ao dev
       promoveAreaVencida(atual);   // 5 dias uteis na area: segue para o PM/PO (toda gravacao)
+      await esteiraQaAtribui(env, atual, _histFila);   // esteira de QA: quem testa (EP-035)
       carimbaCasoDeUso(atual);   // entrou em Em aprovacao de requisitos: abre o caso de uso
       tiraInicioDoBacklog(atual);   // voltou ao Backlog: sem data de inicio
       marcaDadosBiPorTema(atual);   // tema de dados: flag Dados/BI
@@ -10297,6 +10435,7 @@ async function rotear(request, env, _histFila) {
       registraHistorico(dataM, JSON.parse(textoM), quemM, 'fechamento do mes');
       await conferirGitDasVencidas(env, dataM);   // a vencida sem main volta ao dev
       promoveAreaVencida(dataM);   // 5 dias uteis na area: segue para o PM/PO (toda gravacao)
+      await esteiraQaAtribui(env, dataM, _histFila);   // esteira de QA: quem testa (EP-035)
       carimbaCasoDeUso(dataM);   // entrou em Em aprovacao de requisitos: abre o caso de uso
       tiraInicioDoBacklog(dataM);   // voltou ao Backlog: sem data de inicio
       marcaDadosBiPorTema(dataM);   // tema de dados: flag Dados/BI
@@ -10816,6 +10955,7 @@ async function rotear(request, env, _histFila) {
       }
       await conferirGitDasVencidas(env, atualS);   // a vencida sem main volta ao dev
       promoveAreaVencida(atualS);   // 5 dias uteis na area: segue para o PM/PO (toda gravacao)
+      await esteiraQaAtribui(env, atualS, _histFila);   // esteira de QA: quem testa (EP-035)
       carimbaCasoDeUso(atualS);   // entrou em Em aprovacao de requisitos: abre o caso de uso
       tiraInicioDoBacklog(atualS);   // voltou ao Backlog: sem data de inicio
       marcaDadosBiPorTema(atualS);   // tema de dados: flag Dados/BI
@@ -10855,7 +10995,7 @@ async function rotear(request, env, _histFila) {
         const r = await env.POKER_DB.prepare(
           `SELECT id, login, nome, email, papel, ativo, pendente, criado_em, ultimo_acesso,
                   nome_demandas, reset_em, aprova_spike, interface_nova, area_produto,
-                  kanban_livre, marca_comite, qa
+                  kanban_livre, marca_comite, qa, v2_id
              FROM usuario ORDER BY pendente DESC, nome`).all();
         // Pedidos de senha em aberto, para o admin resolver na mesma tela.
         const p = await env.POKER_DB.prepare(
@@ -11010,6 +11150,19 @@ async function rotear(request, env, _histFila) {
       }
 
       // Define o nome que a conta usa nas demandas. Vazio limpa e volta a heuristica.
+      /* O ID NA V2 (AX-2652): o aviso de card na fila de teste vai direto ao QA. */
+      if (op === 'v2-id') {
+        const login = String(body.login || '').trim().toLowerCase();
+        const v2 = String(body.v2_id || '').trim();
+        if (v2 && !/^[0-9A-Za-z-]{6,64}$/.test(v2)) {
+          return json({ error: 'v2_id', detail: 'O id da V2 tem só letras, números e hífen (como o UUID do cadastro).' }, 400, headers);
+        }
+        const uu = await env.POKER_DB.prepare('SELECT id FROM usuario WHERE login = ?').bind(login).first();
+        if (!uu) return json({ error: 'nao_encontrado' }, 404, headers);
+        await env.POKER_DB.prepare('UPDATE usuario SET v2_id = ? WHERE id = ?').bind(v2 || null, uu.id).run();
+        return json({ ok: true, v2_id: v2 }, 200, headers);
+      }
+
       if (op === 'nome-demandas') {
         const login = String(body.login || '').trim().toLowerCase();
         const uu = await env.POKER_DB.prepare('SELECT id FROM usuario WHERE login = ?').bind(login).first();
@@ -11314,6 +11467,7 @@ async function rotear(request, env, _histFila) {
       const qaPub = recusaMovimentosQa(travaMovimentosQa(data, antesPub, _ident, 'admin',
                                                          nomeNaDemanda(_ident) || 'PM/PO'), headers);
       if (qaPub) return qaPub;
+      travaQaManual(data, antesPub, _ident, 'admin', nomeNaDemanda(_ident) || 'PM/PO', await contasQaAtivas(env), _histFila);
       // A ENTREGA SO COM O CODIGO NO GIT — tambem para o PM/PO (ver TRAVA_GIT_ORG).
       preservaCamposGit(data, antesPub);
       const gitPub = recusaTravaGit(await travaGit(env, data, antesPub), headers);
@@ -11501,6 +11655,7 @@ async function rotear(request, env, _histFila) {
          muda sozinha sem rastro. */
       await conferirGitDasVencidas(env, data);   // a vencida sem main volta ao dev
       promoveAreaVencida(data);
+      await esteiraQaAtribui(env, data, _histFila);   // esteira de QA: quem testa (EP-035)
       carimbaCasoDeUso(data);   // entrou em Em aprovacao de requisitos: abre o caso de uso
       tiraInicioDoBacklog(data);   // voltou ao Backlog: sem data de inicio
       marcaDadosBiPorTema(data);   // tema de dados: flag Dados/BI
@@ -11696,6 +11851,8 @@ async function rotear(request, env, _histFila) {
       const qaDev = recusaMovimentosQa(travaMovimentosQa(todasGit, antesDev, _ident, _papelDev,
                                                          nomeNaDemanda(_ident) || _papelDev), headers);
       if (qaDev) return qaDev;
+      const qaTrocasDev = travaQaManual(todasGit, antesDev, _ident, _papelDev, nomeNaDemanda(_ident) || _papelDev,
+                                        await contasQaAtivas(env), _histFila);
       preservaCamposGit(todasGit, antesDev);
       const gitDev = recusaTravaGit(await travaGit(env, todasGit, antesDev), headers);
       if (gitDev) return gitDev;
@@ -11858,6 +12015,7 @@ async function rotear(request, env, _histFila) {
       // prazo da area depender de o PM/PO publicar alguma coisa.
       await conferirGitDasVencidas(env, data);   // a vencida sem main volta ao dev
       promoveAreaVencida(data);
+      await esteiraQaAtribui(env, data, _histFila);   // esteira de QA: quem testa (EP-035)
       carimbaCasoDeUso(data);   // entrou em Em aprovacao de requisitos: abre o caso de uso
       tiraInicioDoBacklog(data);   // voltou ao Backlog: sem data de inicio
       marcaDadosBiPorTema(data);   // tema de dados: flag Dados/BI
@@ -11901,7 +12059,8 @@ async function rotear(request, env, _histFila) {
                     comite_revertidas: comiteRevDev,
                     espelhos_descartados: espelhos,
                     devs_removidos: devsForaDev,
-                    chaves_preservadas: voltaramDev }, 200, headers);
+                    chaves_preservadas: voltaramDev,
+                    qa_revertidos: qaTrocasDev }, 200, headers);
     }
 
     // Acao presente mas desconhecida = sondagem. Antes caia no fluxo de sugestao

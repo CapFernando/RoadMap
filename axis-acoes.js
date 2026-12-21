@@ -1836,9 +1836,11 @@
       if (!ops.length) { H.toast('Pela esteira de QA, este card não anda por você.', 'erro'); return; }
       var HO = raiz.HOMOLOGACAO;
       var pedeAceite = etapa(m) === 'validacao_area' && !(HO && HO.registro(m));
-      var campos = [{ nome: 'destino', rotulo: 'Levar para', tipo: 'lista', valor: '', obrig: true,
-                      opcoes: [{ v: '', r: '— escolha —' }].concat(ops.map(function (o) { return { v: o.v, r: o.r }; })) },
-                    { nome: 'motivo', rotulo: 'Motivo (obrigatório para devolver ao dev)', tipo: 'area', valor: '' }];
+      var campos = [{ nome: 'destino', rotulo: 'Levar para', tipo: 'lista', valor: '',
+                      opcoes: [{ v: '', r: '— fica nesta etapa —' }].concat(ops.map(function (o) { return { v: o.v, r: o.r }; })) },
+                    { nome: 'motivo', rotulo: 'Motivo (obrigatório para devolver ao dev)', tipo: 'area', valor: '' },
+                    // QUEM TESTA (AX-2652): o PM/PO ou o QA passa o teste a outro QA ativo.
+                    { nome: 'qa', rotulo: 'QA que testa (nome nas demandas)', valor: txt(m.qa) }];
       if (pedeAceite) {
         campos.push({ nome: 'aceite_quem', rotulo: 'Quem aceitou na área (para seguir ao PM/PO)', valor: txt(m.solicitante) });
         campos.push({ nome: 'aceite_obs', rotulo: 'Como aceitou (e-mail, conversa, reunião)', tipo: 'area', valor: '' });
@@ -1850,14 +1852,18 @@
           if (o && o.devolve && txt(x.motivo).length < 10) return { erro: 'Diga o motivo da devolução (pelo menos 10 caracteres): é o que o dev lê.', campo: 'motivo' };
           return '';
         } });
-      if (!v || !v.destino) return;
-      var corpo = { id: m.id, codigo: m.codigo || '', etapa: v.destino, motivo: txt(v.motivo) };
+      if (!v) return;
+      var trocaQa = txt(v.qa) !== txt(m.qa);
+      if (!v.destino && !trocaQa) return;
+      var corpo = { id: m.id, codigo: m.codigo || '', etapa: v.destino || '', motivo: txt(v.motivo) };
+      if (trocaQa) corpo.qa = txt(v.qa);
       if (pedeAceite && v.destino === 'validacao' && txt(v.aceite_quem)) {
         corpo.homologacao = { quem: txt(v.aceite_quem), em: H.hoje(), ok: true, obs: txt(v.aceite_obs) };
       }
       try {
         await H.api('qa-mover', corpo);
-        H.toast(cod(m) + ': ' + (v.destino === 'em_andamento' ? 'devolvida ao dev.' : 'agora em ' + rotEtapa(v.destino) + '.'));
+        H.toast(cod(m) + ': ' + (!v.destino ? 'o teste agora é de ' + (txt(v.qa) || 'ninguém') + '.'
+          : v.destino === 'em_andamento' ? 'devolvida ao dev.' : 'agora em ' + rotEtapa(v.destino) + '.'));
         try { await H.recarregar(); } catch (_) { AX.desenhar(true); }
       } catch (e) {
         H.toast(e.message || 'Não foi possível.', 'erro');
