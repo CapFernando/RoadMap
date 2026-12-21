@@ -241,6 +241,7 @@ const LIMITES = {
   'publish':        { max: 40,  janela: 60 },
   'dev-publish':    { max: 40,  janela: 60 },
   'git-justificar': { max: 10,  janela: 60 },
+  'qa-mover':       { max: 30,  janela: 60 },   // esteira de QA (EP-035)
   'git-justificativa-decidir': { max: 30, janela: 60 },
   'git-conferir':   { max: 20,  janela: 60 },
   'git-sincronizar': { max: 4,  janela: 60 },
@@ -513,7 +514,7 @@ async function loginLivre(db, base) {
 //
 // Consequencia assumida: o cumprimento so passa a valer de agora em diante. O mes
 // corrente comeca sem "comprometido no inicio", porque de fato nao houve.
-const MES_ETAPAS = ['planejado', 'em_andamento', 'analise_qa', 'validacao_area', 'validacao', 'release'];
+const MES_ETAPAS = ['planejado', 'em_andamento', 'analise_qa', 'validacao_area', 'validacao', 'release', 'teste_release'];
 
 function mesValido(v) {
   return /^\d{4}-(0[1-9]|1[0-2])$/.test(String(v || ''));
@@ -1572,7 +1573,7 @@ async function exigePapel(env, body, papeis, headers) {
 const SP_PARA_STATUS = {
   backlog: 'recebida', levantar_req: 'recebida', planning: 'estimada',
   planejado: 'estimada', em_andamento: 'iniciada', analise_qa: 'iniciada', validacao: 'iniciada',
-  release: 'iniciada', concluido: 'concluida', negada: 'negada',
+  release: 'iniciada', teste_release: 'iniciada', concluido: 'concluida', negada: 'negada',
 };
 
 // Volta do `status` para a etapa, escolhendo sempre a MENOS AVANCADA quando duas
@@ -1610,7 +1611,7 @@ const STATUS_PARA_SP = {
 const PONTOS_PADRAO = 3;
 
 const ETAPAS_ALOCADA = ['planejado', 'em_andamento', 'analise_qa', 'validacao_area',
-                        'validacao', 'release', 'concluido'];
+                        'validacao', 'release', 'teste_release', 'concluido'];
 
 function normalizaEstados(data) {
   if (!data || !Array.isArray(data.melhorias)) return 0;
@@ -1962,7 +1963,7 @@ function carimbaAreaValidacao(recebido, servidor) {
        (ele encerra o prazo) e o `validacao_area_em` some ao sair da area.
        Vale o do servidor; sem ele, aceita a data valida que veio (a carga
        retroativa pelo historico); sem nenhuma, nasce hoje ao entrar. */
-    const naValidacao = ['analise_qa', 'validacao_area', 'validacao', 'release'].includes(String(m.status_planejamento || ''));
+    const naValidacao = ['analise_qa', 'validacao_area', 'validacao', 'release', 'teste_release'].includes(String(m.status_planejamento || ''));
     const pvServ = velha && /^\d{4}-\d{2}-\d{2}/.test(String(velha.primeira_validacao_em || ''))
       ? String(velha.primeira_validacao_em).slice(0, 10) : '';
     const pvVeio = /^\d{4}-\d{2}-\d{2}/.test(String(m.primeira_validacao_em || ''))
@@ -2065,7 +2066,7 @@ function fimDaSprintW(rotulo, fer) {
  * Reaberta de novo, so soma `vezes`. O registro e do servidor: o envio que o
  * omite (tela que remonta a demanda por lista de campos) recebe de volta.
  * Roda ANTES de `rolaDevolvidaDaArea`, que entao ja a encontra na corrente. */
-const ETAPAS_ENTREGUES_FP = ['analise_qa', 'validacao_area', 'validacao', 'release', 'concluido'];
+const ETAPAS_ENTREGUES_FP = ['analise_qa', 'validacao_area', 'validacao', 'release', 'teste_release', 'concluido'];
 function sprintEntregueNaFotoW(servidor, id) {
   let achou = '';
   for (const s of (servidor && servidor.sprints) || []) {
@@ -2220,7 +2221,7 @@ function rolaDevolvidaDaArea(recebido, servidor, hoje) {
  * fora das tres opcoes vira vazio, nao um quarto valor. */
 const CASO_USO_ESTADOS = ['a_enviar', 'enviado', 'aprovado', 'ajustes'];
 function normNivel(v, lista) {
-  const s = String(v == null ? '' : v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+  const s = String(v == null ? '' : v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
   if (!s) return '';
   return lista.find(x => x === s || x.slice(0, 3) === s.slice(0, 3)) || '';
 }
@@ -2718,7 +2719,7 @@ function fechadasNoServidor(servidor) {
  * prazo, fica fora da contagem do fechamento"): a conclusao depois do
  * fechamento nao soma fechada nem pontos na sprint fechada (sprint.js,
  * situacaoNaSprint). Sair de fechada continua proibido. */
-const ETAPAS_JA_ENTREGUES = ['analise_qa', 'validacao_area', 'validacao', 'release', 'concluido'];
+const ETAPAS_JA_ENTREGUES = ['analise_qa', 'validacao_area', 'validacao', 'release', 'teste_release', 'concluido'];
 function chaveSprintW(r) { r = String(r || ''); return r.slice(6, 10) + r.slice(3, 5) + r.slice(1, 2); }
 function diaUtilAteW(d, fer) {
   const dt = new Date(d + 'T12:00:00Z');
@@ -3061,7 +3062,7 @@ const TIPOS_LIVRES_DA_SPRINT = [];
 const TEMAS_SEM_SPRINT = ['mvvalh3cantyz'];          // tema "Auto"
 const PROJETOS_SEM_SPRINT = ['prj-mumpeiq0-bkq6r'];  // projeto "AudaxAuto" (EP-011)
 const ETAPAS_POS_PLANNING = ['planejado', 'em_andamento', 'analise_qa', 'validacao_area',
-                             'validacao', 'release', 'concluido', 'atrasado'];
+                             'validacao', 'release', 'teste_release', 'concluido', 'atrasado'];
 
 function alocacaoSemSprint(recebido, servidor, papel, hoje, produto) {
   if (!recebido || !Array.isArray(recebido.melhorias)) return [];
@@ -3100,7 +3101,7 @@ function alocacaoSemSprint(recebido, servidor, papel, hoje, produto) {
     if (!cruza && !comeca && !conclui) continue;
     /* TIME DE PRODUTO SEM SPRINT EM PLANEJADO, NA VALIDACAO E NO FECHAMENTO
        (24/11/2026): mesma regra de `SPRINTPO.travaDeAlocacao` com `opts.produto`. */
-    if (produto && ['planejado', 'analise_qa', 'validacao_area', 'validacao', 'release', 'concluido'].includes(depois)) continue;
+    if (produto && ['planejado', 'analise_qa', 'validacao_area', 'validacao', 'release', 'teste_release', 'concluido'].includes(depois)) continue;
     if (TIPOS_LIVRES_DA_SPRINT.includes(String(m.tipo || '').toLowerCase())) continue;
     if (TEMAS_SEM_SPRINT.includes(String(m.tema_id || '').trim()) ||
         PROJETOS_SEM_SPRINT.includes(String(m.projeto_id || '').trim())) continue;
@@ -3200,7 +3201,7 @@ function diasDeAtraso(m, hoje) {
 // / planning, segue editavel: ali nada foi prometido, e e onde o dev de fato
 // precisa registrar uma previsao.
 const ETAPAS_DATA_TRAVADA = ['planejado', 'em_andamento', 'analise_qa', 'validacao_area',
-                             'validacao', 'release', 'concluido'];
+                             'validacao', 'release', 'teste_release', 'concluido'];
 
 function travaDatasComprometidas(recebido, servidor) {
   if (!recebido || !Array.isArray(recebido.melhorias)) return [];
@@ -3267,6 +3268,163 @@ const ETAPAS_QUE_O_DEV_MOVE = ['em_andamento', 'validacao_area', 'validacao'];
  * (`esteira_qa`), e e por ela que as telas mostram a coluna. */
 const ESTEIRA_QA_LIGADA = false;
 const ETAPA_QA = 'analise_qa';
+
+/* ═══ QUEM MOVE CADA ETAPA (EP-035, AX-2651) ═══════════════════════════════
+ *
+ * "O dev ao concluir so podera movimentar para Analise QA; o QA movimenta para
+ *  Validacao da area — essa etapa tambem fica sob sua responsabilidade — e por
+ *  ultimo Validacao PM/PO (essa mantem com o time de produto)." E depois
+ *  (21/12/2026): "primeiro e release (dev), depois o teste da release (QA)".
+ *
+ * O CAMINHO DEPENDE DO TIPO DO CARD:
+ *   evolucao  Em andamento -dev-> Analise QA -qa-> Validacao da area -qa->
+ *             Validacao PM/PO -pmpo-> Release -dev-> Teste de Release -qa-> Concluido
+ *   fix       (sustentacao) igual, sem Analise QA: Em andamento -dev-> Validacao
+ *             da area (ou direto ao PM/PO com a homologacao ja registrada)
+ *   spike     (spike/estudo, `spike: true`) Em andamento -dev-> Validacao PM/PO
+ *             -pmpo-> Concluido, sem validacao
+ * A Release -> Teste de Release tambem anda SOZINHA quando a main e comprovada
+ * (`conferirGitDasVencidas`): a mesma regra que hoje conclui o card.
+ *
+ * DEVOLVER AO DEV (Em andamento) de qualquer etapa de QA ou do PM/PO, por quem
+ * cuida dela, com motivo obrigatorio; a volta e contada (`qa_devolucoes`).
+ * O ADMIN move qualquer card, mas fora do caminho so com motivo, e tudo fica
+ * na trilha (`qa_trilha`). SEGREGACAO: o dev do card nao age como QA dele.
+ *
+ * VALE PARA QUEM SAI DE EM ANDAMENTO COM A CHAVE LIGADA (a partir de
+ * ESTEIRA_QA_DESDE): o card que ja tinha passado dessa etapa segue as regras de
+ * antes ate concluir. O carimbo `esteira_qa_em` e o que separa os dois. */
+const ESTEIRA_QA_DESDE = '';   // AAAA-MM-DD da virada; vazio = vale desde que a chave ligar
+const ETAPA_TESTE_RELEASE = 'teste_release';
+const QA_ETAPAS_DA_ESTEIRA = ['analise_qa', 'validacao_area', 'validacao', 'release', 'teste_release'];
+const QA_MATRIZ = {
+  evolucao: { em_andamento: { analise_qa: 'dev' }, analise_qa: { validacao_area: 'qa' },
+              validacao_area: { validacao: 'qa' }, validacao: { release: 'pmpo' },
+              release: { teste_release: 'dev' }, teste_release: { concluido: 'qa' } },
+  fix:      { em_andamento: { validacao_area: 'dev' }, validacao_area: { validacao: 'qa' },
+              validacao: { release: 'pmpo' }, release: { teste_release: 'dev' }, teste_release: { concluido: 'qa' } },
+  spike:    { em_andamento: { validacao: 'dev' }, validacao: { concluido: 'pmpo' } },
+};
+// Quem devolve ao dev, por etapa de onde o card sai.
+const QA_QUEM_DEVOLVE = { analise_qa: 'qa', validacao_area: 'qa', validacao: 'pmpo', release: 'pmpo', teste_release: 'qa' };
+
+function caminhoQa(m) {
+  if (m && m.spike === true) return 'spike';
+  return String((m && m.tipo) || '').trim().toLowerCase() === 'sustentacao' ? 'fix' : 'evolucao';
+}
+/** A regra nova vale para este card? So com a chave ligada, e para o card que
+ *  ja entrou na esteira (carimbo) ou que ainda nao passou de Em andamento. */
+function esteiraQaVale(velha, hoje) {
+  if (!ESTEIRA_QA_LIGADA) return false;
+  if (ESTEIRA_QA_DESDE && String(hoje || hojeBR()) < ESTEIRA_QA_DESDE) return false;
+  if (!velha) return false;
+  if (velha.esteira_qa_em) return true;
+  const e = String(velha.status_planejamento || '');
+  return !QA_ETAPAS_DA_ESTEIRA.includes(e) && e !== 'concluido' && e !== 'negada';
+}
+/** O destino de quem entrega (dev), pelo tipo do card. */
+function destinoDaEntregaQa(m) {
+  const c = caminhoQa(m);
+  if (c === 'spike') return 'validacao';
+  if (c === 'fix') return homologada(m) ? 'validacao' : 'validacao_area';
+  return ETAPA_QA;
+}
+/** O movimento `de` -> `para` por quem tem os `papeis` ('dev', 'qa', 'pmpo',
+ *  'admin'). Devolve { ok, tipo: 'passo'|'devolucao'|'fora', motivo? }.
+ *  `motivo` e o texto que a pessoa escreveu (obrigatorio na devolucao e no
+ *  movimento fora do caminho). Movimento antes de Em andamento nao e da esteira. */
+function movimentoQa(m, de, para, papeis, motivo) {
+  de = String(de || ''); para = String(para || '');
+  if (de === para) return { ok: true, tipo: 'nada' };
+  const naEsteira = de === 'em_andamento' || QA_ETAPAS_DA_ESTEIRA.includes(de) || de === 'concluido' ||
+                    QA_ETAPAS_DA_ESTEIRA.includes(para);
+  if (!naEsteira) return { ok: true, tipo: 'antes' };
+  const tem = (p) => papeis.includes(p);
+  const txt = String(motivo || '').trim();
+  let passo = ((QA_MATRIZ[caminhoQa(m)] || {})[de] || {})[para];
+  // O fix vai ao PM/PO direto so com a homologacao ja registrada (regra de antes da esteira).
+  if (!passo && caminhoQa(m) === 'fix' && de === 'em_andamento' && para === 'validacao' && homologada(m)) passo = 'dev';
+  if (passo && (tem(passo) || (passo === 'pmpo' && tem('admin')))) {
+    return { ok: true, tipo: 'passo' };
+  }
+  if (para === 'em_andamento' && QA_QUEM_DEVOLVE[de]) {
+    const quem = QA_QUEM_DEVOLVE[de];
+    if (!(tem(quem) || tem('admin') || (quem === 'pmpo' && tem('pmpo')))) {
+      return { ok: false, motivo: 'Devolver ao dev a partir de ' + (TRAVA_GIT_NOME[de] || de) + ' é de quem cuida da etapa (' + (quem === 'qa' ? 'QA' : 'PM/PO') + ').' };
+    }
+    if (txt.length < 10) return { ok: false, campo: 'motivo', motivo: 'Diga o motivo da devolução (pelo menos 10 caracteres): é o que o dev lê.' };
+    return { ok: true, tipo: 'devolucao' };
+  }
+  if (tem('admin')) {
+    if (txt.length < 10) {
+      return { ok: false, campo: 'motivo', motivo: 'Movimento fora do caminho da esteira de QA (' + (TRAVA_GIT_NOME[de] || de) + ' → ' +
+               (TRAVA_GIT_NOME[para] || para) + '): diga o motivo (pelo menos 10 caracteres).' };
+    }
+    return { ok: true, tipo: 'fora' };
+  }
+  const esperado = Object.keys((QA_MATRIZ[caminhoQa(m)] || {})[de] || {});
+  return { ok: false, motivo: 'Na esteira de QA, ' + (TRAVA_GIT_NOME[de] || de) + ' segue para ' +
+           (esperado.map(e => TRAVA_GIT_NOME[e] || e).join(' ou ') || 'nenhuma etapa por aqui') +
+           (passo ? ', e esse passo é do ' + ({ dev: 'dev', qa: 'QA', pmpo: 'PM/PO' })[passo] + '.' : '.') };
+}
+/** Os papeis de quem grava, sobre UM card. A segregacao mora aqui: quem e o dev
+ *  do card nao age como QA dele, ainda que tenha a marca. */
+function papeisQa(ident, papelConta, m) {
+  const u = (ident && ident.usuario) || {};
+  const papeis = [];
+  if (papelConta === 'admin') papeis.push('admin', 'pmpo');
+  if (papelConta === 'dev' || papelConta === 'analista' || papelConta === 'admin') papeis.push('dev');
+  if (u.qa && !ehDevDoCard(ident, m)) papeis.push('qa');
+  return papeis;
+}
+const normaNomeQa = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+function ehDevDoCard(ident, m) {
+  const u = (ident && ident.usuario) || {};
+  const meus = [...String(u.nome_demandas || '').split(/[\/,;]/), String(u.nome || '')]
+    .map(x => x.trim()).filter(Boolean).map(normaNomeQa);
+  if (!meus.length) return false;
+  return String((m && m.dev) || '').split(/[\/,;]/).map(x => x.trim()).filter(Boolean)
+    .some(n => meus.includes(normaNomeQa(n)));
+}
+/** Confere os movimentos de uma gravacao inteira (publish, dev-publish, API).
+ *  Devolve as recusas; nos aceitos carimba a esteira, conta a devolucao e
+ *  escreve a trilha. O motivo vem no proprio card (`qa_motivo`), que a tela
+ *  manda junto, e nao fica gravado solto: vai para a trilha. */
+function travaMovimentosQa(recebido, servidor, ident, papelConta, quem) {
+  const recusas = [];
+  if (!ESTEIRA_QA_LIGADA || !recebido || !Array.isArray(recebido.melhorias)) return recusas;
+  const antes = new Map();
+  for (const v of (servidor && servidor.melhorias) || []) if (v && v.id) antes.set(v.id, v);
+  const hoje = hojeBR();
+  for (const m of recebido.melhorias) {
+    const velha = m && antes.get(m.id);
+    if (!velha) { if (m) delete m.qa_motivo; continue; }
+    const de = String(velha.status_planejamento || '');
+    const para = String(m.status_planejamento || '');
+    const motivo = m.qa_motivo;
+    delete m.qa_motivo;
+    // Os campos da esteira sao do servidor: o corpo nao os reescreve.
+    for (const k of ['esteira_qa_em', 'qa_devolucoes', 'qa_trilha']) {
+      if (velha[k] === undefined) delete m[k]; else m[k] = velha[k];
+    }
+    if (de === para || !esteiraQaVale(velha, hoje) || m.epico === true) continue;
+    const r = movimentoQa(m, de, para, papeisQa(ident, papelConta, m), motivo);
+    if (!r.ok) { recusas.push({ id: m.id, codigo: m.codigo || m.id, de, para, motivo: r.motivo, campo: r.campo || '' }); continue; }
+    if (r.tipo === 'antes') continue;
+    if (de === 'em_andamento' && !m.esteira_qa_em) m.esteira_qa_em = hoje;
+    if (r.tipo === 'devolucao') m.qa_devolucoes = (Number(velha.qa_devolucoes) || 0) + 1;
+    m.qa_trilha = (Array.isArray(velha.qa_trilha) ? velha.qa_trilha : []).concat([{
+      de, para, tipo: r.tipo, por: String(quem || '').slice(0, 120), em: new Date().toISOString(),
+      motivo: String(motivo || '').trim().slice(0, 1000),
+    }]).slice(-60);
+  }
+  return recusas;
+}
+function recusaMovimentosQa(recusas, headers) {
+  if (!recusas.length) return null;
+  return json({ error: 'movimento_qa', codigos: recusas.map(r => r.codigo), demandas: recusas,
+                detail: recusas.map(r => r.codigo + ': ' + r.motivo).join(' | ') }, 400, headers);
+}
 
 /* ═══ A DATA COM QUE UMA DEMANDA PODE NASCER ════════════════════════════════
  *
@@ -3396,7 +3554,15 @@ function travaEtapaDoDev(recebido, servidor) {
     const nova = String(m.status_planejamento || '');
     const orig = String(velha.status_planejamento || '');
     if (nova === orig) continue;
-    if (ETAPAS_QUE_O_DEV_MOVE.includes(nova)) continue;
+    /* NA ESTEIRA DE QA (EP-035) o dev comeca (Em andamento), entrega pelo
+       caminho do tipo e leva a Release ao Teste de Release; o resto volta. */
+    if (typeof esteiraQaVale === 'function' && esteiraQaVale(velha)) {
+      const comeca = nova === 'em_andamento' && !QA_ETAPAS_DA_ESTEIRA.includes(orig) && orig !== 'concluido';
+      const r = comeca ? null : movimentoQa(m, orig, nova, ['dev'], '');
+      if (comeca || (r && r.ok && r.tipo !== 'fora')) continue;
+    } else {
+      if (ETAPAS_QUE_O_DEV_MOVE.includes(nova)) continue;
+    }
     if (grillLiberaEtapa(m, velha, nova)) continue;
     m.status_planejamento = velha.status_planejamento;
     // O `status` acompanha a etapa: deixar um sem o outro cria demanda "concluida"
@@ -3555,7 +3721,7 @@ const TRAVA_RELEASE_DESDE = '2026-12-11';
  * desligada, sair do PM/PO para o Concluido nao pede a main. O Release que
  * existir continua concluindo sozinho quando o codigo chega a main. */
 const TRAVA_RELEASE_LIGADA = false;
-const TRAVA_GIT_NOME = { analise_qa: 'Análise QA', validacao_area: 'Validação da área', validacao: 'Validação PM/PO', release: 'Release', concluido: 'Concluído' };
+const TRAVA_GIT_NOME = { analise_qa: 'Análise QA', validacao_area: 'Validação da área', validacao: 'Validação PM/PO', release: 'Release', teste_release: 'Teste de Release', concluido: 'Concluído' };
 // So o servidor escreve estes campos: as telas mandam o que leram, e o publish devolve o do servidor.
 const TRAVA_GIT_CAMPOS = ['git_prova', 'git_pendencia', 'git_justificativa'];
 // Consultas ao GitHub que a promocao da area (e a conferencia do Release) faz por gravacao.
@@ -3625,6 +3791,8 @@ function travaGitExigencias(recebido, servidor) {
     if (nova === orig) continue;
     let precisa = '';
     if (nova === 'analise_qa' || nova === 'validacao_area' || nova === 'validacao' || nova === 'release') precisa = 'homolog';
+    // TESTE DE RELEASE (EP-035): o QA testa o que ja esta na main.
+    else if (nova === 'teste_release') precisa = 'main';
     else if (nova === 'concluido') {
       // A TRANSICAO: quem ja estava no PM/PO antes do Release conclui como antes.
       const entrouNoPO = String(velha.primeira_validacao_em || velha.entregue_em || '').slice(0, 10);
@@ -3851,7 +4019,7 @@ async function conferirGitDasVencidas(env, data, buscar) {
     try { r = await niveisDoCodigo(env, m.codigo, buscar, true); }
     catch (e) { continue; }                  // fica no Release ate a proxima gravacao
     registraProvaGit(m, r, ref);
-    if (r.main) { concluiRelease(m, ref); concluidas.push(m.codigo); }
+    if (r.main) { concluiRelease(m, ref); concluidas.push(m.codigo); }   // na esteira de QA: vai ao Teste de Release
   }
   if (concluidas.length) console.log(JSON.stringify({ acao: 'release-concluido', concluidas }));
   return voltaram;
@@ -3867,6 +4035,18 @@ function conferirReleasesSemGit(data, ref) {
   return feitas;
 }
 function concluiRelease(m, ref) {
+  /* NA ESTEIRA DE QA (EP-035) a main comprovada nao conclui: leva o card ao
+     Teste de Release, e quem conclui e o QA. */
+  if (m.esteira_qa_em && typeof esteiraQaVale === 'function' && esteiraQaVale(m)) {
+    m.status_planejamento = 'teste_release';
+    m.status = 'iniciada';
+    m.release_main = { em: ref, por: TRAVA_GIT_QUEM, motivo: mainComprovada(m) ? 'código na main'
+                       : justificativaAprovada(m) ? 'justificativa aprovada' : 'sem código no git (Dados/BI)' };
+    m.qa_trilha = (Array.isArray(m.qa_trilha) ? m.qa_trilha : []).concat([{ de: 'release', para: ETAPA_TESTE_RELEASE,
+      tipo: 'passo', por: TRAVA_GIT_QUEM, em: new Date().toISOString(), motivo: m.release_main.motivo }]).slice(-60);
+    delete m.git_pendencia;
+    return;
+  }
   m.status_planejamento = 'concluido';
   m.status = 'concluida';
   if (!m.concluido_em) m.concluido_em = ref;
@@ -4089,7 +4269,7 @@ function contaSalesOpsLivre(ident) {
   return SALES_OPS_SEM_TRAVA && contaKanbanLivre(ident);
 }
 const ETAPAS_SALES_OPS_API = ['backlog', 'levantar_req', 'planning', 'planejado', 'em_andamento',
-                              'validacao_area', 'validacao', 'concluido'];
+                              'analise_qa', 'validacao_area', 'validacao', 'concluido'];
 
 function salesOpsForaDasTravas(data, servidor, ident) {
   if (!SALES_OPS_SEM_TRAVA || !contaKanbanLivre(ident) || !data || !Array.isArray(data.melhorias)) return data;
@@ -4364,6 +4544,8 @@ function entrandoSemHomologacao(recebido, servidor) {
         }
         continue;
       }
+      // SPIKE OU ESTUDO NA ESTEIRA DE QA (EP-035): sem validacao, direto ao PM/PO.
+      if (m.spike === true && typeof esteiraQaVale === 'function' && esteiraQaVale(velha)) continue;
       if (homologEhEvolucao(m)) {
         presos.push({ id: m.id, codigo: m.codigo || m.id, campo: 'etapa',
                       motivo: 'Evolucao passa pela Validacao da area antes do PM/PO.' });
@@ -4789,7 +4971,7 @@ function criandoTituloRepetido(recebido, servidor) {
    So a TRANSICAO: o que ja estava assim no servidor nao trava a gravacao de
    outra coisa. */
 function entrandoNoTrabalhoSemDev(recebido, servidor) {
-  const ETAPAS = ['em_andamento', 'analise_qa', 'validacao_area', 'validacao', 'release'];
+  const ETAPAS = ['em_andamento', 'analise_qa', 'validacao_area', 'validacao', 'release', 'teste_release'];
   if (!recebido || !Array.isArray(recebido.melhorias)) return [];
   const antes = new Map();
   for (const m of (servidor && servidor.melhorias) || []) if (m && m.id) antes.set(m.id, m);
@@ -5104,7 +5286,7 @@ function corrigeProjetoInvalido(data) {
 // mundo por um card. Devolve a etapa para 'backlog' e informa quais mexeu, para a
 // tela avisar.
 function corrigeSemDev(data) {
-  const ETAPAS = ['planejado', 'em_andamento', 'analise_qa', 'validacao_area', 'validacao', 'release'];
+  const ETAPAS = ['planejado', 'em_andamento', 'analise_qa', 'validacao_area', 'validacao', 'release', 'teste_release'];
   const ajustados = [];
   for (const m of (data.melhorias || [])) {
     if (!m || m.mesclado_em) continue;
@@ -8667,14 +8849,16 @@ async function rotear(request, env, _histFila) {
                            homologRegistro(m);
         if (regEntrega && regEntrega.ok) m.homologacao = regEntrega;
         const vaiDireto = !homologEhEvolucao(m) && !!(regEntrega && regEntrega.ok);
-        if (!vaiDireto && !String(m.solicitante || '').trim()) {
+        // NA ESTEIRA DE QA (EP-035) o destino e o do tipo: Analise QA, area ou PM/PO.
+        const destinoQa = esteiraQaVale(m) ? destinoDaEntregaQa(m) : '';
+        if ((destinoQa ? destinoQa === HOMOLOG_AREA : !vaiDireto) && !String(m.solicitante || '').trim()) {
           return json({ error: 'solicitante',
                         detail: 'Informe o solicitante antes de entregar: e ele quem ' +
                                 'homologa na Validacao da area. Use `demanda-atualizar` ' +
                                 'com `solicitante`, ou mande `homologacao` se a entrega ' +
                                 'ja foi validada.' }, 400, headers);
         }
-        m.status_planejamento = vaiDireto ? 'validacao' : HOMOLOG_AREA;
+        m.status_planejamento = destinoQa || (vaiDireto ? 'validacao' : HOMOLOG_AREA);
         m.status = 'iniciada';
         // SEMPRE atualiza, e nao so na primeira vez: se a validacao reprovou e o
         // dev entregou de novo, e a ENTREGA QUE PASSOU que encerra o prazo. Manter
@@ -8803,6 +8987,9 @@ async function rotear(request, env, _histFila) {
       }
 
       normalizaEstados(atual);
+      // A ESTEIRA DE QA (EP-035): a API segue o mesmo caminho das telas.
+      const qaApi = recusaMovimentosQa(travaMovimentosQa(atual, base, ident, ident.papel, eu || ident.papel), headers);
+      if (qaApi) return qaApi;
       // A ENTREGA SO COM O CODIGO NO GIT (ver TRAVA_GIT_ORG). Antes da promocao
       // automatica da area, para nao cobrar de quem chamou o que ele nao moveu.
       // (Os campos do git nao estao na lista de setters da API: so o servidor os escreve.)
@@ -8922,6 +9109,98 @@ async function rotear(request, env, _histFila) {
         // Justificativa nova espera o produto: vira aviso (a decisao nao).
         if (!decidirJ) (_histFila.avisos = _histFila.avisos || []).push({ tipo: 'justificativa_git', id: alvoJ.id, codigo: alvoJ.codigo || '', quem: quemJ });
         return json({ ok: true, codigo: alvoJ.codigo || '', git_justificativa: alvoJ.git_justificativa }, 200, headers);
+      }
+    }
+
+    /* ─── O MOVIMENTO DO QA (EP-035, AX-2651) ──────────────────────────────
+       O QA isolado nao tem papel de trabalho (consulta) e nao grava pela tela do
+       dev: os passos dele vem por aqui, um card por vez, com as mesmas travas
+       das outras portas (caminho do tipo, segregacao, homologacao, git, horas,
+       assinaturas do spike). Tambem e por aqui que ele registra o aceite do
+       solicitante na Validacao da area (`homologacao`). Quem move vem da SESSAO. */
+    if (body.action === 'qa-mover') {
+      const permQ = await exigePapel(env, body, ['consulta', 'dev', 'analista', 'admin'], headers);
+      if (permQ.recusa) return permQ.recusa;
+      const identQ = permQ.ident;
+      if (!ESTEIRA_QA_LIGADA) {
+        return json({ error: 'esteira_qa_desligada', detail: 'A esteira de QA ainda não está ligada.' }, 409, headers);
+      }
+      const uQ = identQ.usuario || {};
+      if (!uQ.qa && identQ.papel !== 'admin') {
+        return json({ error: 'sem_permissao', detail: 'Mover pela esteira de QA é do QA (marca QA na conta) ou do PM/PO.' }, 403, headers);
+      }
+      const quemQ = nomeNaDemanda(identQ) || 'QA';
+      const paraQ = String(body.etapa || '').trim();
+      const motivoQ = limpaTexto(body.motivo, 1000) || '';
+      if (!SP_PARA_STATUS[paraQ]) {
+        return json({ error: 'etapa', detail: 'Informe a etapa de destino.' }, 400, headers);
+      }
+      for (let tentQ = 0; ; tentQ++) {
+        const metaQ = await gh('contents/' + FILE_PATH + '?t=' + Date.now());
+        if (!metaQ.ok) return json({ error: 'Falha ao ler dados' }, 502, headers);
+        const fileQ = await metaQ.json();
+        const rawQ = await gh('contents/' + FILE_PATH + '?raw=' + Date.now(),
+          { headers: { Accept: 'application/vnd.github.raw' } });
+        if (!rawQ.ok) return json({ error: 'Falha ao ler dados' }, 502, headers);
+        const atualQ = JSON.parse(await rawQ.text());
+        const baseQ = JSON.parse(JSON.stringify(atualQ));
+        const codQ = String(body.codigo || '').trim().toUpperCase();
+        const alvoQ = (atualQ.melhorias || []).find(x => x && !x.mesclado_em && ((body.id && x.id === body.id) ||
+                                                               (codQ && String(x.codigo || '').toUpperCase() === codQ)));
+        if (!alvoQ) return json({ error: 'nao_encontrada' }, 404, headers);
+        if (!esteiraQaVale(alvoQ)) {
+          return json({ error: 'fora_da_esteira', detail: 'Este card passou de Em andamento antes da esteira de QA e segue as regras de antes.' }, 409, headers);
+        }
+        if (identQ.papel !== 'admin' && ehDevDoCard(identQ, alvoQ)) {
+          return json({ error: 'segregacao', detail: 'Você é o dev deste card: o teste dele é de outro QA.' }, 403, headers);
+        }
+        const hQ = body.homologacao && typeof body.homologacao === 'object' ? homologRegistro(body.homologacao) : null;
+        if (hQ && hQ.ok) alvoQ.homologacao = Object.assign({}, hQ, { registrado_por: quemQ });
+        alvoQ.status_planejamento = paraQ;
+        alvoQ.status = SP_PARA_STATUS[paraQ];
+        if (paraQ === 'concluido' && !alvoQ.concluido_em) alvoQ.concluido_em = hojeBR();
+        alvoQ.qa_motivo = motivoQ;
+        const recQ = recusaMovimentosQa(travaMovimentosQa(atualQ, baseQ, identQ, identQ.papel, quemQ), headers);
+        if (recQ) return recQ;
+        const homQ = entrandoSemHomologacao(atualQ, baseQ);
+        if (homQ.length) {
+          return json({ error: 'homologacao', campo: homQ[0].campo, detail: homQ.map(x => x.codigo + ': ' + x.motivo).join(' | ') }, 400, headers);
+        }
+        if (paraQ === 'concluido' && !isentaTravaGit(alvoQ) && !mainComprovada(alvoQ) && !justificativaAprovada(alvoQ)) {
+          return json({ error: 'sem_main', detail: 'Concluir depois do Teste de Release exige o código comprovado na main.' }, 409, headers);
+        }
+        const horasQ = entrandoEmConcluidoSemHoras(atualQ, baseQ);
+        if (horasQ.length) {
+          return json({ error: 'horas_realizadas', detail: 'Falta o custo registrado (horas) para concluir: ' + horasQ.map(x => x.codigo || x).join(', ') }, 400, headers);
+        }
+        const spikeQ = entrandoEmConcluidoSpikeSemAssinatura(atualQ, baseQ, await spikeAprovadores(env));
+        if (spikeQ.length) {
+          return json({ error: 'spike_sem_assinatura', detail: 'Spike só conclui com as aprovações: ' + spikeQ.map(x => x.rotulo).join(', ') }, 409, headers);
+        }
+        const gitQ = recusaTravaGit(await travaGit(env, atualQ, baseQ), headers);
+        if (gitQ) return gitQ;
+        normalizaEstados(atualQ);
+        registraHistorico(atualQ, baseQ, quemQ, 'api');
+        atribuiCodigos(atualQ);
+        corrigeProjetoInvalido(atualQ);
+        await conferirGitDasVencidas(env, atualQ);
+        promoveAreaVencida(atualQ);   // 5 dias uteis na area: segue para o PM/PO (toda gravacao)
+        carimbaCasoDeUso(atualQ);
+        tiraInicioDoBacklog(atualQ);
+        marcaDadosBiPorTema(atualQ);
+        atualQ.atualizado_em = new Date().toISOString();
+        const msgQ = 'chore: ' + (alvoQ.codigo || alvoQ.id) + ' ' + (TRAVA_GIT_NOME[paraQ] || paraQ) + ' por ' + quemQ + ' (QA)';
+        const putQ = await gh('contents/' + FILE_PATH, {
+          method: 'PUT',
+          body: JSON.stringify({ message: msgQ, content: toB64(textoDaBase(atualQ)), sha: fileQ.sha }),
+        });
+        if (!putQ.ok) {
+          const t = await putQ.text();
+          if (conflitoDeSha(putQ.status, t) && tentQ < GRAVA_TENTATIVAS - 1) continue;   // outra tela gravou: rele e reaplica
+          return json({ error: 'Falha ao salvar', detail: t.slice(0, 200) }, 502, headers);
+        }
+        return json({ ok: true, codigo: alvoQ.codigo || '', etapa: alvoQ.status_planejamento,
+                      qa_devolucoes: alvoQ.qa_devolucoes || 0 }, 200, headers);
       }
     }
 
@@ -11031,6 +11310,10 @@ async function rotear(request, env, _histFila) {
         return json({ error: 'epico_sem_sprint', codigos: epicoPub.map(p => p.codigo), demandas: epicoPub,
                       detail: epicoPub.map(p => p.codigo + ': ' + p.motivo).join(' | ') }, 400, headers);
       }
+      // A ESTEIRA DE QA (EP-035): o admin move qualquer card, fora do caminho so com motivo.
+      const qaPub = recusaMovimentosQa(travaMovimentosQa(data, antesPub, _ident, 'admin',
+                                                         nomeNaDemanda(_ident) || 'PM/PO'), headers);
+      if (qaPub) return qaPub;
       // A ENTREGA SO COM O CODIGO NO GIT — tambem para o PM/PO (ver TRAVA_GIT_ORG).
       preservaCamposGit(data, antesPub);
       const gitPub = recusaTravaGit(await travaGit(env, data, antesPub), headers);
@@ -11409,6 +11692,10 @@ async function rotear(request, env, _histFila) {
          mas nao da PR. Conferir `data` aqui deixava passar sem PR o que essas
          contas moviam (a AX-2302 foi assim), e a API ja cobrava delas. */
       const todasGit = { melhorias: _todasDev };
+      // A ESTEIRA DE QA (EP-035): o que sobrou fora do caminho e recusado; o resto ganha trilha.
+      const qaDev = recusaMovimentosQa(travaMovimentosQa(todasGit, antesDev, _ident, _papelDev,
+                                                         nomeNaDemanda(_ident) || _papelDev), headers);
+      if (qaDev) return qaDev;
       preservaCamposGit(todasGit, antesDev);
       const gitDev = recusaTravaGit(await travaGit(env, todasGit, antesDev), headers);
       if (gitDev) return gitDev;

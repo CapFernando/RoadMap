@@ -51,7 +51,7 @@
      invariante exige que batam: ler as duas dos arquivos e compara-las e o que
      impede um valor a mais de um lado so. */
   var ETAPAS_ALOCADA = ['planejado', 'em_andamento', 'analise_qa', 'validacao_area',
-                        'validacao', 'release', 'concluido'];
+                        'validacao', 'release', 'teste_release', 'concluido'];
   var ETAPAS_CONCLUIDO = ['concluido'];
 
   function etapa(m) { return String((m || {}).status_planejamento || ''); }

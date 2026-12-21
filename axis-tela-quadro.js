@@ -80,16 +80,18 @@
   var COLUNAS = ['backlog', 'levantar_req', 'planning', 'planejado', 'em_andamento',
                  'validacao_area', 'validacao', 'release', 'concluido'];
   /* A ESTEIRA DE QA (EP-035): com a chave ligada no servidor, a Analise QA
-     entra depois de Em andamento. Quem tem a marca QA escolhe em "Visao" entre
+     entra depois de Em andamento e o Teste de Release depois da Release
+     (a Release e do dev; o teste dela, do QA). Quem tem a marca QA escolhe em "Visao" entre
      o quadro e a Fila de QA; o QA isolado (sem papel de trabalho) ve so a fila.
      Com a chave desligada nada muda: as colunas sao as de sempre. */
-  var COLUNAS_QA = ['analise_qa', 'validacao_area', 'release'];
+  var COLUNAS_QA = ['analise_qa', 'validacao_area', 'teste_release'];
   function visaoQa() { return !!(H.esteiraQa && H.esteiraQa() && (H.soQa() || (H.souQa() && F.visao === 'qa'))); }
   function colunasDoQuadro() {
     if (!(H.esteiraQa && H.esteiraQa())) return COLUNAS;
     if (visaoQa()) return COLUNAS_QA;
     var c = COLUNAS.slice();
     c.splice(c.indexOf('em_andamento') + 1, 0, 'analise_qa');
+    c.splice(c.indexOf('release') + 1, 0, 'teste_release');
     return c;
   }
   /* AS COLUNAS DO PAINEL DO DEV (`COLUMNS`, dev.html): com o Backlog, e com a
