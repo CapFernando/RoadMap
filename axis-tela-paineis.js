@@ -942,7 +942,7 @@
       { id: 'tema', rotulo: 'Por tema', href: '#paineis/tema' },
       // A sprint atual no formato da TV, com as escolhas de cada pessoa (axis-tela-tv.js, 10/12/2026).
       { id: 'sprint', rotulo: 'Sprint', href: '#paineis/sprint' }
-    ].concat(H.esteiraQa && H.esteiraQa() ? [{ id: 'qa', rotulo: 'Esteira de QA', href: '#paineis/qa' }] : []);
+    ].concat(H.esteiraQa && H.esteiraQa() ? [{ id: 'qa', rotulo: 'Esteira de QA', href: '#paineis/qa' }, { id: 'releases', rotulo: 'Releases', href: '#paineis/releases' }] : []);
   }
 
   // ── Esteira de QA (EP-035, AX-2653) ─────────────────────────────────
@@ -975,6 +975,32 @@
           esc((H.ETAPA_POR_ID[c.etapa] || {}).rotulo || c.etapa) + '</td><td class="num mono">' + horas(c.fila) + '</td><td class="num mono">' + horas(c.testando) + '</td><td class="num mono">' + horas(c.total) + '</td><td class="num mono">' + c.voltas + '</td></tr>';
       }).join('') + '</tbody></table>' : H.vazio('inbox', 'Nenhum card passou pelo QA ainda')) + '</section>';
     return h;
+  }
+
+  // ── Releases documentadas (EP-035, AX-2655) ──────────────────────────
+  var _relF = { versao: '', repo: '', card: '', de: '', ate: '' };
+  function listaReleases(ctx) {
+    var AC = raiz.AXIS_ACOES;
+    var R = AC.releasesDe((ctx.D || {}).melhorias || [], _relF);
+    if (!R.length) return H.vazio('inbox', 'Nenhuma release com esse filtro', 'A release entra aqui quando o QA conclui (ou reprova) um card no Teste de Release.');
+    var lk = function (u, t) { return u ? '<a href="' + esc(u) + '" target="_blank" rel="noopener">' + esc(t) + '</a>' : '—'; };
+    return '<table class="tbl"><thead><tr><th>Versão</th><th>Repositório</th><th>Data</th><th>Cards</th><th>Resultado</th><th>GitHub</th><th>Relatório</th></tr></thead><tbody>' +
+      R.slice(0, 100).map(function (x) {
+        return '<tr><td class="mono">' + esc(x.versao || '—') + '</td><td>' + esc(x.repo || '—') + (x.numero ? ' <span class="note">#' + esc(x.numero) + '</span>' : '') + '</td><td class="mono">' + esc(x.em) + '</td><td>' +
+          x.cards.map(function (c) { return '<a href="#item/' + encodeURIComponent(c.codigo) + '" title="' + esc(c.titulo) + '"><span class="mono">' + esc(c.codigo) + '</span></a>'; }).join(', ') + '</td><td>' +
+          (x.cards.length - x.reprovados) + ' aprovado(s)' + (x.reprovados ? ', <b>' + x.reprovados + ' reprovado(s)</b>' : '') + '</td><td>' + lk(x.tag_url, 'Release') + (x.pr_url ? ' · ' + lk(x.pr_url, 'PR') : '') + '</td><td>' +
+          (x.cards[0] ? '<a href="#item/' + encodeURIComponent(x.cards[0].codigo) + '">nos anexos dos cards</a>' : '—') + '</td></tr>';
+      }).join('') + '</tbody></table>';
+  }
+  function painelReleases(ctx) {
+    var AC = raiz.AXIS_ACOES;
+    if (!(H.esteiraQa && H.esteiraQa()) || !AC || !AC.releasesDe) return cabecalho('Releases', 'A esteira de QA ainda não está ligada.', '');
+    var cp = function (n, r, tp, d) { return '<label style="display:flex;flex-direction:column;gap:4px;font-size:12px">' + r +
+      '<input class="in" data-rel="' + n + '" type="' + (tp || 'text') + '" value="' + esc(_relF[n]) + '" placeholder="' + esc(d || '') + '"></label>'; };
+    return cabecalho('Releases', 'Cada release testada, com os cards, o resultado, a Release no GitHub e o relatório em PDF (nos anexos dos cards).', '') +
+      '<section class="pn"><div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px">' +
+      cp('versao', 'Versão', 'text', 'v1.4.0') + cp('repo', 'Repositório', 'text', 'axcred') + cp('card', 'Card', 'text', 'AX-123') +
+      cp('de', 'De', 'date') + cp('ate', 'Até', 'date') + '</div><div id="gx-rel">' + listaReleases(ctx) + '</div></section>';
   }
 
   // ── Visao geral ─────────────────────────────────────────────────────
@@ -1519,9 +1545,9 @@
   css();
   raiz.AXIS_APP.tela({
     id: 'paineis', rotulo: 'Painéis', papeis: ['admin', 'consulta'],
-    abas: [{ id: 'visao', rotulo: 'Visão geral' }, { id: 'fluxo', rotulo: 'Fluxo e pessoas' }, { id: 'pontos', rotulo: 'Pontos' }, { id: 'saude', rotulo: 'Saúde' }, { id: 'tema', rotulo: 'Por tema' }, { id: 'sprint', rotulo: 'Sprint' }, { id: 'qa', rotulo: 'Esteira de QA' }],
+    abas: [{ id: 'visao', rotulo: 'Visão geral' }, { id: 'fluxo', rotulo: 'Fluxo e pessoas' }, { id: 'pontos', rotulo: 'Pontos' }, { id: 'saude', rotulo: 'Saúde' }, { id: 'tema', rotulo: 'Por tema' }, { id: 'sprint', rotulo: 'Sprint' }, { id: 'qa', rotulo: 'Esteira de QA' }, { id: 'releases', rotulo: 'Releases' }],
     abasDe: abasDe,
-    titulo: function (r) { return 'Painéis · ' + ({ visao: 'Visão geral', fluxo: 'Fluxo e pessoas', pontos: 'Pontos', saude: 'Saúde', tema: 'Por tema', sprint: 'Sprint', qa: 'Esteira de QA' }[r.aba] || ''); },
+    titulo: function (r) { return 'Painéis · ' + ({ visao: 'Visão geral', fluxo: 'Fluxo e pessoas', pontos: 'Pontos', saude: 'Saúde', tema: 'Por tema', sprint: 'Sprint', qa: 'Esteira de QA', releases: 'Releases' }[r.aba] || ''); },
     render: function (el, ctx) {
       css();
       var alvo = alvoDe(ctx.param);
@@ -1532,10 +1558,21 @@
       if (ctx.aba === 'tema') return porTema(ctx);
       if (ctx.aba === 'sprint') return raiz.AXIS_TV_PAINEL ? raiz.AXIS_TV_PAINEL.render(ctx) : '';
       if (ctx.aba === 'qa') return painelQa(ctx);
+      if (ctx.aba === 'releases') return painelReleases(ctx);
       return visao(ctx, alvo);
     },
     depois: function (el, ctx) {
       if (ctx.aba === 'sprint') { if (raiz.AXIS_TV_PAINEL) raiz.AXIS_TV_PAINEL.depois(el, ctx); return; }
+      if (ctx.aba === 'releases') {
+        Array.prototype.forEach.call(el.querySelectorAll('[data-rel]'), function (i) {
+          i.addEventListener('input', function () {
+            _relF[i.getAttribute('data-rel')] = i.value;
+            var box = el.querySelector('#gx-rel');
+            if (box) box.innerHTML = listaReleases(ctx);
+          });
+        });
+        return;
+      }
       var alvo = alvoDe(ctx.param);
       ligaSeletorMes(el);
       Array.prototype.forEach.call(el.querySelectorAll('[data-pt]'), function (s) {

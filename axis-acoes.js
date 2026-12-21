@@ -115,6 +115,30 @@
   /* O PAINEL DE QA (AX-2653): das passagens de todos os cards. Tempo medio por
      etapa (fila, testando, total), taxa de devolucao, throughput por QA e por
      sprint, fixes reprovados no Teste de Release e a lista dos cards na esteira. */
+  /* AS RELEASES DOCUMENTADAS (AX-2655): o registro mora nos cards
+     (`release_qa`, gravado pelo servidor). Agrupa e filtra por versao,
+     repositorio, card e periodo. */
+  function releasesDe(lista, filtro) {
+    var f = filtro || {}, por = {};
+    var tem = function (a, b) { return !b || txt(a).toLowerCase().indexOf(txt(b).toLowerCase()) >= 0; };
+    (lista || []).forEach(function (m) {
+      var r = m && m.release_qa;
+      if (!r || !r.id || m.mesclado_em) return;
+      var x = por[r.id] || (por[r.id] = { id: r.id, repo: r.repo || '', numero: r.numero || '', versao: '', pr_url: '', tag_url: '', relatorio: r.relatorio || '', em: '', cards: [], reprovados: 0 });
+      if (r.versao) x.versao = r.versao;
+      if (r.pr_url) x.pr_url = r.pr_url;
+      if (r.tag_url) x.tag_url = r.tag_url;
+      if (txt(r.em) > x.em) x.em = txt(r.em);
+      var res = m.release_resultado && m.release_resultado.resultado ? m.release_resultado.resultado : 'aprovado';
+      if (/reprov/.test(res)) x.reprovados++;
+      x.cards.push({ codigo: m.codigo || m.id, titulo: txt(m.titulo), resultado: res, qa: txt(m.qa) });
+    });
+    return Object.keys(por).map(function (k) { return por[k]; }).filter(function (x) {
+      return tem(x.versao, f.versao) && tem(x.repo, f.repo) && (!f.de || x.em >= f.de) && (!f.ate || x.em <= f.ate) &&
+        (!txt(f.card) || x.cards.some(function (c) { return tem(c.codigo, f.card) || tem(c.titulo, f.card); }));
+    }).sort(function (a, b) { return a.em < b.em ? 1 : a.em > b.em ? -1 : 0; });
+  }
+
   function painelQa(lista, agora) {
     var ag = agora || new Date().toISOString();
     var porEtapa = {}, porQa = {}, porSprint = {}, cards = [], fechadas = 0, devolvidas = 0, fixReprovados = [];
@@ -1561,7 +1585,7 @@
     STATUS_ADMIN: STATUS_ADMIN, STATUS_DEV: STATUS_DEV, ETAPAS_DO_DEV: ETAPAS_DO_DEV, rotulo: rotulo,
     etapasDoSeletor: etapasDoSeletor, horasDaEntrega: horasDaEntrega, sprintOpcoes: sprintOpcoes,
     // Esteira de QA (EP-035): os tempos de cada card, para o item e o painel de QA.
-    temposQa: temposQa, passagemAbertaQa: passagemAbertaQa, caminhoQa: caminhoQa, painelQa: painelQa
+    temposQa: temposQa, passagemAbertaQa: passagemAbertaQa, caminhoQa: caminhoQa, painelQa: painelQa, releasesDe: releasesDe
   };
   Object.assign(REGRAS, REGRAS_DO_DEV);
   Object.assign(api, { SUB: SUB, donoDoCard: donoDoCard, mostraNoPainel: mostraNoPainel, doMeuTime: doMeuTime, timeDeOutro: timeDeOutro,
@@ -1988,6 +2012,9 @@
       }
       try {
         var rq = await H.api('qa-mover', corpo);
+        // A RELEASE DOCUMENTADA (AX-2655): o relatorio e o GitHub, refeitos a cada card.
+        if (rq && rq.release) H.toast('Release ' + (rq.release.versao || rq.release.id) + ': relatório com ' + rq.release.cards + ' card(s); GitHub ' + rq.release.git + '.',
+                                      /^publicado/.test(rq.release.git) ? '' : 'erro');
         if (reprova) H.toast(cod(m) + ': reprovado no release; aberta a Sustentação ' + ((rq && rq.sustentacao && rq.sustentacao.codigo) || '') + '.');
         else H.toast(cod(m) + ': ' + (!v.destino ? 'o teste agora é de ' + (txt(v.qa) || 'ninguém') + '.'
           : v.destino === 'em_andamento' ? 'devolvida ao dev.' : 'agora em ' + rotEtapa(v.destino) + '.'));

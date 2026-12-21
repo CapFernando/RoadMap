@@ -27053,6 +27053,74 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
                /caminhoQa\(alvoQ\) !== 'fix'/.test(WK) && /reprovar = true/.test(lerTela('axis-acoes.js')) && /ck_smoke/.test(lerTela('axis-acoes.js')),
                'QA: o resultado do release e do servidor; so a rota qa-mover reprova, e so o fix em Teste de Release');
           }
+          /* A RELEASE DOCUMENTADA E LIGADA AO GIT (AX-2655), executada com a chave LIGADA. */
+          {
+            const iniR = WK.indexOf('const RELEASE_RE_PR'), fimR = WK.indexOf('function recusaMovimentosQa');
+            const mk = (ligada, token) => new Function('ESTEIRA_QA_LIGADA', 'TRAVA_GIT_ORG', 'AXIS_URL', 'caminhoQa', 'travaGitLigada',
+              WK.slice(iniR, fimR) + '\nreturn { chaveRelease, membrosRelease, notasRelease, comentarioRelease, pdfRelatorio, pdfQuebra, blocosRelatorioRelease, registraReleaseQa, publicaReleaseGit };')(
+              ligada, 'audaxcapitalsa', 'https://axis/axis.html', (m) => (m && m.tipo === 'sustentacao' ? 'fix' : 'evolucao'), () => token);
+            const R = mk(true, true);
+            const k1 = R.chaveRelease({ pr_release: 'https://github.com/audaxcapitalsa/axcred/pull/812', versao: 'v1.4.0' }, {});
+            const k2 = R.chaveRelease({ pr_release: '#812', repositorios: 'axcred, axcob', versao: 'v1.4.0' }, {});
+            const k3 = R.chaveRelease({}, { git_prova: { main_pr: 'https://github.com/audaxcapitalsa/axcob/pull/9' } });
+            const k4 = R.chaveRelease({ pr_release: 'https://github.com/outra/repo/pull/1' }, {});
+            ok(k1.id === 'rel-axcred-812' && k2.id === k1.id && k1.tag_url === 'https://github.com/audaxcapitalsa/axcred/releases/tag/v1.4.0' &&
+               k1.relatorio === 'a/rel-axcred-812' && /^a\/[a-z0-9-]+$/.test(k1.relatorio) && k3.id === 'rel-axcob-9' && !k3.tag_url && k4 === null,
+               'QA release: a chave junta os cards pelo PR de release da organizacao (link, #numero com o repositorio ou a main do card)', JSON.stringify([k1, k3, k4]));
+            const ck = { versao: 'v1.4.0', repositorios: 'axcred', pr_release: '#812', commit_homolog: 'abc1234', commit_main: 'abc1234', deploy_em: '21/12/2026 18:30',
+                         migrations: 'nao_ha', variaveis: 'iguais', smoke: 'conferi o CPF 123.456.789-00 em produção' };
+            const pass = (res, extra) => [Object.assign({ etapa: 'teste_release', qa: 'Marina', fila_em: '2026-12-22T10:00:00Z', fim_em: '2026-12-22T12:00:00Z', resultado: res, checklist: ck,
+                                                       evidencias: [{ chave: 'a/x', nome: 'print-producao.png' }] }, extra || {})];
+            const D = { melhorias: [
+              { id: 'a', codigo: 'AX-1', titulo: 'Exportação de borderô', tipo: 'evolucao', qa: 'Marina', qa_testes: pass('aprovado'), anexos: [] },
+              { id: 'b', codigo: 'AX-2', titulo: 'Correção do cálculo', tipo: 'sustentacao', qa: 'Marina', qa_testes: pass('reprovado'), anexos: [],
+                release_resultado: { resultado: 'reprovado no release', motivo: 'o cliente João Silva ficou sem desconto', sustentacao_id: 'c' } },
+              { id: 'c', codigo: 'AX-3', titulo: 'Correção: Correção do cálculo', tipo: 'sustentacao' }] };
+            const putados = [];
+            const env = { ANEXOS: { put: async (k, b, o) => { putados.push({ k, b, o }); } } };
+            (async () => {
+              const r1 = await R.registraReleaseQa(env, D, D.melhorias[0], ck);
+              const r2 = await R.registraReleaseQa(env, D, D.melhorias[1], ck);
+              const pdf = putados[1].b, txtPdf = Array.from(pdf).map(c => String.fromCharCode(c)).join('');
+              ok(r1.membros.length === 1 && r2.membros.length === 2 && D.melhorias[0].release_qa.id === 'rel-axcred-812' &&
+                 D.melhorias[0].anexos.filter(x => x.chave === 'a/rel-axcred-812').length === 1 && D.melhorias[1].anexos.length === 1 && !D.melhorias[2].release_qa &&
+                 r2.membros[1].sustentacao === 'AX-3' && putados.length === 2 && putados[1].k === 'a/rel-axcred-812' && putados[1].o.httpMetadata.contentType === 'application/pdf',
+                 'QA release: cada card que sai do Teste de Release entra na release, que refaz o PDF na mesma chave e o anexa a todos os cards dela');
+              ok(/^%PDF-1\.4/.test(txtPdf) && /%%EOF\n$/.test(txtPdf) && /\/Count \d+/.test(txtPdf) && txtPdf.indexOf('Corre\xe7\xe3o do c\xe1lculo') >= 0 &&
+                 /startxref\n(\d+)/.test(txtPdf) && txtPdf.slice(+txtPdf.match(/startxref\n(\d+)/)[1]).startsWith('xref') && pdf.every(b => b < 256),
+                 'QA release: o relatorio e um PDF valido (xref certo, acentos em WinAnsi)');
+              const notas = R.notasRelease(r2.rel, ck, r2.membros), com = R.comentarioRelease(r2.rel, ck, r2.membros);
+              ok(/AX-1/.test(notas) && /reprovado no release \(correção em AX-3\)/.test(notas) && /- \[x\] Variáveis e chaves: iguais/.test(com) &&
+                 !/João|123\.456|print-producao/.test(notas + com),
+                 'QA release: o git leva so cards, resultado e checklist; motivo, smoke test e evidencias ficam no AXIS (LGPD)');
+              const chamadas = [];
+              const gh = (existe) => async (url, o) => { chamadas.push((o.method || 'GET') + ' ' + url.replace('https://api.github.com/repos/audaxcapitalsa/axcred', ''));
+                if (/releases\/tags/.test(url)) return existe ? { ok: true, status: 200, json: async () => ({ id: 7 }) } : { ok: false, status: 404 };
+                if (/comments\?/.test(url)) return { ok: true, status: 200, json: async () => existe ? [{ id: 55, body: '<!-- axis-release:rel-axcred-812 -->' }] : [] };
+                return { ok: true, status: 201, json: async () => ({ html_url: 'https://github.com/x' }) }; };
+              const g1 = await R.publicaReleaseGit({ GH_ORG_TOKEN: 't' }, r2, gh(false));
+              const g2 = await R.publicaReleaseGit({ GH_ORG_TOKEN: 't' }, r2, gh(true));
+              const g0 = await mk(true, false).publicaReleaseGit({}, r2, gh(false));
+              ok(g1.ok && g2.ok && !g0.ok && chamadas.join('|') ===
+                 'GET /releases/tags/v1.4.0|POST /releases|GET /issues/812/comments?per_page=100|POST /issues/812/comments|' +
+                 'GET /releases/tags/v1.4.0|PATCH /releases/7|GET /issues/812/comments?per_page=100|PATCH /issues/comments/55',
+                 'QA release: publica a Release (tag) e comenta no PR; na segunda vez atualiza as mesmas, sem duplicar', chamadas.join('|'));
+              const R0 = mk(false, true);
+              ok((await R0.registraReleaseQa(env, { melhorias: [] }, { id: 'z' }, ck)) === null, 'QA release: com a chave desligada nada e registrado');
+            })().catch(e => ok(false, 'QA release: execucao', e.stack));
+            const AC = require('./axis-acoes.js');
+            const lst = [{ codigo: 'AX-1', titulo: 'Borderô', release_qa: { id: 'r1', repo: 'axcred', versao: 'v1.4.0', em: '2026-12-21' } },
+                         { codigo: 'AX-2', titulo: 'Cálculo', release_qa: { id: 'r1', repo: 'axcred', em: '2026-12-22' }, release_resultado: { resultado: 'reprovado no release' } },
+                         { codigo: 'AX-9', titulo: 'Outro', release_qa: { id: 'r2', repo: 'axcob', versao: 'v2.0', em: '2026-11-02' } }];
+            const todas = AC.releasesDe(lst, {}), porCard = AC.releasesDe(lst, { card: 'ax-9' }), porPer = AC.releasesDe(lst, { de: '2026-12-01', ate: '2026-12-31' }),
+                  porRepo = AC.releasesDe(lst, { repo: 'CRED', versao: '1.4' });
+            ok(todas.length === 2 && todas[0].id === 'r1' && todas[0].cards.length === 2 && todas[0].reprovados === 1 && todas[0].em === '2026-12-22' &&
+               porCard.length === 1 && porCard[0].id === 'r2' && porPer.length === 1 && porRepo.length === 1,
+               'QA release: a busca de releases por versao, repositorio, card e periodo');
+            ok(/regRelQ = await registraReleaseQa\(env, atualQ, alvoQ, ckRelQ\)/.test(WK) && WK.indexOf('publicaReleaseGit(env, regRelQ)') > WK.indexOf("const putQ = await gh('contents/'") &&
+               /'release_resultado', 'release_qa'\]/.test(WK) && /id: 'releases', rotulo: 'Releases'/.test(lerTela('axis-tela-paineis.js')) && /m\.release_qa && m\.release_qa\.id/.test(lerTela('axis-tela-item.js')),
+               'QA release: o qa-mover registra antes de gravar e publica no git depois; o registro e do servidor; tela de busca e link no card');
+          }
           ok(/analise_qa: 'Análise QA'/.test(WK) && /nova === 'analise_qa' \|\| nova === 'validacao_area'[^\n]*precisa = 'homolog'/.test(WK),
              'QA: a trava do git conhece a Analise QA e cobra o link de homolog');
         }
