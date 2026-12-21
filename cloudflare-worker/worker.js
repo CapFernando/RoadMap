@@ -3266,7 +3266,7 @@ const ETAPAS_QUE_O_DEV_MOVE = ['em_andamento', 'validacao_area', 'validacao'];
  * listas de etapa ja conhecem `analise_qa` (sem card nela, nao mudam nada) para
  * que ligar seja trocar so isto. A chave vai no quem-sou e no login
  * (`esteira_qa`), e e por ela que as telas mostram a coluna. */
-const ESTEIRA_QA_LIGADA = false;
+const ESTEIRA_QA_LIGADA = true;
 const ETAPA_QA = 'analise_qa';
 
 /* ═══ QUEM MOVE CADA ETAPA (EP-035, AX-2651) ═══════════════════════════════
@@ -3294,7 +3294,7 @@ const ETAPA_QA = 'analise_qa';
  * VALE PARA QUEM SAI DE EM ANDAMENTO COM A CHAVE LIGADA (a partir de
  * ESTEIRA_QA_DESDE): o card que ja tinha passado dessa etapa segue as regras de
  * antes ate concluir. O carimbo `esteira_qa_em` e o que separa os dois. */
-const ESTEIRA_QA_DESDE = '';   // AAAA-MM-DD da virada; vazio = vale desde que a chave ligar
+const ESTEIRA_QA_DESDE = '2026-12-21';   // AAAA-MM-DD da virada; vazio = vale desde que a chave ligar
 const ETAPA_TESTE_RELEASE = 'teste_release';
 const QA_ETAPAS_DA_ESTEIRA = ['analise_qa', 'validacao_area', 'validacao', 'release', 'teste_release'];
 const QA_MATRIZ = {
