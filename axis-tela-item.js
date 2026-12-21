@@ -695,6 +695,22 @@
     // QUEM TESTA (esteira de QA, AX-2652): o QA do card e as voltas ao dev.
     if (m.qa || m.qa_devolucoes) row('QA', (m.qa ? H.esc(m.qa) : '<span class="dim">sem QA</span>') +
       (m.qa_devolucoes ? ' <span class="dim">· voltou ao dev ' + Number(m.qa_devolucoes) + 'x</span>' : ''));
+    /* AS PASSAGENS PELO QA (AX-2653): tempos do card e cada teste, com o
+       resultado, o motivo e o roteiro. */
+    var ACq = window.AXIS_ACOES;
+    if (ACq && ACq.temposQa && Array.isArray(m.qa_testes) && m.qa_testes.length) {
+      var tq = ACq.temposQa(m);
+      var hq = function (x) { return x.toFixed(1).replace('.', ',') + ' h'; };
+      row('Tempo no QA', '<span class="mono">' + hq(tq.total) + '</span> <span class="dim">· fila ' + hq(tq.fila) + ' · testando ' + hq(tq.testando) + ' · ' + tq.passagens + ' passagem(ns)</span>');
+      row('Testes', m.qa_testes.slice().reverse().slice(0, 8).map(function (p) {
+        var res = p.fim_em ? ({ aprovado: 'aprovado', devolvido: 'devolvido ao dev', movido: 'movido pelo PM/PO', reprovado: 'reprovado' }[p.resultado] || p.resultado || 'saiu') : (p.inicio_em ? 'testando' : 'na fila');
+        return '<div style="font-size:12.5px"><b>' + H.esc((H.ETAPA_POR_ID[p.etapa] || {}).rotulo || p.etapa) + '</b> · ' + H.esc(p.qa || 'sem QA') + ' · ' + H.esc(res) +
+          ' <span class="dim">' + H.esc(String(p.fila_em || '').slice(0, 16).replace('T', ' ')) + '</span>' +
+          (p.motivo ? '<div class="dim">Motivo: ' + H.esc(p.motivo) + '</div>' : '') +
+          (p.roteiro ? '<div class="dim">Roteiro: ' + H.esc(String(p.roteiro).slice(0, 300)) + '</div>' : '') +
+          ((p.evidencias || []).length ? '<div class="dim">' + p.evidencias.length + ' evidência(s) nos anexos</div>' : '') + '</div>';
+      }).join(''));
+    }
     /* QUEM PEDIU SE EDITA DAQUI (`m-solicitante`, admin.html), com a sugestao
        dos colaboradores: o gesto `solicitante` de axis-acoes.js. */
     var AC = window.AXIS_ACOES;

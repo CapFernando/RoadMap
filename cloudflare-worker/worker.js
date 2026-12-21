@@ -3345,7 +3345,7 @@ function movimentoQa(m, de, para, papeis, motivo) {
   // O fix vai ao PM/PO direto so com a homologacao ja registrada (regra de antes da esteira).
   if (!passo && caminhoQa(m) === 'fix' && de === 'em_andamento' && para === 'validacao' && homologada(m)) passo = 'dev';
   if (passo && (tem(passo) || (passo === 'pmpo' && tem('admin')))) {
-    return { ok: true, tipo: 'passo' };
+    return { ok: true, tipo: 'passo', quem: passo };
   }
   if (para === 'em_andamento' && QA_QUEM_DEVOLVE[de]) {
     const quem = QA_QUEM_DEVOLVE[de];
@@ -3378,6 +3378,13 @@ function papeisQa(ident, papelConta, m) {
   return papeis;
 }
 const normaNomeQa = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+/** A pessoa da sessao e o QA deste card? (nome da conta ou nomes declarados) */
+function ehQaDoCard(ident, m) {
+  const u = (ident && ident.usuario) || {};
+  const meus = [...String(u.nome_demandas || '').split(/[\/,;]/), String(u.nome || '')]
+    .map(x => x.trim()).filter(Boolean).map(normaNomeQa);
+  return !!(m && m.qa) && meus.includes(normaNomeQa(m.qa));
+}
 function ehDevDoCard(ident, m) {
   const u = (ident && ident.usuario) || {};
   const meus = [...String(u.nome_demandas || '').split(/[\/,;]/), String(u.nome || '')]
@@ -3402,15 +3409,37 @@ function travaMovimentosQa(recebido, servidor, ident, papelConta, quem) {
     const de = String(velha.status_planejamento || '');
     const para = String(m.status_planejamento || '');
     const motivo = m.qa_motivo;
-    delete m.qa_motivo;
+    const roteiro = String(m.qa_roteiro || '').trim().slice(0, 4000);
+    const evidencias = evidenciasValidas(m.qa_evidencias);
+    delete m.qa_motivo; delete m.qa_roteiro; delete m.qa_evidencias;
     // Os campos da esteira sao do servidor: o corpo nao os reescreve.
-    for (const k of ['esteira_qa_em', 'qa_devolucoes', 'qa_trilha']) {
-      if (velha[k] === undefined) delete m[k]; else m[k] = velha[k];
+    for (const k of ['esteira_qa_em', 'qa_devolucoes', 'qa_trilha', 'qa_testes']) {
+      if (velha[k] === undefined) delete m[k]; else m[k] = JSON.parse(JSON.stringify(velha[k]));
     }
     if (de === para || !esteiraQaVale(velha, hoje) || m.epico === true) continue;
     const r = movimentoQa(m, de, para, papeisQa(ident, papelConta, m), motivo);
     if (!r.ok) { recusas.push({ id: m.id, codigo: m.codigo || m.id, de, para, motivo: r.motivo, campo: r.campo || '' }); continue; }
     if (r.tipo === 'antes') continue;
+    /* O PASSO DO QA LEVA O ROTEIRO E A EVIDENCIA (AX-2653): sem eles, recusa. */
+    if (r.tipo === 'passo' && r.quem === 'qa' && (roteiro.length < 10 || !evidencias.length)) {
+      recusas.push({ id: m.id, codigo: m.codigo || m.id, de, para, campo: !evidencias.length ? 'evidencia' : 'roteiro',
+                     motivo: 'Para seguir, informe o roteiro testado (pelo menos 10 caracteres) e anexe ao menos uma evidência (print, vídeo ou log).' });
+      continue;
+    }
+    // O que fecha a passagem aberta: resultado, motivo, roteiro e evidencias.
+    const aberta = passagemAberta(m);
+    if (aberta && aberta.etapa === de) {
+      aberta.resultado = r.tipo === 'devolucao' ? 'devolvido' : r.tipo === 'fora' ? 'movido' : 'aprovado';
+      if (motivo) aberta.motivo = String(motivo).trim().slice(0, 1000);
+      if (roteiro) aberta.roteiro = roteiro;
+      if (evidencias.length) aberta.evidencias = evidencias;
+    }
+    // A evidencia tambem entra nos anexos do card, onde as telas ja a mostram e baixam.
+    if (evidencias.length) {
+      const ja = new Set((Array.isArray(m.anexos) ? m.anexos : []).map(x => x && x.chave));
+      m.anexos = (Array.isArray(m.anexos) ? m.anexos : []).concat(evidencias.filter(e => !ja.has(e.chave))
+        .map(e => ({ nome: 'Evidência QA · ' + e.nome, tipo: e.tipo, chave: e.chave })));
+    }
     if (de === 'em_andamento' && !m.esteira_qa_em) m.esteira_qa_em = hoje;
     if (r.tipo === 'devolucao') m.qa_devolucoes = (Number(velha.qa_devolucoes) || 0) + 1;
     m.qa_trilha = (Array.isArray(velha.qa_trilha) ? velha.qa_trilha : []).concat([{
@@ -3516,9 +3545,52 @@ function atribuiQaAuto(data, contas, fila) {
   }
   return feitos;
 }
+/* ═══ AS PASSAGENS PELO QA (EP-035, AX-2653) ══════════════════════════════
+ *
+ * "Acompanhar o tempo de cada teste e guardar as evidencias, para medir o
+ *  trabalho de QA." Cada entrada numa etapa do QA abre um registro em
+ * `qa_testes`: { etapa, qa, fila_em, inicio_em, fim_em, resultado, motivo,
+ * roteiro, evidencias }. O "Iniciar teste" marca o `inicio_em`; a saida fecha.
+ *
+ * QUEM ABRE E FECHA E A ETAPA DO CARD, conferida em toda gravacao: assim o que
+ * o sistema move sozinho (a main que leva ao Teste de Release, a area vencida
+ * que segue ao PM/PO) tambem fica registrado. O movimento do QA, antes, deixa
+ * na passagem aberta o resultado, o motivo, o roteiro e as evidencias. */
+function passagemAberta(m) {
+  const l = Array.isArray(m && m.qa_testes) ? m.qa_testes : [];
+  const u = l[l.length - 1];
+  return u && !u.fim_em ? u : null;
+}
+function evidenciasValidas(lista) {
+  return (Array.isArray(lista) ? lista : []).filter(e => e && /^a\/[a-z0-9-]+$/.test(String(e.chave || '')))
+    .slice(0, 10).map(e => ({ chave: String(e.chave), nome: limpaTexto(e.nome, 160) || 'evidencia', tipo: String(e.tipo || '').slice(0, 80) }));
+}
+function passagensQa(data, agora) {
+  if (!ESTEIRA_QA_LIGADA || !data || !Array.isArray(data.melhorias)) return;
+  const quando = agora || new Date().toISOString();
+  for (const m of data.melhorias) {
+    if (!m || m.oculto || m.mesclado_em || m.epico === true) continue;
+    const aberta = passagemAberta(m);
+    const etapa = String(m.status_planejamento || '');
+    const noQa = qaNaEtapaDoQa(m);
+    if (!noQa && !aberta) continue;
+    if (aberta && (!noQa || aberta.etapa !== etapa)) {
+      aberta.fim_em = quando;
+      if (!aberta.resultado) aberta.resultado = etapa === 'em_andamento' ? 'devolvido' : 'aprovado';
+    }
+    if (noQa && (!aberta || aberta.etapa !== etapa)) {
+      m.qa_testes = (Array.isArray(m.qa_testes) ? m.qa_testes : []).concat([{ etapa, qa: String(m.qa || ''), fila_em: quando,
+        inicio_em: '', fim_em: '', resultado: '', motivo: '', roteiro: '', evidencias: [] }]).slice(-40);
+    } else if (noQa && aberta && m.qa && aberta.qa !== m.qa) {
+      aberta.qa = String(m.qa);
+    }
+  }
+}
 async function esteiraQaAtribui(env, data, fila) {
   if (!ESTEIRA_QA_LIGADA) return [];
-  return atribuiQaAuto(data, await contasQaAtivas(env), fila);
+  const feitos = atribuiQaAuto(data, await contasQaAtivas(env), fila);
+  passagensQa(data);
+  return feitos;
 }
 
 function recusaMovimentosQa(recusas, headers) {
@@ -7766,7 +7838,9 @@ async function rotear(request, env, _histFila) {
       // ehDev() cobre conta por pessoa (token) E as senhas compartilhadas. Antes
       // olhava so a senha crua: quem entrou pela propria conta nao tinha senha no
       // corpo, caia no captcha e nao conseguia anexar.
-      const autorizado = (await ehDev()) || senhaOk(body.senha) || devOk(body.senha);
+      // O QA isolado (consulta + marca QA) anexa a evidencia do teste (AX-2653).
+      const autorizado = (await ehDev()) || senhaOk(body.senha) || devOk(body.senha) ||
+        (ESTEIRA_QA_LIGADA && !!(_ident && _ident.usuario && _ident.usuario.qa));
       if (!autorizado) {
         const ts = await turnstileOk(env, body.turnstile, ip);
         if (!ts.ok) {
@@ -7799,6 +7873,8 @@ async function rotear(request, env, _histFila) {
         pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
         csv: 'text/csv', txt: 'text/plain', md: 'text/markdown',
         json: 'application/json', zip: 'application/zip',
+        // Evidencia de teste (esteira de QA, AX-2653): video e log, so para baixar.
+        mp4: 'video/mp4', webm: 'video/webm', log: 'text/plain',
         /* HTML para estudo e spike do dev. Entra como o `svg`: o perigo nunca
            foi o formato, foi o modo de abrir. Esta rota marca
            `Content-Disposition: attachment` para tudo que nao esta em
@@ -9259,7 +9335,9 @@ async function rotear(request, env, _histFila) {
       const motivoQ = limpaTexto(body.motivo, 1000) || '';
       // `qa` troca quem testa (AX-2652); sem `etapa`, o card fica onde esta.
       const trocaQ = typeof body.qa === 'string';
-      if (paraQ ? !SP_PARA_STATUS[paraQ] : !trocaQ) {
+      // `iniciar` marca o inicio do teste (AX-2653).
+      const iniciaQ = body.iniciar === true;
+      if (paraQ ? !SP_PARA_STATUS[paraQ] : !(trocaQ || iniciaQ)) {
         return json({ error: 'etapa', detail: 'Informe a etapa de destino.' }, 400, headers);
       }
       for (let tentQ = 0; ; tentQ++) {
@@ -9289,12 +9367,25 @@ async function rotear(request, env, _histFila) {
           if (paraQ === 'concluido' && !alvoQ.concluido_em) alvoQ.concluido_em = hojeBR();
         }
         alvoQ.qa_motivo = motivoQ;
+        alvoQ.qa_roteiro = limpaTexto(body.roteiro, 4000) || '';
+        alvoQ.qa_evidencias = Array.isArray(body.evidencias) ? body.evidencias : [];
         if (trocaQ) alvoQ.qa = limpaTexto(body.qa, 120) || '';
         const recQ = recusaMovimentosQa(travaMovimentosQa(atualQ, baseQ, identQ, identQ.papel, quemQ), headers);
         if (recQ) return recQ;
         const contasQ = await contasQaAtivas(env);
         if (travaQaManual(atualQ, baseQ, identQ, identQ.papel, quemQ, contasQ, _histFila).length) {
           return json({ error: 'qa', detail: 'O QA escolhido precisa ser um QA ativo e não pode ser o dev do card.' }, 400, headers);
+        }
+        if (iniciaQ) {
+          passagensQa(atualQ);   // a passagem da etapa atual existe antes de marcar o inicio
+          const abQ = passagemAberta(alvoQ);
+          if (!abQ) return json({ error: 'fora_do_qa', detail: 'O card não está numa etapa do QA.' }, 409, headers);
+          if (!ehQaDoCard(identQ, alvoQ) && identQ.papel !== 'admin') {
+            return json({ error: 'nao_seu_teste', detail: 'Este teste está com ' + (alvoQ.qa || 'outro QA') + '. Peça a troca antes de iniciar.' }, 403, headers);
+          }
+          if (abQ.inicio_em) return json({ error: 'ja_iniciado', detail: 'O teste já foi iniciado em ' + abQ.inicio_em.slice(0, 16).replace('T', ' ') + '.' }, 409, headers);
+          abQ.inicio_em = new Date().toISOString();
+          if (!abQ.qa) abQ.qa = String(alvoQ.qa || quemQ);
         }
         const homQ = entrandoSemHomologacao(atualQ, baseQ);
         if (homQ.length) {
@@ -9324,7 +9415,7 @@ async function rotear(request, env, _histFila) {
         tiraInicioDoBacklog(atualQ);
         marcaDadosBiPorTema(atualQ);
         atualQ.atualizado_em = new Date().toISOString();
-        const msgQ = 'chore: ' + (alvoQ.codigo || alvoQ.id) + ' ' + (paraQ ? (TRAVA_GIT_NOME[paraQ] || paraQ) : 'QA ' + (alvoQ.qa || '-')) + ' por ' + quemQ + ' (QA)';
+        const msgQ = 'chore: ' + (alvoQ.codigo || alvoQ.id) + ' ' + (paraQ ? (TRAVA_GIT_NOME[paraQ] || paraQ) : iniciaQ ? 'teste iniciado' : 'QA ' + (alvoQ.qa || '-')) + ' por ' + quemQ + ' (QA)';
         const putQ = await gh('contents/' + FILE_PATH, {
           method: 'PUT',
           body: JSON.stringify({ message: msgQ, content: toB64(textoDaBase(atualQ)), sha: fileQ.sha }),
@@ -9335,6 +9426,7 @@ async function rotear(request, env, _histFila) {
           return json({ error: 'Falha ao salvar', detail: t.slice(0, 200) }, 502, headers);
         }
         return json({ ok: true, codigo: alvoQ.codigo || '', etapa: alvoQ.status_planejamento, qa: alvoQ.qa || '',
+                      qa_testes: alvoQ.qa_testes || [],
                       qa_devolucoes: alvoQ.qa_devolucoes || 0 }, 200, headers);
       }
     }

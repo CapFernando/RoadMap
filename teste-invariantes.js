@@ -26962,6 +26962,57 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
                /colunaSeFaltar\(db, 'usuario', 'v2_id', 'TEXT'\)/.test(WK) && /op === 'v2-id'/.test(WK),
                'QA: o aviso de teste vai direto ao QA pelo id da V2 da conta');
           }
+          /* TEMPO E EVIDENCIAS DO TESTE (AX-2653), executado com a chave LIGADA. */
+          {
+            const iniP = WK.indexOf('const ESTEIRA_QA_DESDE');
+            const fimP = WK.indexOf('async function esteiraQaAtribui');
+            const norma = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+            const P = new Function('ESTEIRA_QA_LIGADA', 'hojeBR', 'homologada', 'TRAVA_GIT_NOME', 'ETAPA_QA', 'limpaTexto', 'json',
+              WK.slice(iniP, fimP) + '\nreturn { passagensQa, travaMovimentosQa, passagemAberta };')(
+              true, () => '2026-12-22', () => false, {}, 'analise_qa', (t, n) => String(t || '').slice(0, n), (o) => o);
+            const card = { id: 'p', tipo: 'evolucao', status_planejamento: 'analise_qa', qa: 'Marina', esteira_qa_em: '2026-12-22', dev: 'Jose Caio' };
+            const D = { melhorias: [card] };
+            P.passagensQa(D, '2026-12-22T10:00:00.000Z');
+            const ab = P.passagemAberta(card);
+            ok(!!ab && ab.etapa === 'analise_qa' && ab.qa === 'Marina' && ab.fila_em === '2026-12-22T10:00:00.000Z' && !ab.inicio_em,
+               'QA: a entrada numa etapa do QA abre a passagem, com o QA e a hora da fila');
+            ab.inicio_em = '2026-12-22T11:00:00.000Z';
+            const srv = JSON.parse(JSON.stringify(D));
+            const ident = { usuario: { qa: true, nome: 'Marina' } };
+            const semEv = { melhorias: [Object.assign({}, JSON.parse(JSON.stringify(card)), { status_planejamento: 'validacao_area', qa_roteiro: 'abri a tela e filtrei' })] };
+            const r1 = P.travaMovimentosQa(semEv, srv, ident, 'consulta', 'Marina');
+            ok(r1.length === 1 && r1[0].campo === 'evidencia', 'QA: sem evidencia o passo do QA e recusado', JSON.stringify(r1));
+            const comEv = { melhorias: [Object.assign({}, JSON.parse(JSON.stringify(card)), { status_planejamento: 'validacao_area',
+              qa_roteiro: 'abri a tela e filtrei por data', qa_evidencias: [{ chave: 'a/abc-123', nome: 'print.png', tipo: 'image/png' }],
+              qa_testes: [] })] };
+            const r2 = P.travaMovimentosQa(comEv, srv, ident, 'consulta', 'Marina');
+            const c2 = comEv.melhorias[0];
+            P.passagensQa(comEv, '2026-12-22T12:00:00.000Z');
+            const p0 = c2.qa_testes[0], p1 = c2.qa_testes[1];
+            ok(r2.length === 0 && p0.inicio_em === '2026-12-22T11:00:00.000Z' && p0.fim_em === '2026-12-22T12:00:00.000Z' &&
+               p0.resultado === 'aprovado' && p0.roteiro && p0.evidencias.length === 1 &&
+               (c2.anexos || []).some(a => a.chave === 'a/abc-123') && p1 && p1.etapa === 'validacao_area' && !p1.fim_em,
+               'QA: o passo com roteiro e evidencia fecha a passagem (o corpo nao apaga a de antes), guarda a evidencia nos anexos e abre a da etapa seguinte',
+               JSON.stringify(c2.qa_testes));
+            const AC = require('./axis-acoes.js');
+            const t = AC.temposQa({ qa_testes: [{ fila_em: '2026-12-22T10:00:00Z', inicio_em: '2026-12-22T11:00:00Z', fim_em: '2026-12-22T13:00:00Z', resultado: 'devolvido' },
+                                                { fila_em: '2026-12-22T14:00:00Z', inicio_em: '', fim_em: '' }], qa_devolucoes: 1 }, '2026-12-22T15:00:00Z');
+            ok(t.fila === 2 && t.testando === 2 && t.total === 4 && t.passagens === 2 && t.devolvidas === 1 && t.voltas === 1,
+               'QA: os tempos do card — fila, testando, total no QA e voltas ao dev', JSON.stringify(t));
+            const pn = AC.painelQa([
+              { id: 'a', codigo: 'AX-1', tipo: 'sustentacao', sprint_po: 'S4-12-2026', qa: 'Marina', status_planejamento: 'concluido',
+                qa_testes: [{ etapa: 'teste_release', qa: 'Marina', fila_em: '2026-12-22T10:00:00Z', inicio_em: '2026-12-22T10:30:00Z', fim_em: '2026-12-22T11:00:00Z', resultado: 'reprovado' }] },
+              { id: 'b', codigo: 'AX-2', tipo: 'evolucao', sprint_po: 'S4-12-2026', qa: 'Ana', status_planejamento: 'validacao_area',
+                qa_testes: [{ etapa: 'analise_qa', qa: 'Ana', fila_em: '2026-12-22T10:00:00Z', inicio_em: '2026-12-22T12:00:00Z', fim_em: '2026-12-22T14:00:00Z', resultado: 'aprovado' },
+                            { etapa: 'validacao_area', qa: 'Ana', fila_em: '2026-12-22T14:00:00Z', inicio_em: '', fim_em: '' }] }], '2026-12-22T15:00:00Z');
+            ok(pn.fechadas === 2 && pn.devolvidas === 1 && pn.taxaDevolucao === 0.5 && pn.porEtapa.analise_qa.mFila === 2 &&
+               pn.porQa.Ana.aprovados === 1 && pn.porQa.Marina.devolvidos === 1 && pn.porSprint['S4-12-2026'].n === 2 &&
+               pn.fixReprovados.join() === 'AX-1' && pn.cards[0].codigo === 'AX-2',
+               'QA: o painel — tempo medio por etapa, devolucao, por QA, por sprint e fix reprovado no release', JSON.stringify(pn).slice(0, 300));
+            ok(/iniciar: true/.test(lerTela('axis-acoes.js')) && /error: 'nao_seu_teste'/.test(WK) && /error: 'ja_iniciado'/.test(WK) &&
+               /\(ESTEIRA_QA_LIGADA && !!\(_ident && _ident\.usuario && _ident\.usuario\.qa\)\)/.test(WK),
+               'QA: Iniciar teste so pelo QA do card (ou PM/PO), uma vez; o QA isolado anexa evidencia');
+          }
           ok(/analise_qa: 'Análise QA'/.test(WK) && /nova === 'analise_qa' \|\| nova === 'validacao_area'[^\n]*precisa = 'homolog'/.test(WK),
              'QA: a trava do git conhece a Analise QA e cobra o link de homolog');
         }
