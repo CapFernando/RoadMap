@@ -2560,7 +2560,12 @@ function ehDonoDaSprint(ident) {
  *
  * SO A SPRINT ATUAL (10/12/2026): "a nao ser que faca parte de outras sprints".
  * Contam as demandas sem sprint ou na sprint corrente; a que ja esta alocada
- * em outra sprint fica fora da conta — e abrir ou assumir uma assim passa. */
+ * em outra sprint fica fora da conta — e abrir ou assumir uma assim passa.
+ *
+ * DESLIGADO (21/12/2026): "retirada de limitacao de task por dev". A regra
+ * fica aqui, inteira e testada, atras de `LIMITE_FILA_DEV_LIGADO`: religar e
+ * trocar para true. Desligada, ninguem e barrado ao abrir, pegar ou assumir. */
+const LIMITE_FILA_DEV_LIGADO = false;
 const LIMITE_FILA_DEV = 10;
 const ETAPAS_FILA_DEV = ['backlog', 'levantar_req', 'planning', 'planejado', 'em_andamento'];
 const nomeFilaDev = (s) => String(s || '').trim().toLowerCase();
@@ -2581,6 +2586,7 @@ function filaDoDev(lista, nome, sprintAtual) {
  *  existentes cujo responsavel mudou (pegar/assumir) — e que a levam alem do
  *  limite. */
 function abrindoAlemDaFila(recebido, servidor, papel, sprintAtual) {
+  if (!LIMITE_FILA_DEV_LIGADO) return [];
   if (String(papel || '') !== 'dev') return [];
   if (!recebido || !Array.isArray(recebido.melhorias)) return [];
   const antes = new Map();
@@ -9797,7 +9803,7 @@ async function rotear(request, env, _histFila) {
       }
 
       // NO MAXIMO 10 NA FILA DO DEV (10/12/2026) — a mesma regra do `dev-publish`.
-      if (String((ident && ident.papel) || '') === 'dev' && devNome) {
+      if (LIMITE_FILA_DEV_LIGADO && String((ident && ident.papel) || '') === 'dev' && devNome) {
         const spAtual = sprintDaDataW(hojeBR(), feriadosSetW(atual));
         const naFila = filaDoDev(atual.melhorias, devNome, spAtual);
         if (contaNaFilaDev(nova, spAtual) && naFila + 1 > LIMITE_FILA_DEV) {
