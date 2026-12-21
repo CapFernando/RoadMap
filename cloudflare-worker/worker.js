@@ -6784,7 +6784,9 @@ async function dashSituacao(db) {
  * a base (o teto de CPU do plano Free): so dispara, e o product-gate decide o que
  * ha para fazer. Com uma rodada rodando, o GitHub guarda uma so pendente.
  * O cron do GitHub continua no workflow, sem atrapalhar. */
-const ESTEIRA_ETAPAS = ['levantar_req', 'validacao_area', 'validacao'];
+// Esteira de QA (EP-035, AX-2656): a Analise QA e o Teste de Release tambem
+// avisam; o product-gate da o parecer na Analise QA e, so para fix, no Teste de Release.
+const ESTEIRA_ETAPAS = ['levantar_req', 'analise_qa', 'validacao_area', 'validacao', 'teste_release'];
 /** O cron do wrangler.toml que dispara a esteira (UTC: 08h as 19h45 de Brasilia). */
 const ESTEIRA_CRON = '*/15 11-22 * * MON-FRI';
 const ESTEIRA_REPO_PADRAO = 'CapFernando/product-gate';
