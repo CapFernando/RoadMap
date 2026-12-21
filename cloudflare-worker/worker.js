@@ -9574,11 +9574,16 @@ async function rotear(request, env, _histFila) {
        Quem escreve vem da SESSAO, nunca do corpo. */
     if (body.action === 'git-justificar' || body.action === 'git-justificativa-decidir') {
       const decidirJ = body.action === 'git-justificativa-decidir';
-      const permJ = await exigePapel(env, body, decidirJ ? ['admin'] : ['dev', 'admin', 'analista'], headers);
+      /* O QA TAMBEM DECIDE (EP-035): com a esteira de QA ligada, a conta com a
+         marca de QA aprova ou recusa a justificativa, como a area de produto —
+         menos no card em que ela e o dev (segregacao, conferida no card). */
+      const permJ = await exigePapel(env, body, decidirJ ? (ESTEIRA_QA_LIGADA ? ['consulta', 'dev', 'analista', 'admin'] : ['admin'])
+                                                         : ['dev', 'admin', 'analista'], headers);
       if (permJ.recusa) return permJ.recusa;
       const identJ = permJ.ident;
-      if (decidirJ && !ehDonoDaSprint(identJ)) {
-        return json({ error: 'sem_permissao', detail: 'Quem aprova ou recusa a justificativa é a área de produto.' }, 403, headers);
+      const qaDecideJ = decidirJ && !ehDonoDaSprint(identJ) && ESTEIRA_QA_LIGADA && !!(identJ.usuario && identJ.usuario.qa);
+      if (decidirJ && !ehDonoDaSprint(identJ) && !qaDecideJ) {
+        return json({ error: 'sem_permissao', detail: 'Quem aprova ou recusa a justificativa é a área de produto ou o QA.' }, 403, headers);
       }
       const quemJ = (identJ.usuario && (identJ.usuario.nome_demandas || identJ.usuario.nome)) || (decidirJ ? 'PM/PO' : 'dev');
       const textoJ = limpaTexto(decidirJ ? body.motivo : body.texto, 1000) || '';
@@ -9612,6 +9617,9 @@ async function rotear(request, env, _histFila) {
         const alvoJ = (atualJ.melhorias || []).find(x => x && ((body.id && x.id === body.id) ||
                                                                (codJ && String(x.codigo || '').toUpperCase() === codJ)));
         if (!alvoJ) return json({ error: 'nao_encontrada' }, 404, headers);
+        if (qaDecideJ && ehDevDoCard(identJ, alvoJ)) {
+          return json({ error: 'segregacao', detail: 'Você é o dev deste card: a justificativa é decidida por outro QA ou pela área de produto.' }, 403, headers);
+        }
         const jAtual = alvoJ.git_justificativa && typeof alvoJ.git_justificativa === 'object' ? alvoJ.git_justificativa : null;
         const hojeJ = hojeBR();
         if (!decidirJ) {
@@ -9629,7 +9637,7 @@ async function rotear(request, env, _histFila) {
             return json({ error: 'sem_justificativa_pendente', detail: 'Não há justificativa esperando decisão nesta demanda.' }, 409, headers);
           }
           jAtual.status = decisaoJ === 'aprovar' ? 'aprovada' : 'recusada';
-          jAtual.decidido_por = quemJ; jAtual.decidido_em = hojeJ; jAtual.motivo = textoJ;
+          jAtual.decidido_por = quemJ + (qaDecideJ ? ' (QA)' : ''); jAtual.decidido_em = hojeJ; jAtual.motivo = textoJ;
           if (jAtual.status === 'aprovada') delete alvoJ.git_pendencia;
         }
         normalizaEstados(atualJ);

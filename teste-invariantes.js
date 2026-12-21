@@ -27121,6 +27121,11 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
                /'release_resultado', 'release_qa'\]/.test(WK) && /id: 'releases', rotulo: 'Releases'/.test(lerTela('axis-tela-paineis.js')) && /m\.release_qa && m\.release_qa\.id/.test(lerTela('axis-tela-item.js')),
                'QA release: o qa-mover registra antes de gravar e publica no git depois; o registro e do servidor; tela de busca e link no card');
           }
+          ok(/decidirJ \? \(ESTEIRA_QA_LIGADA \? \['consulta', 'dev', 'analista', 'admin'\] : \['admin'\]\)/.test(WK) &&
+             /const qaDecideJ = decidirJ && !ehDonoDaSprint\(identJ\) && ESTEIRA_QA_LIGADA && !!\(identJ\.usuario && identJ\.usuario\.qa\);/.test(WK) &&
+             /if \(qaDecideJ && ehDevDoCard\(identJ, alvoJ\)\)/.test(WK) && /quemJ \+ \(qaDecideJ \? ' \(QA\)' : ''\)/.test(WK) &&
+             /AC\.qaDecideJustificativa\(m\)/.test(lerTela('axis-tela-item.js')) && /papeisQaTela\(m, c\)\.indexOf\('qa'\) >= 0/.test(lerTela('axis-acoes.js')),
+             'QA: o QA aprova ou recusa a justificativa sem codigo no git (so com a chave ligada), nunca no card em que e o dev; a decisao fica marcada (QA)');
           ok(/analise_qa: 'Análise QA'/.test(WK) && /nova === 'analise_qa' \|\| nova === 'validacao_area'[^\n]*precisa = 'homolog'/.test(WK),
              'QA: a trava do git conhece a Analise QA e cobra o link de homolog');
         }
@@ -32248,9 +32253,10 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(chamadas > 0 && conferidas === chamadas, 'entrega com git: toda promocao da area passa antes pela conferencia da main', conferidas + '/' + chamadas);
     ok(/if \(m\.__gitSegura\) continue;\s*m\.status_planejamento = 'validacao';/.test(W), 'entrega com git: a que o GitHub nao deixou conferir nao sobe');
     const rotaJ = corpo(W, "if (body.action === 'git-justificar' || body.action === 'git-justificativa-decidir') {") || '';
-    ok(/decidirJ \? \['admin'\] : \['dev', 'admin', 'analista'\]/.test(rotaJ) && /if \(decidirJ && !ehDonoDaSprint\(identJ\)\)/.test(rotaJ) &&
+    ok(/ESTEIRA_QA_LIGADA \? \['consulta', 'dev', 'analista', 'admin'\] : \['admin'\]\)\s*: \['dev', 'admin', 'analista'\]/.test(rotaJ) &&
+       /if \(decidirJ && !ehDonoDaSprint\(identJ\) && !qaDecideJ\)/.test(rotaJ) &&
        rotaJ.indexOf('body.por') < 0 && rotaJ.indexOf('body.status') < 0,
-       'entrega com git: o dev justifica, so a area de produto decide, e quem assina vem da sessao');
+       'entrega com git: o dev justifica, so a area de produto (ou o QA, com a esteira ligada) decide, e quem assina vem da sessao');
     ok(/'git-justificar':\s*\{ max: \d+/.test(W) && /'git-justificativa-decidir':\s*\{ max: \d+/.test(W), 'entrega com git: as rotas da justificativa tem freio');
     /* 09/12/2026: aprovar/justificar mostrava `"is at X but expected Y"` quando
        outra tela gravava a base entre a leitura e o PUT — e so passava no

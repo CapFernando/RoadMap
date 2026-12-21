@@ -1154,17 +1154,23 @@
       h += '<div class="it-ent-av x-ok" data-git="release">' + H.ico('check') + '<span><b>Concluída sozinha em ' + H.esc(H.dma(m.release_concluido.em)) + '</b> — ' + H.esc(m.release_concluido.motivo || 'código na main') + '.</span></div>';
     }
     if (j) {
-      var st = { pendente: ['wn', 'Justificativa esperando a área de produto'], aprovada: ['ok', 'Justificativa aprovada pela área de produto'], recusada: ['dg', 'Justificativa recusada'] }[j.status] || ['', 'Justificativa'];
+      var st = { pendente: ['wn', 'Justificativa esperando a área de produto ou o QA'], aprovada: ['ok', 'Justificativa aprovada pela área de produto'], recusada: ['dg', 'Justificativa recusada'] }[j.status] || ['', 'Justificativa'];
       h += '<div class="it-ent-av x-' + st[0] + '" data-git="justificativa">' + H.ico(j.status === 'aprovada' ? 'check' : j.status === 'recusada' ? 'undo' : 'hourglass') +
         '<span><b>' + st[1] + '.</b> "' + H.esc(j.texto || '') + '" — ' + H.esc(j.por || '') + (j.em ? ', ' + H.esc(j.em) : '') +
         (j.decidido_por ? '<br>Decisão de ' + H.esc(j.decidido_por) + (j.decidido_em ? ' em ' + H.esc(j.decidido_em) : '') + (j.motivo ? ': "' + H.esc(j.motivo) + '"' : '') : '') + '</span></div>';
     }
     var bt = '';
+    // O QA tambem decide a justificativa (EP-035), mesmo com a conta so de consulta.
+    var qaJ = !!(AC && AC.qaDecideJustificativa && j && j.status === 'pendente' && AC.qaDecideJustificativa(m));
+    if (AC && leitura && qaJ) {
+      bt += AC.botao('gitRecusar', m, 'Recusar justificativa', 'btn perigo', { ico: 'undo' }) +
+            AC.botao('gitAprovar', m, 'Aprovar justificativa', 'btnp ok', { ico: 'check', titulo: 'A entrega anda sem código no git' });
+    }
     if (AC && !leitura) {
       if (m.codigo && !t.main && ['dev', 'admin', 'analista'].indexOf(ctx.papel) >= 0) {
         bt += AC.botao('gitConferir', m, 'Conferir no GitHub', 'btn', { ico: 'refresh', titulo: 'Atualiza a trilha develop / homolog / main agora' + (col === 'release' ? ' (e conclui se o código já chegou à main)' : '') });
       }
-      if (j && j.status === 'pendente' && dono) {
+      if (j && j.status === 'pendente' && (dono || qaJ)) {
         bt += AC.botao('gitRecusar', m, 'Recusar justificativa', 'btn perigo', { ico: 'undo' }) +
               AC.botao('gitAprovar', m, 'Aprovar justificativa', 'btnp ok', { ico: 'check', titulo: 'A entrega anda sem código no git' });
       } else if ((!j || j.status === 'recusada') && !t.main && ['dev', 'admin', 'analista'].indexOf(ctx.papel) >= 0) {
