@@ -31468,7 +31468,13 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const ini = W.indexOf('/* ═══ NO MAXIMO 10 NA FILA DO DEV');
     const fim = W.indexOf('function nascendoForaDoBacklog(');
     ok(ini > 0 && fim > ini, 'fila do dev: o bloco existe no Worker');
-    const F = new Function(W.slice(ini, fim) + '\nreturn { LIMITE_FILA_DEV, filaDoDev, abrindoAlemDaFila, detalheFilaDev };')();
+    // DESLIGADO EM 21/12/2026: o Worker publicado nao barra ninguem.
+    ok(/const LIMITE_FILA_DEV_LIGADO = false;/.test(W), 'fila do dev: o limite esta desligado (21/12/2026)');
+    const Fdesl = new Function(W.slice(ini, fim) + '\nreturn { abrindoAlemDaFila };')();
+    ok(Fdesl.abrindoAlemDaFila({ melhorias: Array.from({ length: 30 }, (_, i) => ({ id: 'x' + i, dev: 'Ana Dev', status_planejamento: 'backlog' })) }, { melhorias: [] }, 'dev').length === 0,
+       'fila do dev: desligado, o dev abre a 30a sem recusa');
+    // A regra continua inteira para religar: os testes abaixo a exercitam LIGADA.
+    const F = new Function(W.slice(ini, fim).replace('const LIMITE_FILA_DEV_LIGADO = false;', 'const LIMITE_FILA_DEV_LIGADO = true;') + '\nreturn { LIMITE_FILA_DEV, filaDoDev, abrindoAlemDaFila, detalheFilaDev };')();
     ok(F.LIMITE_FILA_DEV === 10, 'fila do dev: o limite e 10');
     const mk = (n, etapa, extra) => Array.from({ length: n }, (_, i) => Object.assign({ id: etapa + i, dev: 'Ana Dev', status_planejamento: etapa }, extra || {}));
     const nove = [...mk(2, 'backlog'), ...mk(2, 'levantar_req'), ...mk(2, 'planning'), ...mk(2, 'planejado'), ...mk(1, 'em_andamento')];
@@ -31494,6 +31500,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        'fila do dev: a recusa diz o limite e o caminho (Validacao da area)');
     ok(/const alemDaFila = abrindoAlemDaFila\(data, antesDev, _papelDev, sprintDaDataW\(hojeBR\(\), feriadosSetW\(antesDev\)\)\);\s*if \(alemDaFila\.length\) \{\s*return json\(\{ error: 'limite_fila_dev'/.test(W),
        'fila do dev: o dev-publish (Painel Dev e Axis) recusa, contando pela sprint atual');
+    ok(/if \(LIMITE_FILA_DEV_LIGADO && String\(\(ident && ident\.papel\) \|\| ''\) === 'dev' && devNome\)/.test(W),
+       'fila do dev: a API demanda-nova so recusa com o limite ligado');
     ok(/const spAtual = sprintDaDataW\(hojeBR\(\), feriadosSetW\(atual\)\);\s*const naFila = filaDoDev\(atual\.melhorias, devNome, spAtual\);\s*if \(contaNaFilaDev\(nova, spAtual\) && naFila \+ 1 > LIMITE_FILA_DEV\) \{\s*return json\(\{ error: 'limite_fila_dev'[\s\S]{0,400}?atual\.melhorias\.push\(nova\);/.test(W),
        'fila do dev: a API demanda-nova recusa antes de gravar, contando pela sprint atual');
 
