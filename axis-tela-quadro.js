@@ -79,6 +79,19 @@
      porque e saida do fluxo e nao etapa de trabalho. */
   var COLUNAS = ['backlog', 'levantar_req', 'planning', 'planejado', 'em_andamento',
                  'validacao_area', 'validacao', 'release', 'concluido'];
+  /* A ESTEIRA DE QA (EP-035): com a chave ligada no servidor, a Analise QA
+     entra depois de Em andamento. Quem tem a marca QA escolhe em "Visao" entre
+     o quadro e a Fila de QA; o QA isolado (sem papel de trabalho) ve so a fila.
+     Com a chave desligada nada muda: as colunas sao as de sempre. */
+  var COLUNAS_QA = ['analise_qa', 'validacao_area', 'release'];
+  function visaoQa() { return !!(H.esteiraQa && H.esteiraQa() && (H.soQa() || (H.souQa() && F.visao === 'qa'))); }
+  function colunasDoQuadro() {
+    if (!(H.esteiraQa && H.esteiraQa())) return COLUNAS;
+    if (visaoQa()) return COLUNAS_QA;
+    var c = COLUNAS.slice();
+    c.splice(c.indexOf('em_andamento') + 1, 0, 'analise_qa');
+    return c;
+  }
   /* AS COLUNAS DO PAINEL DO DEV (`COLUMNS`, dev.html): com o Backlog, e com a
      Validacao da area separada da Validacao PM/PO. Planejado reune Em
      aprovacao de requisitos, como la. */
@@ -107,7 +120,7 @@
   /* `prod` e `dados`: os filtros Producao e Dados/BI da barra do admin;
      `prodCol`: { coluna: 'no_ar' | 'fora_ar' | 'pausado' }, o menu do contador. */
   var F = { frente: '', tipo: '', sistema: '', dev: '', sol: '', prazo: '', busca: '', meus: null, vencidas: false, sprint: null, sprintPadrao: false,
-            todasConcluidas: false, negadaAberta: false, mais: {}, etapa: '', prod: '', dados: '', estrela: '', prodCol: {} };
+            todasConcluidas: false, negadaAberta: false, mais: {}, etapa: '', prod: '', dados: '', estrela: '', prodCol: {}, visao: '' };
 
   /* O padrao do dev e a janela anterior (se aberta) + atual + proxima
      (`SPRINTPO.janelaDoDev`, 03/12/2026): so conta como filtro quando ele escolhe outra. */
@@ -596,7 +609,7 @@
     if (F.dados && !casaDados(m, F.dados)) return false;
     if (F.estrela && !casaEstrela(m, F.estrela)) return false;
     if (F.prod && !casaProducao(m, F.prod, H.colunaDe(m), H.pausada(m))) return false;
-    if (F.meus) { if (!mostraDoDev(m)) return false; }
+    if (F.meus && !visaoQa()) { if (!mostraDoDev(m)) return false; }
     else if (F.dev === '__sem__') { if (H.devsDe(m).length) return false; }
     else if (F.dev && !(window.DEVNOME ? DEVNOME.eDe(m, F.dev) : H.devsDe(m).indexOf(F.dev) >= 0)) return false;
     if (F.sol && !casaSolicitante(m, F.sol, cadSol())) return false;
@@ -973,6 +986,7 @@
 
   function montar(ctx) {
     var D = ctx.D;
+    var COLUNAS = colunasDoQuadro();
     if (F.meus === null && !F.sprintPadrao) {
       var salvo = lerFiltro();
       if (aplicaFiltroGuardado(F, salvo, sprintPadraoDev(ctx), window.AXIS_SPRINTS ? AXIS_SPRINTS.opcoes(universo(ctx)).map(function (o) { return o.key; }) : []) &&
@@ -1088,6 +1102,12 @@
       h += '<span class="qd-par qd-so-cel"><label class="qd-fl" for="qd-frente">Frente</label><select id="qd-frente" class="in qd-sel" data-filtro="frente">' +
         opcao('', 'Todas (' + filtradas.length + ')', F.frente) +
         lsFrentes.map(function (f) { return opcao(f, f + ' (' + (porFrente[f] || 0) + ')', F.frente); }).join('') + '</select></span>';
+    }
+    if (H.souQa && H.souQa() && !H.soQa()) {
+      // Quem acumula dev (ou Dados/BI) + QA troca entre o quadro e a Fila de QA.
+      h += '<span class="qd-par"><label class="qd-fl" for="qd-visao">Visão</label><select id="qd-visao" class="in qd-sel" data-filtro="visao"' +
+        ' title="Meu desenvolvimento mostra o quadro; Fila de QA mostra Análise QA, Validação da área e Teste de Release.">' +
+        opcao('', 'Meu desenvolvimento', F.visao) + opcao('qa', 'Fila de QA', F.visao) + '</select></span>';
     }
     if (ctx.papel === 'dev') {
       // "Mostrar" do painel do dev (82bff39): o que e seu e o que e fila, bem separados.

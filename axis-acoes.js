@@ -72,13 +72,14 @@
   var STATUS_ADMIN = { backlog: 'recebida', levantar_req: 'recebida', planning: 'estimada', planejado: 'estimada',
                        em_andamento: 'iniciada', release: 'iniciada', concluido: 'iniciada', atrasado: 'iniciada', negada: 'negada' };
   var STATUS_DEV = { backlog: 'recebida', levantar_req: 'recebida', planning: 'estimada', planejado: 'estimada',
-                     em_andamento: 'iniciada', validacao_area: 'iniciada', validacao: 'iniciada',
+                     em_andamento: 'iniciada', analise_qa: 'iniciada', validacao_area: 'iniciada', validacao: 'iniciada',
                      release: 'iniciada', concluido: 'iniciada', atrasado: 'iniciada' };
   /* O que o painel do dev move (`ETAPAS_DO_DEV`, dev.html). O servidor devolve
      qualquer outra (`ETAPAS_QUE_O_DEV_MOVE`, worker.js). */
   var ETAPAS_DO_DEV = ['em_andamento', 'validacao_area', 'validacao'];
   var ETAPAS_COM_DEV = ['planejado', 'em_andamento', 'validacao_area', 'validacao'];
-  var ETAPAS_VALIDAS = ['backlog', 'levantar_req', 'planning', 'planejado', 'em_andamento',
+  // `analise_qa` (EP-035): so aparece como coluna com a esteira de QA ligada.
+  var ETAPAS_VALIDAS = ['backlog', 'levantar_req', 'planning', 'planejado', 'em_andamento', 'analise_qa',
                         'validacao_area', 'validacao', 'release', 'concluido', 'negada'];
 
   function etapa(m) { return txt((m || {}).status_planejamento); }
@@ -188,7 +189,7 @@
   }
 
   var ROTULOS = { backlog: 'Backlog', levantar_req: 'Em aprovação de requisitos', planning: 'Planning', planejado: 'Planejado',
-                  em_andamento: 'Em Andamento', validacao_area: 'Validação da área', validacao: 'Validação PM/PO',
+                  em_andamento: 'Em Andamento', analise_qa: 'Análise QA', validacao_area: 'Validação da área', validacao: 'Validação PM/PO',
                   release: 'Release', concluido: 'Concluído', negada: 'Negada' };
   function rotulo(e) { return ROTULOS[e] || e; }
 
@@ -609,7 +610,9 @@
     var papel = txt((c || {}).papel);
     var atual = etapa(m);
     if (papel === 'admin' || papel === 'analista') {
-      return ETAPAS_VALIDAS.filter(function (e) { return e !== atual; })
+      // A Analise QA so e destino com a esteira de QA ligada no servidor (EP-035).
+      var qaLigada = !!((c || {}).eu && c.eu.esteira_qa);
+      return ETAPAS_VALIDAS.filter(function (e) { return e !== atual && (e !== 'analise_qa' || qaLigada); })
         .map(function (e) { return { v: e, r: rotulo(e), via: e === 'negada' ? 'negar' : 'mover' }; });
     }
     if (!ehDev(c) || !m || ehEpico(m)) return [];

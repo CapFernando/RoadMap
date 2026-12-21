@@ -26806,8 +26806,31 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
            /WHERE login = 'guilherme\.augusto'\s+AND NOT EXISTS \(SELECT 1 FROM usuario WHERE marca_comite = 1\)/.test(WK),
            'a primeira carga marca quem as listas marcavam, e so enquanto ninguem tem a marca');
         ok(/kanban_livre: !!r\.kanban_livre,\s+marca_comite: !!r\.marca_comite/.test(WK) && /kanban_livre: !!u\.kanban_livre,\s+marca_comite: !!u\.marca_comite/.test(WK) &&
-           /if \(op === 'kanban-livre' \|\| op === 'marca-comite'\)/.test(WK),
+           /if \(op === 'kanban-livre' \|\| op === 'marca-comite'( \|\| op === 'qa')?\)/.test(WK),
            'as marcas vem na sessao e no login, e qualquer admin as liga em Usuarios');
+        /* ESTEIRA DE QA (EP-035, AX-2649/AX-2650): tudo atras de uma chave do
+           Worker. Desligada, nenhuma tela mostra a Analise QA; a marca QA e
+           da conta e cumulativa com o papel. */
+        {
+          const AP = lerTela('axis-app.js'), QD = lerTela('axis-tela-quadro.js'), AA = lerTela('axis-acoes.js');
+          const CF = lerTela('axis-tela-configuracoes.js'), IN = lerTela('axis-interface.js');
+          ok(/const ESTEIRA_QA_LIGADA = (true|false);/.test(WK) && /colunaSeFaltar\(db, 'usuario', 'qa', 'INTEGER NOT NULL DEFAULT 0'\)/.test(WK) &&
+             /qa: !!r\.qa/.test(WK) && /qa: !!u\.qa \}, esteira_qa: ESTEIRA_QA_LIGADA/.test(WK) && /esteira_qa: ESTEIRA_QA_LIGADA \}, 200, headers\);/.test(WK) &&
+             /op === 'qa' \? 'qa'/.test(WK),
+             'QA: a chave do Worker vai no login e no quem-sou, a marca vem na sessao e qualquer admin a liga');
+          ok(/e\.qa = !!j\.usuario\.qa;/.test(IN) && /e\.esteira_qa = !!j\.esteira_qa;/.test(IN) && /esteira_qa: !!j\.esteira_qa/.test(AP),
+             'QA: a tela guarda a marca e a chave no rm_eu, no login e ao atualizar');
+          const etapasApp = AP.match(/var ETAPAS = \[([\s\S]*?)\];/);
+          ok(!!etapasApp && !/analise_qa/.test(etapasApp[1]) && /ETAPA_POR_ID\.analise_qa = ETAPA_QA;/.test(AP),
+             'QA: com a chave desligada a Analise QA nao esta na lista de etapas, mas tem rotulo');
+          ok(/var COLUNAS_QA = \['analise_qa', 'validacao_area', 'release'\];/.test(QD) &&
+             /if \(!\(H\.esteiraQa && H\.esteiraQa\(\)\)\) return COLUNAS;/.test(QD) && /var COLUNAS = colunasDoQuadro\(\);/.test(QD),
+             'QA: o quadro so muda com a chave ligada; o QA ve Analise QA, Validacao da area e Release');
+          ok(/e !== 'analise_qa' \|\| qaLigada/.test(AA) && /'u-qa': async function/.test(CF) && /chamaConta\('qa'/.test(CF),
+             'QA: Mover para so oferece a Analise QA com a chave ligada, e Configuracoes liga a marca');
+          ok(/analise_qa: 'Análise QA'/.test(WK) && /nova === 'analise_qa' \|\| nova === 'validacao_area'[^\n]*precisa = 'homolog'/.test(WK),
+             'QA: a trava do git conhece a Analise QA e cobra o link de homolog');
+        }
         const semLista = (f) => !/SALES_OPS_LIVRES\s*=|COMITE_LOGINS\s*=|function ehSalesOpsLivre/.test(lerTela(f));
         ok(['cloudflare-worker/worker.js', 'dev.html', 'axis-acoes.js', 'selo-validacao.js'].every(semLista),
            'nenhuma lista de nomes ou logins sobra nessas regras (Worker, painel do dev, app e selo)');

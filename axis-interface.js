@@ -102,6 +102,9 @@
         e.area_produto = !!j.usuario.area_produto;
         e.kanban_livre = !!j.usuario.kanban_livre;
         e.marca_comite = !!j.usuario.marca_comite;
+        // Esteira de QA (EP-035): a marca da conta e a chave do servidor.
+        e.qa = !!j.usuario.qa;
+        e.esteira_qa = !!j.esteira_qa;
         // Diferenca no espelho da base no D1 (so vem para a area de produto).
         e.espelho_dif = Number(j.espelho_dif) || 0;
         if (j.papel) e.papel = j.papel;

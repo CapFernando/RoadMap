@@ -50,7 +50,7 @@
      para o sistema e a entrada em `concluido` para o responsavel —, e a
      invariante exige que batam: ler as duas dos arquivos e compara-las e o que
      impede um valor a mais de um lado so. */
-  var ETAPAS_ALOCADA = ['planejado', 'em_andamento', 'validacao_area',
+  var ETAPAS_ALOCADA = ['planejado', 'em_andamento', 'analise_qa', 'validacao_area',
                         'validacao', 'release', 'concluido'];
   var ETAPAS_CONCLUIDO = ['concluido'];
 

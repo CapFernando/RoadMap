@@ -680,7 +680,7 @@
   /** AS ETAPAS DEPOIS DA PLANNING — o lado da fronteira que exige sprint.
    *  `atrasado` entra porque é uma etapa de trabalho em curso, e sair da
    *  Planning direto para ela seria o mesmo atalho por outro nome. */
-  var ETAPAS_POS_PLANNING = ['planejado', 'em_andamento', 'validacao_area',
+  var ETAPAS_POS_PLANNING = ['planejado', 'em_andamento', 'analise_qa', 'validacao_area',
                              'validacao', 'release', 'concluido', 'atrasado'];
 
   /** Onde o time de produto chega sem sprint (ver `travaDeAlocacao`).
