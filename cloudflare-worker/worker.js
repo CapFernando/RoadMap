@@ -3347,7 +3347,13 @@ function movimentoQa(m, de, para, papeis, motivo) {
   if (passo && (tem(passo) || (passo === 'pmpo' && tem('admin')))) {
     return { ok: true, tipo: 'passo', quem: passo };
   }
-  if (para === 'em_andamento' && QA_QUEM_DEVOLVE[de]) {
+  // O FIX JA ESTA EM PRODUCAO (AX-2654): do Teste de Release nao volta ao dev;
+  // reprovado, conclui e abre a Sustentacao ligada (`reprovar` da qa-mover).
+  const fixNoRelease = caminhoQa(m) === 'fix' && de === 'teste_release' && para === 'em_andamento';
+  if (fixNoRelease && !tem('admin')) {
+    return { ok: false, campo: 'reprovar', motivo: 'O fix já está em produção e não volta ao dev: use "Reprovar no release", que conclui e abre um card de Sustentação ligado.' };
+  }
+  if (para === 'em_andamento' && QA_QUEM_DEVOLVE[de] && !fixNoRelease) {
     const quem = QA_QUEM_DEVOLVE[de];
     if (!(tem(quem) || tem('admin') || (quem === 'pmpo' && tem('pmpo')))) {
       return { ok: false, motivo: 'Devolver ao dev a partir de ' + (TRAVA_GIT_NOME[de] || de) + ' é de quem cuida da etapa (' + (quem === 'qa' ? 'QA' : 'PM/PO') + ').' };
@@ -3397,7 +3403,7 @@ function ehDevDoCard(ident, m) {
  *  Devolve as recusas; nos aceitos carimba a esteira, conta a devolucao e
  *  escreve a trilha. O motivo vem no proprio card (`qa_motivo`), que a tela
  *  manda junto, e nao fica gravado solto: vai para a trilha. */
-function travaMovimentosQa(recebido, servidor, ident, papelConta, quem) {
+function travaMovimentosQa(recebido, servidor, ident, papelConta, quem, opcoes) {
   const recusas = [];
   if (!ESTEIRA_QA_LIGADA || !recebido || !Array.isArray(recebido.melhorias)) return recusas;
   const antes = new Map();
@@ -3411,11 +3417,14 @@ function travaMovimentosQa(recebido, servidor, ident, papelConta, quem) {
     const motivo = m.qa_motivo;
     const roteiro = String(m.qa_roteiro || '').trim().slice(0, 4000);
     const evidencias = evidenciasValidas(m.qa_evidencias);
-    delete m.qa_motivo; delete m.qa_roteiro; delete m.qa_evidencias;
+    const checklist = m.qa_checklist ? checklistRelease(m.qa_checklist) : null;
+    delete m.qa_motivo; delete m.qa_roteiro; delete m.qa_evidencias; delete m.qa_checklist;
     // Os campos da esteira sao do servidor: o corpo nao os reescreve.
-    for (const k of ['esteira_qa_em', 'qa_devolucoes', 'qa_trilha', 'qa_testes']) {
+    for (const k of ['esteira_qa_em', 'qa_devolucoes', 'qa_trilha', 'qa_testes', 'release_resultado']) {
       if (velha[k] === undefined) delete m[k]; else m[k] = JSON.parse(JSON.stringify(velha[k]));
     }
+    // A reprovacao do fix no release ja foi conferida pela rota qa-mover (AX-2654).
+    if (opcoes && opcoes.reprovado && opcoes.reprovado === m.id) continue;
     if (de === para || !esteiraQaVale(velha, hoje) || m.epico === true) continue;
     const r = movimentoQa(m, de, para, papeisQa(ident, papelConta, m), motivo);
     if (!r.ok) { recusas.push({ id: m.id, codigo: m.codigo || m.id, de, para, motivo: r.motivo, campo: r.campo || '' }); continue; }
@@ -3426,6 +3435,15 @@ function travaMovimentosQa(recebido, servidor, ident, papelConta, quem) {
                      motivo: 'Para seguir, informe o roteiro testado (pelo menos 10 caracteres) e anexe ao menos uma evidência (print, vídeo ou log).' });
       continue;
     }
+    // CONCLUIR DEPOIS DO TESTE DE RELEASE pede o checklist completo (AX-2654).
+    if (r.tipo === 'passo' && r.quem === 'qa' && de === 'teste_release' && para === 'concluido') {
+      const faltaCk = checklistReleaseFalta(checklist || {});
+      if (faltaCk.length) {
+        recusas.push({ id: m.id, codigo: m.codigo || m.id, de, para, campo: 'checklist',
+                       motivo: 'Checklist do release incompleto: ' + faltaCk.join(', ') + '.' });
+        continue;
+      }
+    }
     // O que fecha a passagem aberta: resultado, motivo, roteiro e evidencias.
     const aberta = passagemAberta(m);
     if (aberta && aberta.etapa === de) {
@@ -3433,6 +3451,7 @@ function travaMovimentosQa(recebido, servidor, ident, papelConta, quem) {
       if (motivo) aberta.motivo = String(motivo).trim().slice(0, 1000);
       if (roteiro) aberta.roteiro = roteiro;
       if (evidencias.length) aberta.evidencias = evidencias;
+      if (checklist) aberta.checklist = checklist;
     }
     // A evidencia tambem entra nos anexos do card, onde as telas ja a mostram e baixam.
     if (evidencias.length) {
@@ -3556,6 +3575,52 @@ function atribuiQaAuto(data, contas, fila) {
  * o sistema move sozinho (a main que leva ao Teste de Release, a area vencida
  * que segue ao PM/PO) tambem fica registrado. O movimento do QA, antes, deixa
  * na passagem aberta o resultado, o motivo, o roteiro e as evidencias. */
+/* ═══ O TESTE DE RELEASE (EP-035, AX-2654) ════════════════════════════════
+ *
+ * "Validar os pacotes das versoes e cruzar homolog x producao." O QA conclui
+ * o card com o CHECKLIST preenchido (guardado na passagem do Teste de Release):
+ * versao ou tag e repositorios; PR de release e o commit em homolog x o commit
+ * em main; data e hora do deploy em producao; migrations; variaveis de ambiente
+ * e chaves iguais entre homolog e producao; smoke test em producao (com a
+ * evidencia, que o passo do QA ja exige).
+ *
+ * FIX REPROVADO NAO VOLTA (ja esta em producao): o QA reprova com motivo e
+ * evidencia, o original conclui com o resultado "reprovado no release" e um
+ * card de Sustentacao novo nasce ligado a ele. Evolucao reprovada volta ao dev
+ * pela devolucao de sempre. */
+const QA_CHECKLIST_RELEASE = {
+  versao: 'versão ou tag do pacote', repositorios: 'repositórios', pr_release: 'PR de release',
+  commit_homolog: 'commit em homolog', commit_main: 'commit em main', deploy_em: 'data e hora do deploy em produção',
+  migrations: 'migrations', variaveis: 'variáveis de ambiente e chaves', smoke: 'smoke test em produção',
+};
+function checklistRelease(v) {
+  const x = v && typeof v === 'object' ? v : {};
+  const ck = {};
+  for (const k of Object.keys(QA_CHECKLIST_RELEASE)) ck[k] = String(x[k] == null ? '' : x[k]).trim().slice(0, k === 'smoke' ? 2000 : 300);
+  return ck;
+}
+/** O que falta para APROVAR o release. Variaveis diferentes nao aprovam. */
+function checklistReleaseFalta(ck) {
+  const falta = Object.keys(QA_CHECKLIST_RELEASE).filter(k => !ck[k]).map(k => QA_CHECKLIST_RELEASE[k]);
+  if (ck.migrations && !['aplicadas', 'nao_ha'].includes(ck.migrations)) falta.push('migrations (aplicadas ou não há)');
+  if (ck.variaveis && ck.variaveis !== 'iguais') falta.push('variáveis iguais entre homolog e produção');
+  if (ck.smoke && ck.smoke.length < 10) falta.push('smoke test (descreva o que foi conferido)');
+  return falta;
+}
+/** O card de Sustentacao que nasce do fix reprovado no release. */
+function cardDoFixReprovado(orig, motivo, quem, hoje) {
+  return {
+    id: uid(),
+    titulo: ('Correção: ' + String(orig.titulo || '')).slice(0, 200),
+    descricao: 'OBJETIVO\nCorrigir o que foi reprovado no Teste de Release de ' + (orig.codigo || orig.id) + '.\n\n' +
+               'MOTIVO DA REPROVAÇÃO\n' + String(motivo || '').slice(0, 1500) + '\n\nORIGEM\n' + (orig.codigo || orig.id) + ' (' +
+               String(orig.titulo || '').slice(0, 200) + '), reprovado no release por ' + quem + ' em ' + hoje + '.',
+    tipo: 'sustentacao', tema_id: orig.tema_id || '', dev: orig.dev || '', solicitante: orig.solicitante || '',
+    origem: 'reprovado no release', status_planejamento: 'backlog', status: 'recebida',
+    data_solicitacao: hoje, criado_em: new Date().toISOString(), projeto_id: orig.projeto_id || '',
+    reprovado_de: orig.id, links: [], anexos: [],
+  };
+}
 function passagemAberta(m) {
   const l = Array.isArray(m && m.qa_testes) ? m.qa_testes : [];
   const u = l[l.length - 1];
@@ -9337,7 +9402,9 @@ async function rotear(request, env, _histFila) {
       const trocaQ = typeof body.qa === 'string';
       // `iniciar` marca o inicio do teste (AX-2653).
       const iniciaQ = body.iniciar === true;
-      if (paraQ ? !SP_PARA_STATUS[paraQ] : !(trocaQ || iniciaQ)) {
+      // `reprovar` (AX-2654): fix reprovado no Teste de Release.
+      const reprovaQ = body.reprovar === true;
+      if (paraQ ? !SP_PARA_STATUS[paraQ] : !(trocaQ || iniciaQ || reprovaQ)) {
         return json({ error: 'etapa', detail: 'Informe a etapa de destino.' }, 400, headers);
       }
       for (let tentQ = 0; ; tentQ++) {
@@ -9369,8 +9436,43 @@ async function rotear(request, env, _histFila) {
         alvoQ.qa_motivo = motivoQ;
         alvoQ.qa_roteiro = limpaTexto(body.roteiro, 4000) || '';
         alvoQ.qa_evidencias = Array.isArray(body.evidencias) ? body.evidencias : [];
+        if (body.checklist && typeof body.checklist === 'object') alvoQ.qa_checklist = body.checklist;
+        /* O FIX REPROVADO NO RELEASE (AX-2654): conclui com o resultado e abre a
+           Sustentacao ligada. So o QA do card (ou o PM/PO), com motivo e evidencia. */
+        let novoQ = null;
+        if (reprovaQ) {
+          if (String(alvoQ.status_planejamento || '') !== 'teste_release' || caminhoQa(alvoQ) !== 'fix') {
+            return json({ error: 'reprovar', detail: 'Reprovar no release é do fix (Sustentação) em Teste de Release. Evolução reprovada volta ao dev pela devolução.' }, 409, headers);
+          }
+          if (!ehQaDoCard(identQ, alvoQ) && identQ.papel !== 'admin') {
+            return json({ error: 'nao_seu_teste', detail: 'Este teste está com ' + (alvoQ.qa || 'outro QA') + '.' }, 403, headers);
+          }
+          const evQ = evidenciasValidas(alvoQ.qa_evidencias);
+          if (motivoQ.length < 10 || !evQ.length) {
+            return json({ error: 'reprovar', campo: motivoQ.length < 10 ? 'motivo' : 'evidencia',
+                          detail: 'Para reprovar, diga o motivo (pelo menos 10 caracteres) e anexe ao menos uma evidência.' }, 400, headers);
+          }
+          passagensQa(atualQ);
+          const abR = passagemAberta(alvoQ);
+          novoQ = cardDoFixReprovado(alvoQ, motivoQ, quemQ, hojeBR());
+          atualQ.melhorias.push(novoQ);
+          if (abR) {
+            abR.resultado = 'reprovado'; abR.motivo = motivoQ; abR.evidencias = evQ;
+            if (alvoQ.qa_roteiro) abR.roteiro = alvoQ.qa_roteiro;
+            abR.fim_em = new Date().toISOString();
+          }
+          const jaQ = new Set((alvoQ.anexos || []).map(x => x && x.chave));
+          alvoQ.anexos = (alvoQ.anexos || []).concat(evQ.filter(e => !jaQ.has(e.chave)).map(e => ({ nome: 'Evidência QA · ' + e.nome, tipo: e.tipo, chave: e.chave })));
+          alvoQ.release_resultado = { resultado: 'reprovado no release', motivo: motivoQ, por: quemQ, em: hojeBR(), sustentacao_id: novoQ.id };
+          trilhaQa(alvoQ, { tipo: 'reprovado', de: 'teste_release', para: 'concluido', por: quemQ, em: new Date().toISOString(), motivo: motivoQ });
+          // Conclui direto: a matriz e a evidencia de "seguir" nao se aplicam a reprovacao.
+          baseQ.melhorias.forEach(x => { if (x && x.id === alvoQ.id) { x.qa_testes = alvoQ.qa_testes; x.anexos = alvoQ.anexos; x.qa_trilha = alvoQ.qa_trilha; x.release_resultado = alvoQ.release_resultado; } });
+          alvoQ.status_planejamento = 'concluido'; alvoQ.status = 'concluida';
+          if (!alvoQ.concluido_em) alvoQ.concluido_em = hojeBR();
+          alvoQ.qa_motivo = ''; alvoQ.qa_evidencias = [];
+        }
         if (trocaQ) alvoQ.qa = limpaTexto(body.qa, 120) || '';
-        const recQ = recusaMovimentosQa(travaMovimentosQa(atualQ, baseQ, identQ, identQ.papel, quemQ), headers);
+        const recQ = recusaMovimentosQa(travaMovimentosQa(atualQ, baseQ, identQ, identQ.papel, quemQ, { reprovado: reprovaQ ? alvoQ.id : '' }), headers);
         if (recQ) return recQ;
         const contasQ = await contasQaAtivas(env);
         if (travaQaManual(atualQ, baseQ, identQ, identQ.papel, quemQ, contasQ, _histFila).length) {
@@ -9415,7 +9517,7 @@ async function rotear(request, env, _histFila) {
         tiraInicioDoBacklog(atualQ);
         marcaDadosBiPorTema(atualQ);
         atualQ.atualizado_em = new Date().toISOString();
-        const msgQ = 'chore: ' + (alvoQ.codigo || alvoQ.id) + ' ' + (paraQ ? (TRAVA_GIT_NOME[paraQ] || paraQ) : iniciaQ ? 'teste iniciado' : 'QA ' + (alvoQ.qa || '-')) + ' por ' + quemQ + ' (QA)';
+        const msgQ = 'chore: ' + (alvoQ.codigo || alvoQ.id) + ' ' + (paraQ ? (TRAVA_GIT_NOME[paraQ] || paraQ) : reprovaQ ? 'reprovado no release' : iniciaQ ? 'teste iniciado' : 'QA ' + (alvoQ.qa || '-')) + ' por ' + quemQ + ' (QA)';
         const putQ = await gh('contents/' + FILE_PATH, {
           method: 'PUT',
           body: JSON.stringify({ message: msgQ, content: toB64(textoDaBase(atualQ)), sha: fileQ.sha }),
@@ -9427,7 +9529,8 @@ async function rotear(request, env, _histFila) {
         }
         return json({ ok: true, codigo: alvoQ.codigo || '', etapa: alvoQ.status_planejamento, qa: alvoQ.qa || '',
                       qa_testes: alvoQ.qa_testes || [],
-                      qa_devolucoes: alvoQ.qa_devolucoes || 0 }, 200, headers);
+                      qa_devolucoes: alvoQ.qa_devolucoes || 0,
+                      sustentacao: novoQ ? { id: novoQ.id, codigo: novoQ.codigo || '' } : null }, 200, headers);
       }
     }
 

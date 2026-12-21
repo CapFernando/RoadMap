@@ -708,9 +708,21 @@
           ' <span class="dim">' + H.esc(String(p.fila_em || '').slice(0, 16).replace('T', ' ')) + '</span>' +
           (p.motivo ? '<div class="dim">Motivo: ' + H.esc(p.motivo) + '</div>' : '') +
           (p.roteiro ? '<div class="dim">Roteiro: ' + H.esc(String(p.roteiro).slice(0, 300)) + '</div>' : '') +
-          ((p.evidencias || []).length ? '<div class="dim">' + p.evidencias.length + ' evidência(s) nos anexos</div>' : '') + '</div>';
+          ((p.evidencias || []).length ? '<div class="dim">' + p.evidencias.length + ' evidência(s) nos anexos</div>' : '') +
+          (p.checklist ? '<div class="dim">Release: ' + H.esc([p.checklist.versao, p.checklist.repositorios, 'PR ' + p.checklist.pr_release,
+            'homolog ' + p.checklist.commit_homolog + ' × main ' + p.checklist.commit_main, 'deploy ' + p.checklist.deploy_em,
+            p.checklist.migrations === 'nao_ha' ? 'sem migrations' : 'migrations aplicadas', 'variáveis iguais'].join(' · ')) +
+            '<br>Smoke: ' + H.esc(String(p.checklist.smoke || '').slice(0, 300)) + '</div>' : '') + '</div>';
       }).join(''));
     }
+    /* O FIX REPROVADO NO RELEASE (AX-2654): o original e a Sustentacao, ligados. */
+    var codDoId = function (id) { var x = lista().find(function (y) { return y && y.id === id; }); return x ? (x.codigo || x.id) : id; };
+    if (m.release_resultado && m.release_resultado.resultado) {
+      row('Release', '<b>' + H.esc(m.release_resultado.resultado) + '</b> <span class="dim">· ' + H.esc(m.release_resultado.por || '') + ' em ' + H.esc(m.release_resultado.em || '') + '</span>' +
+        (m.release_resultado.sustentacao_id ? ' · correção em <span class="mono">' + H.esc(codDoId(m.release_resultado.sustentacao_id)) + '</span>' : '') +
+        (m.release_resultado.motivo ? '<div class="dim">Motivo: ' + H.esc(m.release_resultado.motivo) + '</div>' : ''));
+    }
+    if (m.reprovado_de) row('Origem', 'Correção do reprovado no release de <span class="mono">' + H.esc(codDoId(m.reprovado_de)) + '</span>');
     /* QUEM PEDIU SE EDITA DAQUI (`m-solicitante`, admin.html), com a sugestao
        dos colaboradores: o gesto `solicitante` de axis-acoes.js. */
     var AC = window.AXIS_ACOES;

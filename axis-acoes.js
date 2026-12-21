@@ -179,8 +179,22 @@
       }
     });
     var dv = QA_QUEM_DEVOLVE[de];
+    // O fix no Teste de Release nao volta ao dev: reprova no release (AX-2654).
+    if (caminhoQa(m) === 'fix' && de === 'teste_release') dv = '';
     if (dv && (papeis.indexOf(dv) >= 0 || papeis.indexOf('admin') >= 0)) out.push({ v: 'em_andamento', r: 'Devolver ao dev (Em andamento)', devolve: true });
     return out;
+  }
+
+  /* O CHECKLIST DO RELEASE (AX-2654), espelho do `checklistReleaseFalta` do Worker. */
+  var CK_RELEASE = ['versao', 'repositorios', 'pr_release', 'commit_homolog', 'commit_main', 'deploy_em', 'migrations', 'variaveis', 'smoke'];
+  var CK_ROTULO = { versao: 'a versão ou tag', repositorios: 'os repositórios', pr_release: 'o PR de release', commit_homolog: 'o commit em homolog',
+                    commit_main: 'o commit em main', deploy_em: 'a data e hora do deploy', migrations: 'as migrations', variaveis: 'as variáveis', smoke: 'o smoke test' };
+  function checklistFaltaTela(x) {
+    var k = CK_RELEASE.find(function (c) { return !txt(x['ck_' + c]); });
+    if (k) return CK_ROTULO[k];
+    if (txt(x.ck_variaveis) !== 'iguais') return 'variáveis iguais entre homolog e produção';
+    if (txt(x.ck_smoke).length < 10) return 'descrever o smoke test';
+    return '';
   }
 
   function etapa(m) { return txt((m || {}).status_planejamento); }
@@ -1902,8 +1916,14 @@
       if (!ops.length) { H.toast('Pela esteira de QA, este card não anda por você.', 'erro'); return; }
       var HO = raiz.HOMOLOGACAO;
       var pedeAceite = etapa(m) === 'validacao_area' && !(HO && HO.registro(m));
+      /* O TESTE DE RELEASE (AX-2654): concluir pede o checklist; o fix reprovado
+         nao volta, conclui e abre um card de Sustentacao ligado. */
+      var noRelease = etapa(m) === 'teste_release' && ops.some(function (o) { return o.doQa; });
+      var podeReprovar = noRelease && caminhoQa(m) === 'fix';
+      var opsLista = ops.map(function (o) { return { v: o.v, r: o.r }; });
+      if (podeReprovar) opsLista.push({ v: '__reprovar', r: 'Reprovar no release (conclui e abre Sustentação ligada)' });
       var campos = [{ nome: 'destino', rotulo: 'Levar para', tipo: 'lista', valor: '',
-                      opcoes: [{ v: '', r: '— fica nesta etapa —' }].concat(ops.map(function (o) { return { v: o.v, r: o.r }; })) },
+                      opcoes: [{ v: '', r: '— fica nesta etapa —' }].concat(opsLista) },
                     { nome: 'motivo', rotulo: 'Motivo (obrigatório para devolver ao dev)', tipo: 'area', valor: '' },
                     // QUEM TESTA (AX-2652): o PM/PO ou o QA passa o teste a outro QA ativo.
                     { nome: 'qa', rotulo: 'QA que testa (nome nas demandas)', valor: txt(m.qa) },
@@ -1911,6 +1931,19 @@
                     { nome: 'roteiro', rotulo: 'Roteiro testado (obrigatório para seguir)', tipo: 'area', valor: '' },
                     { nome: 'evidencias', rotulo: 'Evidências: print, vídeo ou log (ao menos uma para seguir)', tipo: 'arquivos',
                       aceita: '.png,.jpg,.jpeg,.gif,.webp,.pdf,.mp4,.webm,.log,.txt' }];
+      if (noRelease) {
+        campos.push({ nome: 'ck_versao', rotulo: 'Checklist · versão ou tag do pacote', valor: '', max: 120 });
+        campos.push({ nome: 'ck_repositorios', rotulo: 'Checklist · repositórios', valor: '', max: 300 });
+        campos.push({ nome: 'ck_pr_release', rotulo: 'Checklist · PR de release (link ou número)', valor: '', max: 300 });
+        campos.push({ nome: 'ck_commit_homolog', rotulo: 'Checklist · commit em homolog', valor: '', max: 120 });
+        campos.push({ nome: 'ck_commit_main', rotulo: 'Checklist · commit em main', valor: '', max: 120 });
+        campos.push({ nome: 'ck_deploy_em', rotulo: 'Checklist · data e hora do deploy em produção', valor: '', max: 40, dica: 'Ex.: 21/12/2026 18:30' });
+        campos.push({ nome: 'ck_migrations', rotulo: 'Checklist · migrations', tipo: 'lista', valor: '',
+                      opcoes: [{ v: '', r: '—' }, { v: 'aplicadas', r: 'Aplicadas em produção' }, { v: 'nao_ha', r: 'Não há migrations' }] });
+        campos.push({ nome: 'ck_variaveis', rotulo: 'Checklist · variáveis de ambiente e chaves', tipo: 'lista', valor: '',
+                      opcoes: [{ v: '', r: '—' }, { v: 'iguais', r: 'Iguais entre homolog e produção' }, { v: 'diferentes', r: 'Diferentes (não aprova)' }] });
+        campos.push({ nome: 'ck_smoke', rotulo: 'Checklist · smoke test em produção (o que foi conferido)', tipo: 'area', valor: '' });
+      }
       if (pedeAceite) {
         campos.push({ nome: 'aceite_quem', rotulo: 'Quem aceitou na área (para seguir ao PM/PO)', valor: txt(m.solicitante) });
         campos.push({ nome: 'aceite_obs', rotulo: 'Como aceitou (e-mail, conversa, reunião)', tipo: 'area', valor: '' });
@@ -1919,6 +1952,13 @@
         campos: campos, ok: 'Gravar',
         valida: function (x) {
           var o = ops.find(function (p) { return p.v === x.destino; });
+          if (x.destino === '__reprovar' && (txt(x.motivo).length < 10 || !(x.evidencias || []).length)) {
+            return { erro: 'Para reprovar, diga o motivo (pelo menos 10 caracteres) e anexe ao menos uma evidência.', campo: txt(x.motivo).length < 10 ? 'motivo' : 'evidencias' };
+          }
+          if (noRelease && x.destino === 'concluido') {
+            var faltaCk = checklistFaltaTela(x);
+            if (faltaCk) return { erro: 'Checklist do release: falta ' + faltaCk + '.', campo: '' };
+          }
           if (o && o.devolve && txt(x.motivo).length < 10) return { erro: 'Diga o motivo da devolução (pelo menos 10 caracteres): é o que o dev lê.', campo: 'motivo' };
           if (o && o.doQa && (txt(x.roteiro).length < 10 || !(x.evidencias || []).length)) {
             return { erro: 'Para seguir, informe o roteiro testado (pelo menos 10 caracteres) e anexe ao menos uma evidência.', campo: txt(x.roteiro).length < 10 ? 'roteiro' : 'evidencias' };
@@ -1928,7 +1968,13 @@
       if (!v) return;
       var trocaQa = txt(v.qa) !== txt(m.qa);
       if (!v.destino && !trocaQa) return;
-      var corpo = { id: m.id, codigo: m.codigo || '', etapa: v.destino || '', motivo: txt(v.motivo), roteiro: txt(v.roteiro) };
+      var reprova = v.destino === '__reprovar';
+      var corpo = { id: m.id, codigo: m.codigo || '', etapa: reprova ? '' : (v.destino || ''), motivo: txt(v.motivo), roteiro: txt(v.roteiro) };
+      if (reprova) corpo.reprovar = true;
+      if (noRelease && v.destino === 'concluido') {
+        corpo.checklist = {};
+        CK_RELEASE.forEach(function (k) { corpo.checklist[k] = txt(v['ck_' + k]); });
+      }
       if (trocaQa) corpo.qa = txt(v.qa);
       if ((v.evidencias || []).length) {
         corpo.evidencias = [];
@@ -1941,8 +1987,9 @@
         corpo.homologacao = { quem: txt(v.aceite_quem), em: H.hoje(), ok: true, obs: txt(v.aceite_obs) };
       }
       try {
-        await H.api('qa-mover', corpo);
-        H.toast(cod(m) + ': ' + (!v.destino ? 'o teste agora é de ' + (txt(v.qa) || 'ninguém') + '.'
+        var rq = await H.api('qa-mover', corpo);
+        if (reprova) H.toast(cod(m) + ': reprovado no release; aberta a Sustentação ' + ((rq && rq.sustentacao && rq.sustentacao.codigo) || '') + '.');
+        else H.toast(cod(m) + ': ' + (!v.destino ? 'o teste agora é de ' + (txt(v.qa) || 'ninguém') + '.'
           : v.destino === 'em_andamento' ? 'devolvida ao dev.' : 'agora em ' + rotEtapa(v.destino) + '.'));
         try { await H.recarregar(); } catch (_) { AX.desenhar(true); }
       } catch (e) {
