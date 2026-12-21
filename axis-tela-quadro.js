@@ -85,7 +85,12 @@
      o quadro e a Fila de QA; o QA isolado (sem papel de trabalho) ve so a fila.
      Com a chave desligada nada muda: as colunas sao as de sempre. */
   var COLUNAS_QA = ['analise_qa', 'validacao_area', 'teste_release'];
-  function visaoQa() { return !!(H.esteiraQa && H.esteiraQa() && (H.soQa() || (H.souQa() && F.visao === 'qa'))); }
+  function visaoQa() { return !!(H.esteiraQa && H.esteiraQa() && (H.soQa() || (H.souQa() && (F.visao === 'qa' || F.visao === 'meus_testes')))); }
+  /** "Meus testes" (AX-2652): so os cards em que a pessoa e o QA. */
+  function meuTeste(m) {
+    var q = String((m && m.qa) || '').trim().toLowerCase();
+    return !!q && H.meusNomes().some(function (n) { return String(n).trim().toLowerCase() === q; });
+  }
   function colunasDoQuadro() {
     if (!(H.esteiraQa && H.esteiraQa())) return COLUNAS;
     if (visaoQa()) return COLUNAS_QA;
@@ -611,6 +616,7 @@
     if (F.dados && !casaDados(m, F.dados)) return false;
     if (F.estrela && !casaEstrela(m, F.estrela)) return false;
     if (F.prod && !casaProducao(m, F.prod, H.colunaDe(m), H.pausada(m))) return false;
+    if (F.visao === 'meus_testes' && visaoQa() && !meuTeste(m)) return false;
     if (F.meus && !visaoQa()) { if (!mostraDoDev(m)) return false; }
     else if (F.dev === '__sem__') { if (H.devsDe(m).length) return false; }
     else if (F.dev && !(window.DEVNOME ? DEVNOME.eDe(m, F.dev) : H.devsDe(m).indexOf(F.dev) >= 0)) return false;
@@ -853,6 +859,9 @@
       // O dev pelo nome (antes so as iniciais no rodape), para o PM/PO saber quem entregou.
       (devs.length ? '<span class="qd-dev" title="Dev: quem desenvolve e entrega">' + H.ico('users') + ' ' + H.esc(devs.join(', ')) + '</span>'
                    : '') +
+      // QUEM TESTA (esteira de QA, AX-2652), com as voltas ao dev quando houve.
+      (m.qa ? '<span class="qd-dev" title="QA: quem testa' + (m.qa_devolucoes ? ' · voltou ao dev ' + m.qa_devolucoes + 'x' : '') + '">' + H.ico('check') + ' QA ' + H.esc(m.qa) +
+              (m.qa_devolucoes ? ' · ↩' + Number(m.qa_devolucoes) : '') + '</span>' : '') +
       // Inicio e estimativa (o "📅" e o "⏱" do card do dev.html), em volta da entrega.
       (H.ehISO(String(m.inicio || '').slice(0, 10)) ? '<span title="Início: ' + attr(H.dma(String(m.inicio).slice(0, 10))) + '">' + H.ico('calendar') + ' ' + H.dm(String(m.inicio).slice(0, 10)) + '</span>' : '') +
       (dt ? '<span' + (late ? ' class="dg"' : '') + ' title="Entrega do dev: ' + attr(H.dma(dt.iso)) + '">' + H.ico('flag') + ' ' + dt.txt + '</span>' : '') +
@@ -1105,11 +1114,13 @@
         opcao('', 'Todas (' + filtradas.length + ')', F.frente) +
         lsFrentes.map(function (f) { return opcao(f, f + ' (' + (porFrente[f] || 0) + ')', F.frente); }).join('') + '</select></span>';
     }
-    if (H.souQa && H.souQa() && !H.soQa()) {
-      // Quem acumula dev (ou Dados/BI) + QA troca entre o quadro e a Fila de QA.
+    if (H.souQa && H.souQa()) {
+      // Quem acumula dev (ou Dados/BI) + QA troca entre o quadro e a Fila de QA;
+      // o QA isolado escolhe entre a fila inteira e so os testes dele.
       h += '<span class="qd-par"><label class="qd-fl" for="qd-visao">Visão</label><select id="qd-visao" class="in qd-sel" data-filtro="visao"' +
-        ' title="Meu desenvolvimento mostra o quadro; Fila de QA mostra Análise QA, Validação da área e Teste de Release.">' +
-        opcao('', 'Meu desenvolvimento', F.visao) + opcao('qa', 'Fila de QA', F.visao) + '</select></span>';
+        ' title="Fila de QA mostra Análise QA, Validação da área e Teste de Release; Meus testes, só os cards em que você é o QA.">' +
+        (H.soQa() ? '' : opcao('', 'Meu desenvolvimento', F.visao)) +
+        opcao(H.soQa() ? '' : 'qa', 'Fila de QA', F.visao) + opcao('meus_testes', 'Meus testes', F.visao) + '</select></span>';
     }
     if (ctx.papel === 'dev') {
       // "Mostrar" do painel do dev (82bff39): o que e seu e o que e fila, bem separados.

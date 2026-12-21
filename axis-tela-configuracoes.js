@@ -610,7 +610,7 @@
         status: u.pendente ? 'pendente' : (u.ativo ? 'ativo' : 'off'), nomeDev: nd, declarado: decl.join(' / '),
         frente: (desenvolve || ehAtivo(nd)) ? frenteDe(nd, D) : { txt: '', padrao: false },
         axcred: !!(perf && perf.axcred), spike: !!u.aprova_spike, nova: !!u.interface_nova, produto: !!u.area_produto,
-        kanban: !!u.kanban_livre, comite: !!u.marca_comite, qa: !!u.qa,
+        kanban: !!u.kanban_livre, comite: !!u.marca_comite, qa: !!u.qa, v2: u.v2_id || '',
         capacidade: nd && ehAtivo(nd), acesso: u.ultimo_acesso || '', criado: u.criado_em || '',
         dem: contaDemandas(decl.length ? decl : (nd ? [nd] : []))
       };
@@ -827,6 +827,11 @@
          a esteira esta ligada no servidor. */
       (H.esteiraQa && H.esteiraQa() && p.papel !== 'semconta' && p.status !== 'pendente'
         ? sw('QA', p.qa, 'Testa as entregas: Análise QA, Validação da área e Teste de Release (soma ao papel da conta)', 'u-qa', dLogin) : '') +
+      /* O ID NA V2 (AX-2652): com ele, o aviso de card na fila de teste vai
+         direto ao QA; sem ele, vai ao destino dos avisos. */
+      (H.esteiraQa && H.esteiraQa() && p.qa
+        ? '<label class="note" for="cfg-u-v2">Id no cadastro da V2 (aviso direto ao QA)</label><input class="in" id="cfg-u-v2"' + dLogin +
+          ' value="' + esc(p.v2) + '" placeholder="UUID da pessoa na V2" autocomplete="off">' : '') +
       (noDev ? sw('DEV-AXCred', p.axcred, 'Aparece primeiro no Planejamento', 'perfil-axcred', dDev) : '');
     if (p.status !== 'semconta') {
       h += '<span class="note" style="font-size:12px">' + (p.acesso ? 'Último acesso em ' + esc(quando(p.acesso)) : '<span style="color:var(--wn-t)">Nunca entrou com a conta</span> (pode estar usando a senha geral)') +
@@ -1218,6 +1223,12 @@
       var liga = !u.qa;
       var r = await chamaConta('qa', { login: login, liga: liga }, (liga ? 'Ligado' : 'Desligado') + ' o perfil "QA" para "' + login + '".');
       var eu = raiz.AXIS_APP.APP.eu; if (r && eu && eu.login === login) eu.qa = liga;
+      return r;
+    },
+    'u-v2': async function (el) {
+      var login = el.getAttribute('data-cfg-login'), valor = String(el.value || '').trim();
+      var r = await chamaConta('v2-id', { login: login, v2_id: valor });
+      if (r) H.toast(valor ? 'O aviso de teste vai direto a "' + login + '".' : 'O aviso de teste volta ao destino dos avisos.');
       return r;
     },
     'u-spike': async function (el) {
@@ -2302,6 +2313,7 @@
         }
         if (e.target.id === 'cfg-sol-csv') { var arq = e.target.files && e.target.files[0]; e.target.value = ''; if (arq) importarSolicitantes(arq); return; }
         if (e.target.id === 'cfg-u-nomedem') roda(CFG_ACOES['u-nomedem'], e.target);
+        else if (e.target.id === 'cfg-u-v2') roda(CFG_ACOES['u-v2'], e.target);
         else if (e.target.id === 'cfg-frente') roda(CFG_ACOES['perfil-frente'], e.target);
       });
       el.addEventListener('keydown', function (e) {

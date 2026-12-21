@@ -26913,6 +26913,55 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
             ok(Q0.travaMovimentosQa(rec0, srv, {}, 'dev', 'x').length === 0 && !Q0.esteiraQaVale(srv.melhorias[1]),
                'QA: com a chave desligada nenhum movimento e conferido');
           }
+          /* QUEM TESTA O CARD (AX-2652), executado com a chave LIGADA. */
+          {
+            const iniA = WK.indexOf('const QA_ETAPAS_DO_QA');
+            const fimA = WK.indexOf('async function esteiraQaAtribui');
+            ok(iniA > 0 && fimA > iniA, 'QA: a atribuicao de QA foi achada para ser executada');
+            const norma = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+            const A = new Function('ESTEIRA_QA_LIGADA', 'normaNomeQa', WK.slice(iniA, fimA) +
+              '\nreturn { escolheQa, travaQaManual, atribuiQaAuto, filaDoQa };')(true, norma);
+            const contas = [{ nome: 'Marina Komatsu', nome_demandas: 'Marina' }, { nome: 'Ana Souza', nome_demandas: '' }];
+            const base = { melhorias: [
+              { id: '1', status_planejamento: 'analise_qa', qa: 'Ana Souza', dev: 'Jose Caio' },
+              { id: '2', status_planejamento: 'teste_release', qa: 'Ana Souza', dev: 'Jose Caio' },
+              { id: '3', status_planejamento: 'analise_qa', dev: 'Jose Amaro', codigo: 'AX-3' },
+              { id: '4', status_planejamento: 'analise_qa', dev: 'Marina', codigo: 'AX-4' },
+              { id: '5', status_planejamento: 'validacao_area', dev: 'Jose Caio', codigo: 'AX-5' },
+              { id: '6', status_planejamento: 'validacao_area', dev: 'Jose Caio', codigo: 'AX-6', esteira_qa_em: '2026-12-22' } ] };
+            ok(A.escolheQa(base, base.melhorias[2], contas) === 'Marina' && A.escolheQa(base, base.melhorias[3], contas) === 'Ana Souza' &&
+               A.escolheQa(base, base.melhorias[2], [contas[0]]) === 'Marina' && A.escolheQa(base, base.melhorias[3], [contas[0]]) === '',
+               'QA: a escolha e o de menor fila, e nunca o dev do card (sozinho e dev: fica sem QA)');
+            const fila = [];
+            const feitos = A.atribuiQaAuto(base, contas, fila);
+            const [, , c3, c4, c5, c6] = base.melhorias;
+            ok(c3.qa === 'Marina' && c4.qa === 'Ana Souza' && !c5.qa && c6.qa && feitos.length === 3 &&
+               (fila.avisos || []).length === 3 && fila.avisos.every(x => x.tipo === 'qa_atribuido') && c3.qa_trilha[0].tipo === 'qa_auto',
+               'QA: a entrada nas etapas do QA ganha QA, aviso e trilha; a area de card de antes da esteira nao',
+               JSON.stringify(feitos));
+            const srv = { melhorias: [{ id: 'x', qa: 'Marina', dev: 'Jose Caio' }, { id: 'y', qa: 'Marina', dev: 'Ana Souza' }] };
+            const troca = (papel, ident, qaX, qaY) => {
+              const rec = { melhorias: [{ id: 'x', qa: qaX, dev: 'Jose Caio' }, { id: 'y', qa: qaY, dev: 'Ana Souza' }, { id: 'z', qa: 'Ana Souza' }] };
+              const rev = A.travaQaManual(rec, srv, ident, papel, 'quem', contas, []);
+              return { rev, x: rec.melhorias[0].qa, y: rec.melhorias[1].qa, z: rec.melhorias[2].qa };
+            };
+            const dev = troca('dev', { usuario: {} }, 'Ana Souza', 'Marina');
+            const adm = troca('admin', { usuario: {} }, 'Ana Souza', 'Ana Souza');
+            const qa = troca('consulta', { usuario: { qa: true } }, 'Fulano', 'Marina');
+            ok(dev.x === 'Marina' && dev.rev.length === 1 && dev.z === undefined &&
+               adm.x === 'Ana Souza' && adm.y === 'Marina' && adm.rev.length === 1 &&
+               qa.x === 'Marina' && qa.rev.length === 1,
+               'QA: trocar o QA a mao e do PM/PO ou do QA, para um QA ativo que nao seja o dev; card novo nasce sem QA',
+               JSON.stringify({ dev, adm, qa }));
+            const A0 = new Function('ESTEIRA_QA_LIGADA', 'normaNomeQa', WK.slice(iniA, fimA) + '\nreturn { atribuiQaAuto };')(false, norma);
+            ok(A0.atribuiQaAuto({ melhorias: [{ id: 'k', status_planejamento: 'analise_qa' }] }, contas, []).length === 0,
+               'QA: com a chave desligada ninguem e atribuido');
+            ok((WK.match(/await esteiraQaAtribui\(env, \w+, _histFila\);/g) || []).length === (WK.match(/^\s+promoveAreaVencida\(\w+\);/gm) || []).length,
+               'QA: toda gravacao que promove a area tambem atribui o QA');
+            ok(/qa_atribuido:\s+'Card na sua fila de teste \(QA\)'/.test(WK) && /type: 'DIRECT', ids: \[String\(conta\.v2_id\)\]/.test(WK) &&
+               /colunaSeFaltar\(db, 'usuario', 'v2_id', 'TEXT'\)/.test(WK) && /op === 'v2-id'/.test(WK),
+               'QA: o aviso de teste vai direto ao QA pelo id da V2 da conta');
+          }
           ok(/analise_qa: 'Análise QA'/.test(WK) && /nova === 'analise_qa' \|\| nova === 'validacao_area'[^\n]*precisa = 'homolog'/.test(WK),
              'QA: a trava do git conhece a Analise QA e cobra o link de homolog');
         }
@@ -32030,7 +32079,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
          !falta({ dados_bi: true }) && !falta({ epico: true }) && !falta({ em_producao: true }) && !falta({ git_prova: { main_em: 'x' } }),
          'bloco Codigo: sem a PR de homolog diz que falta, menos antes do andamento, em Dados/BI, epico e codigo ja na main');
     }
-    ok(/normalizaEstados\(atual\);\s*(\/\/[^\n]*\n\s*)*(const qaApi[^\n]*\n\s*if \(qaApi\) return qaApi;\s*(\/\/[^\n]*\n\s*)*)?const gitApi = recusaTravaGit\(await travaGit\(env, atual, base\), headers\);\s*if \(gitApi\) return gitApi;\s*registraHistorico\(atual, base, eu \|\| ident\.papel, 'api'\);/.test(W),
+    ok(/normalizaEstados\(atual\);\s*(\/\/[^\n]*\n\s*)*(const qaApi[^\n]*\n\s*if \(qaApi\) return qaApi;\s*(travaQaManual[^\n]*\n\s*)?(\/\/[^\n]*\n\s*)*)?const gitApi = recusaTravaGit\(await travaGit\(env, atual, base\), headers\);\s*if \(gitApi\) return gitApi;\s*registraHistorico\(atual, base, eu \|\| ident\.papel, 'api'\);/.test(W),
        'entrega com git: a API (demanda-atualizar e demanda-entregar) confere antes de gravar');
     const chamadas = (WC.match(/^\s+promoveAreaVencida\((\w+)\);/gm) || []).length;
     const conferidas = (WC.match(/await conferirGitDasVencidas\(env, (\w+)\);[^\n]*\n\s+promoveAreaVencida\(\1\);/g) || []).length;

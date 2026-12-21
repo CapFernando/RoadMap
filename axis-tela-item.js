@@ -437,7 +437,7 @@
      servidor. Candidato a modulo junto com o mapa do Worker. */
   var ROT_HIST = {
     status_planejamento: 'Etapa', resumo_entrega: 'Resumo da entrega', implementacao: 'O que foi implementado',
-    horas_realizadas: 'Horas', entrega: 'Entrega (dev)', inicio: 'Início', dev: 'Responsável', poker_pontos: 'Pontos',
+    horas_realizadas: 'Horas', entrega: 'Entrega (dev)', inicio: 'Início', dev: 'Responsável', qa: 'QA', poker_pontos: 'Pontos',
     mes_alvo: 'Mês', projeto_id: 'Projeto', titulo: 'Título', pausado_em: 'Pausa', concluido_em: 'Data de conclusão',
     link_issue: 'Issue', link_pr: 'PR', link_milestone: 'Milestone', versao: 'Versão', em_producao: 'Produção',
     parent_id: 'Vínculo', is_dependency: 'É dependência', prioridade: 'Prioridade', sprint: 'Sprint',
@@ -692,6 +692,9 @@
     if (fr) row('Árvore', '<span class="dim" style="font-size:12.5px">' + H.esc(fr) + '</span>');
     var devs = H.devsDe(m);
     row('Responsável', devs.length ? devs.map(H.esc).join(' / ') : '<span class="dim">sem responsável</span>');
+    // QUEM TESTA (esteira de QA, AX-2652): o QA do card e as voltas ao dev.
+    if (m.qa || m.qa_devolucoes) row('QA', (m.qa ? H.esc(m.qa) : '<span class="dim">sem QA</span>') +
+      (m.qa_devolucoes ? ' <span class="dim">· voltou ao dev ' + Number(m.qa_devolucoes) + 'x</span>' : ''));
     /* QUEM PEDIU SE EDITA DAQUI (`m-solicitante`, admin.html), com a sugestao
        dos colaboradores: o gesto `solicitante` de axis-acoes.js. */
     var AC = window.AXIS_ACOES;
