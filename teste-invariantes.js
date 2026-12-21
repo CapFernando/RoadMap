@@ -31636,9 +31636,12 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       { id: 'd', entrada: ent('validacao', 'validacao_area'), resumo: { codigo: 'AX-3' } },
       { id: 'e', entrada: { em: 'x', quem: 'Ana', mudancas: [{ campo: 'dev', de: '', para: 'Bia' }] }, resumo: { codigo: 'AX-4' } },
       { id: 'f', entrada: ent('levantar_req', 'planning'), resumo: { codigo: 'AX-1772' } },
+      { id: 'g', entrada: ent('analise_qa', 'em_andamento'), resumo: { codigo: 'AX-5' } },
+      { id: 'h', entrada: ent('teste_release', 'release'), resumo: { codigo: 'AX-6' } },
+      { id: 'i', entrada: ent('release', 'validacao'), resumo: { codigo: 'AX-7' } },
     ];
-    ok(E.esteiraCodigos(fila).join() === 'AX-1772,AX-2,AX-3',
-       'esteira: so entradas em aprovacao de requisitos, validacao da area e validacao PM/PO disparam (sem repetir)', E.esteiraCodigos(fila).join());
+    ok(E.esteiraCodigos(fila).join() === 'AX-1772,AX-2,AX-3,AX-5,AX-6',
+       'esteira: so entradas em requisitos, Analise QA, validacao da area, validacao PM/PO e Teste de Release disparam (sem repetir)', E.esteiraCodigos(fila).join());
     ok(E.esteiraLigada({ ESTEIRA_DISPARO: '1', GH_TOKEN: 't' }) && E.esteiraLigada({ ESTEIRA_DISPARO: '1', ESTEIRA_TOKEN: 't' }) &&
        !E.esteiraLigada({ ESTEIRA_DISPARO: '', GH_TOKEN: 't' }) && !E.esteiraLigada({ ESTEIRA_DISPARO: '1' }),
        'esteira: so liga com ESTEIRA_DISPARO=1 e um token');
