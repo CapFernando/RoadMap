@@ -3420,7 +3420,7 @@ function travaMovimentosQa(recebido, servidor, ident, papelConta, quem, opcoes) 
     const checklist = m.qa_checklist ? checklistRelease(m.qa_checklist) : null;
     delete m.qa_motivo; delete m.qa_roteiro; delete m.qa_evidencias; delete m.qa_checklist;
     // Os campos da esteira sao do servidor: o corpo nao os reescreve.
-    for (const k of ['esteira_qa_em', 'qa_devolucoes', 'qa_trilha', 'qa_testes', 'release_resultado']) {
+    for (const k of ['esteira_qa_em', 'qa_devolucoes', 'qa_trilha', 'qa_testes', 'release_resultado', 'release_qa']) {
       if (velha[k] === undefined) delete m[k]; else m[k] = JSON.parse(JSON.stringify(velha[k]));
     }
     // A reprovacao do fix no release ja foi conferida pela rota qa-mover (AX-2654).
@@ -3656,6 +3656,287 @@ async function esteiraQaAtribui(env, data, fila) {
   const feitos = atribuiQaAuto(data, await contasQaAtivas(env), fila);
   passagensQa(data);
   return feitos;
+}
+
+/* ═══ A RELEASE DOCUMENTADA E LIGADA AO GIT (EP-035, AX-2655) ═══════════════
+ *
+ * "Cada release testada vira documentacao para uso futuro, ligada ao git."
+ *
+ * O REGISTRO MORA NOS CARDS: cada card que sai do Teste de Release (aprovado ou
+ * fix reprovado) leva `release_qa` com a chave da release (repositorio + PR de
+ * release, ou a versao), a tag, os commits, o link do PR, o link da Release no
+ * GitHub e a chave do relatorio. A release e o conjunto dos cards com a mesma
+ * chave: a busca (versao, repositorio, card, periodo) roda sobre eles.
+ *
+ * O RELATORIO EM PDF (gerado aqui, sem dependencia) e refeito a cada card que
+ * conclui, na MESMA chave do armazenamento: o anexo de todos os cards da
+ * release aponta sempre para a versao mais nova.
+ *
+ * O GIT LEVA SO NOTAS E LINKS: a Release (tag da versao) com cards e resultado
+ * e o comentario no PR de release com o checklist. Evidencias, motivos e o
+ * texto do smoke test ficam no AXIS (podem ter dado pessoal, LGPD). A
+ * publicacao no GitHub nao trava o QA: falhou, o card grava e a resposta diz.
+ */
+const RELEASE_RE_PR = /github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/i;
+function chaveRelease(ck, m) {
+  const pr = String((ck && ck.pr_release) || '').trim();
+  let repo = '', numero = '';
+  let x = pr.match(RELEASE_RE_PR);
+  if (x && x[1].toLowerCase() === TRAVA_GIT_ORG) { repo = x[2]; numero = x[3]; }
+  if (!repo) {
+    const n = pr.match(/^#?\s*(\d{1,7})$/) || pr.match(/#(\d{1,7})/);
+    const r = String((ck && ck.repositorios) || '').split(/[,;\s]+/).filter(Boolean)[0] || '';
+    if (n && r) { repo = r.replace(/^.*\//, '').replace(/[^\w.-]/g, ''); numero = n[1]; }
+  }
+  if (!repo) {
+    x = String((m && m.git_prova && m.git_prova.main_pr) || '').match(RELEASE_RE_PR);
+    if (x && x[1].toLowerCase() === TRAVA_GIT_ORG) { repo = x[2]; numero = x[3]; }
+  }
+  const versao = String((ck && ck.versao) || '').trim().slice(0, 60);
+  if (!repo && !versao) return null;
+  const id = ('rel-' + (repo || 'sem-repo') + '-' + (numero || versao)).toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-').replace(/-+/g, '-').replace(/-$/, '').slice(0, 80);
+  const base = 'https://github.com/' + TRAVA_GIT_ORG + '/' + repo;
+  return {
+    id, repo, numero, versao,
+    pr_url: repo && numero ? base + '/pull/' + numero : (/^https:\/\/github\.com\//.test(pr) ? pr : ''),
+    tag_url: repo && versao ? base + '/releases/tag/' + encodeURIComponent(versao) : '',
+    relatorio: 'a/' + id,
+  };
+}
+/** A ultima passagem do Teste de Release do card (com resultado e checklist). */
+function passagemDoRelease(m) {
+  const ps = (Array.isArray(m && m.qa_testes) ? m.qa_testes : []).filter(p => p && p.etapa === 'teste_release' && p.fim_em);
+  return ps[ps.length - 1] || null;
+}
+/** Os cards da release, cada um com o que o relatorio e as notas mostram. */
+function membrosRelease(data, id) {
+  const porId = new Map(((data && data.melhorias) || []).map(x => [x && x.id, x]));
+  return ((data && data.melhorias) || []).filter(m => m && !m.mesclado_em && m.release_qa && m.release_qa.id === id).map(m => {
+    const p = passagemDoRelease(m) || {};
+    const sus = m.release_resultado && m.release_resultado.sustentacao_id && porId.get(m.release_resultado.sustentacao_id);
+    return {
+      id: m.id, codigo: m.codigo || m.id, titulo: String(m.titulo || ''), tipo: caminhoQa(m) === 'fix' ? 'Fix (Sustentação)' : 'Evolução',
+      resultado: m.release_resultado && m.release_resultado.resultado ? m.release_resultado.resultado : (p.resultado || 'aprovado'),
+      qa: p.qa || m.qa || '', em: String(p.fim_em || '').slice(0, 16).replace('T', ' '), motivo: m.release_resultado ? m.release_resultado.motivo || '' : '',
+      sustentacao: sus ? (sus.codigo || sus.id) : '', checklist: p.checklist || null,
+      evidencias: (p.evidencias || []).map(e => e.nome || e.chave),
+    };
+  });
+}
+const CK_NOME_CURTO = { versao: 'Versão ou tag', repositorios: 'Repositórios', pr_release: 'PR de release', commit_homolog: 'Commit em homolog',
+                        commit_main: 'Commit em main', deploy_em: 'Deploy em produção', migrations: 'Migrations', variaveis: 'Variáveis e chaves', smoke: 'Smoke test' };
+function ckValor(k, v) {
+  if (k === 'migrations') return v === 'nao_ha' ? 'não há' : v === 'aplicadas' ? 'aplicadas em produção' : v;
+  if (k === 'variaveis') return v === 'iguais' ? 'iguais entre homolog e produção' : v;
+  return v;
+}
+/** Notas da Release no GitHub: so cards, resultado e o checklist resumido. */
+function notasRelease(rel, ck, membros) {
+  const l = ['Teste de Release registrado no AXIS.', ''];
+  if (rel.pr_url) l.push('PR de release: ' + rel.pr_url);
+  if (ck) {
+    l.push('Commit em homolog: `' + (ck.commit_homolog || '-') + '` · commit em main: `' + (ck.commit_main || '-') + '`' +
+           (ck.commit_homolog && ck.commit_main ? (ck.commit_homolog.slice(0, 7) === ck.commit_main.slice(0, 7) ? ' (iguais)' : ' (diferentes)') : ''));
+    l.push('Deploy em produção: ' + (ck.deploy_em || '-') + ' · migrations: ' + ckValor('migrations', ck.migrations || '-') +
+           ' · variáveis: ' + ckValor('variaveis', ck.variaveis || '-') + ' · smoke test: ' + (ck.smoke ? 'feito' : '-'));
+  }
+  l.push('', '| Card | Tipo | Resultado |', '|---|---|---|');
+  for (const c of membros) {
+    l.push('| [' + c.codigo + '](' + AXIS_URL + '#item/' + encodeURIComponent(c.codigo) + ') ' + c.titulo.replace(/\|/g, '/').slice(0, 90) + ' | ' +
+           c.tipo + ' | ' + c.resultado + (c.sustentacao ? ' (correção em ' + c.sustentacao + ')' : '') + ' |');
+  }
+  l.push('', 'Relatório completo e evidências no AXIS (acesso com login): ' + AXIS_URL + '#paineis/releases');
+  return l.join('\n').slice(0, 60000);
+}
+/** Comentario no PR de release: o resultado do checklist. */
+function comentarioRelease(rel, ck, membros) {
+  const reprov = membros.filter(c => /reprov/.test(c.resultado)).length;
+  const l = ['**Teste de Release (AXIS)** · ' + (rel.versao || 'sem versão') + ' · ' + membros.length + ' card(s), ' +
+             (membros.length - reprov) + ' aprovado(s)' + (reprov ? ', ' + reprov + ' reprovado(s)' : ''), ''];
+  for (const k of Object.keys(CK_NOME_CURTO)) {
+    if (k === 'smoke') { l.push('- [' + (ck && ck.smoke ? 'x' : ' ') + '] Smoke test em produção'); continue; }
+    const v = ck && ck[k];
+    const ok = k === 'variaveis' ? v === 'iguais' : !!v;
+    l.push('- [' + (ok ? 'x' : ' ') + '] ' + CK_NOME_CURTO[k] + (v ? ': ' + ckValor(k, v) : ''));
+  }
+  if (rel.tag_url) l.push('', 'Release: ' + rel.tag_url);
+  l.push('Relatório e evidências no AXIS: ' + AXIS_URL + '#paineis/releases');
+  return l.join('\n');
+}
+
+/* ─── PDF minimo (texto, A4, Helvetica WinAnsi) ─────────────────────────── */
+const PDF_W = [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,
+  1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,
+  333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584];
+const PDF_ESPECIAL = { '\u2014': 0x97, '\u2013': 0x96, '\u201c': 0x93, '\u201d': 0x94, '\u2018': 0x91, '\u2019': 0x92, '\u2026': 0x85, '\u2022': 0x95 };
+function pdfChar(ch) {
+  if (PDF_ESPECIAL[ch]) return String.fromCharCode(PDF_ESPECIAL[ch]);
+  const c = ch.charCodeAt(0);
+  if (c === 9) return ' ';
+  return (c >= 32 && c < 127) || (c >= 160 && c < 256) ? ch : '?';
+}
+function pdfLargura(txt, tam, negrito) {
+  let w = 0;
+  for (const ch of String(txt)) { const c = ch.charCodeAt(0); w += c >= 32 && c <= 126 ? PDF_W[c - 32] : 556; }
+  return w * tam / 1000 * (negrito ? 1.07 : 1);
+}
+function pdfQuebra(txt, tam, negrito, max) {
+  const out = [];
+  for (const par of String(txt || '').split('\n')) {
+    let lin = '';
+    for (let pal of par.split(' ')) {
+      while (pdfLargura(pal, tam, negrito) > max) {   // palavra maior que a linha (URL, hash)
+        let i = 1; while (i < pal.length && pdfLargura(pal.slice(0, i + 1), tam, negrito) <= max) i++;
+        if (lin) { out.push(lin); lin = ''; }
+        out.push(pal.slice(0, i)); pal = pal.slice(i);
+      }
+      const t = lin ? lin + ' ' + pal : pal;
+      if (pdfLargura(t, tam, negrito) <= max) lin = t; else { out.push(lin); lin = pal; }
+    }
+    out.push(lin);
+  }
+  return out;
+}
+/** blocos: [{ t: 'titulo'|'sub'|'secao'|'texto'|'rot', v, r }] -> bytes do PDF. */
+function pdfRelatorio(blocos, rodape) {
+  const L = 595, A = 842, M = 50, larg = L - 2 * M;
+  const paginas = [];
+  let ops = [], y = A - M;
+  const novaPagina = () => { if (ops.length) paginas.push(ops); ops = []; y = A - M; };
+  const esc = s => Array.from(String(s)).map(pdfChar).join('').replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+  const escreve = (txt, x, tam, negrito, cor) => {
+    ops.push((cor || '0.12 0.15 0.2') + ' rg BT /' + (negrito ? 'F2' : 'F1') + ' ' + tam + ' Tf ' + x.toFixed(1) + ' ' + y.toFixed(1) + ' Td (' + esc(txt) + ') Tj ET');
+  };
+  const cabe = (h) => { if (y - h < M + 20) novaPagina(); };
+  for (const b of blocos) {
+    if (b.t === 'titulo') { cabe(30); escreve(b.v, M, 18, true, '0.05 0.2 0.4'); y -= 24; continue; }
+    if (b.t === 'sub') { for (const l of pdfQuebra(b.v, 10, false, larg)) { cabe(14); escreve(l, M, 10, false, '0.35 0.4 0.45'); y -= 14; } y -= 6;
+                         ops.push('0.8 0.83 0.87 RG 0.8 w ' + M + ' ' + y.toFixed(1) + ' m ' + (L - M) + ' ' + y.toFixed(1) + ' l S'); y -= 14; continue; }
+    if (b.t === 'secao') { y -= 6; cabe(40); escreve(String(b.v).toUpperCase(), M, 10.5, true, '0.05 0.2 0.4'); y -= 16; continue; }
+    if (b.t === 'rot') {
+      const lr = 150, ls = pdfQuebra(b.r, 9.5, false, larg - lr);
+      cabe(13 * ls.length); escreve(b.v, M, 9.5, true, '0.35 0.4 0.45');
+      ls.forEach((l, i) => { escreve(l, M + lr, 9.5, false); y -= 13; if (i < ls.length - 1) cabe(13); });
+      continue;
+    }
+    const tam = b.tam || 9.5, neg = !!b.negrito;
+    for (const l of pdfQuebra(b.v, tam, neg, larg - (b.recuo || 0))) { cabe(13); escreve(l, M + (b.recuo || 0), tam, neg); y -= 13; }
+    y -= b.depois || 2;
+  }
+  novaPagina();
+  const objs = [];
+  objs[1] = '<< /Type /Catalog /Pages 2 0 R >>';
+  objs[3] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
+  objs[4] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>';
+  const kids = [];
+  paginas.forEach((p, i) => {
+    const pe = '0.45 0.5 0.55 rg BT /F1 8 Tf ' + M + ' 30 Td (' + esc((rodape || '') + ' · Página ' + (i + 1) + ' de ' + paginas.length) + ') Tj ET';
+    const conteudo = p.concat([pe]).join('\n');
+    const np = 5 + i * 2, nc = np + 1;
+    objs[np] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + L + ' ' + A + '] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ' + nc + ' 0 R >>';
+    objs[nc] = '<< /Length ' + conteudo.length + ' >>\nstream\n' + conteudo + '\nendstream';
+    kids.push(np + ' 0 R');
+  });
+  objs[2] = '<< /Type /Pages /Kids [' + kids.join(' ') + '] /Count ' + kids.length + ' >>';
+  let s = '%PDF-1.4\n%\xe2\xe3\xcf\xd3\n';
+  const offs = [];
+  for (let i = 1; i < objs.length; i++) { offs[i] = s.length; s += i + ' 0 obj\n' + objs[i] + '\nendobj\n'; }
+  const xref = s.length;
+  s += 'xref\n0 ' + objs.length + '\n0000000000 65535 f \n' + offs.slice(1).map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('');
+  s += 'trailer\n<< /Size ' + objs.length + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n';
+  const bytes = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i) & 255;
+  return bytes;
+}
+/** O conteudo do Relatorio de Teste de Release. */
+function blocosRelatorioRelease(rel, ck, membros, agora) {
+  const b = [{ t: 'titulo', v: 'Relatório de Teste de Release' },
+             { t: 'sub', v: [rel.repo || 'repositório não informado', rel.versao || 'sem versão', rel.numero ? 'PR #' + rel.numero : ''].filter(Boolean).join(' · ') +
+               ' · gerado em ' + String(agora || '').slice(0, 16).replace('T', ' ') + ' (UTC)' }];
+  const reprov = membros.filter(c => /reprov/.test(c.resultado)).length;
+  const qas = Array.from(new Set(membros.map(c => c.qa).filter(Boolean))).join(', ');
+  b.push({ t: 'secao', v: 'Resumo' },
+         { t: 'rot', v: 'Cards', r: membros.length + ' (' + (membros.length - reprov) + ' aprovado(s)' + (reprov ? ', ' + reprov + ' reprovado(s) no release' : '') + ')' },
+         { t: 'rot', v: 'QA', r: qas || '-' },
+         { t: 'rot', v: 'PR de release', r: rel.pr_url || (ck && ck.pr_release) || '-' },
+         { t: 'rot', v: 'Release no GitHub', r: rel.tag_url || '-' });
+  b.push({ t: 'secao', v: 'Checklist homolog x produção' });
+  for (const k of Object.keys(CK_NOME_CURTO)) b.push({ t: 'rot', v: CK_NOME_CURTO[k], r: ck && ck[k] ? ckValor(k, ck[k]) : '-' });
+  if (ck && ck.commit_homolog && ck.commit_main) {
+    b.push({ t: 'rot', v: 'Homolog x main', r: ck.commit_homolog.slice(0, 7) === ck.commit_main.slice(0, 7) ? 'mesmo commit' : 'commits diferentes: conferir o pacote' });
+  }
+  b.push({ t: 'secao', v: 'Cards da release' });
+  for (const c of membros) {
+    b.push({ t: 'texto', v: c.codigo + ' · ' + c.titulo, negrito: true, depois: 0 },
+           { t: 'texto', v: c.tipo + ' · resultado: ' + c.resultado + (c.qa ? ' · QA: ' + c.qa : '') + (c.em ? ' · ' + c.em : ''), recuo: 10, depois: 0 });
+    if (c.motivo) b.push({ t: 'texto', v: 'Motivo: ' + c.motivo, recuo: 10, depois: 0 });
+    if (c.sustentacao) b.push({ t: 'texto', v: 'Correção aberta em ' + c.sustentacao, recuo: 10, depois: 0 });
+    b.push({ t: 'texto', v: 'Evidências (' + c.evidencias.length + '): ' + (c.evidencias.join(', ') || 'nenhuma') + ' · nos anexos de ' + AXIS_URL + '#item/' + encodeURIComponent(c.codigo), recuo: 10, depois: 8 });
+  }
+  b.push({ t: 'secao', v: 'Onde estão as evidências' },
+         { t: 'texto', v: 'Prints, vídeos e logs ficam nos anexos de cada card no AXIS, com acesso por login. O GitHub recebe só as notas da release e os links (podem conter dados pessoais: LGPD).' });
+  return b;
+}
+/** Registra a release do card que saiu do Teste de Release: liga os cards,
+ *  refaz o PDF e anexa. Devolve { rel, ck, membros } para publicar no git. */
+async function registraReleaseQa(env, data, alvo, ck) {
+  if (!ESTEIRA_QA_LIGADA || !alvo) return null;
+  const rel = chaveRelease(ck, alvo);
+  if (!rel) return null;
+  const agora = new Date().toISOString();
+  alvo.release_qa = Object.assign({}, alvo.release_qa || {}, rel, { em: agora.slice(0, 10) });
+  const membros = membrosRelease(data, rel.id);
+  const nomeRel = 'Relatório Teste de Release · ' + (rel.versao || rel.repo + ' #' + rel.numero) + '.pdf';
+  for (const m of data.melhorias) {
+    if (!m || !m.release_qa || m.release_qa.id !== rel.id) continue;
+    Object.assign(m.release_qa, { tag_url: rel.tag_url || m.release_qa.tag_url || '', pr_url: rel.pr_url || m.release_qa.pr_url || '', versao: rel.versao || m.release_qa.versao || '' });
+    m.anexos = (Array.isArray(m.anexos) ? m.anexos : []).filter(a => !(a && a.chave === rel.relatorio))
+      .concat([{ nome: nomeRel, tipo: 'application/pdf', chave: rel.relatorio }]);
+  }
+  if (env && env.ANEXOS) {
+    const pdf = pdfRelatorio(blocosRelatorioRelease(rel, ck, membros, agora), 'AXIS · Teste de Release ' + (rel.versao || rel.id));
+    await env.ANEXOS.put(rel.relatorio, pdf, { httpMetadata: { contentType: 'application/pdf' }, customMetadata: { nome: nomeRel.slice(0, 120) } });
+  }
+  return { rel, ck, membros };
+}
+/** A Release (tag) com as notas e o comentario no PR, refeitos a cada card. */
+async function publicaReleaseGit(env, reg, buscar) {
+  if (!reg || !reg.rel || !reg.rel.repo) return { ok: false, erro: 'sem repositório' };
+  if (!travaGitLigada(env)) return { ok: false, erro: 'sem token do GitHub da organização' };
+  const f = buscar || fetch, rel = reg.rel, ck = reg.ck || {};
+  const base = 'https://api.github.com/repos/' + TRAVA_GIT_ORG + '/' + encodeURIComponent(rel.repo);
+  const h = { Authorization: 'bearer ' + env.GH_ORG_TOKEN, Accept: 'application/vnd.github+json', 'User-Agent': 'audax-roadmap-worker', 'Content-Type': 'application/json' };
+  const out = { ok: true, erros: [] };
+  try {
+    if (rel.versao) {
+      const notas = notasRelease(rel, ck, reg.membros);
+      const g = await f(base + '/releases/tags/' + encodeURIComponent(rel.versao), { method: 'GET', headers: h });
+      let p;
+      if (g.ok) { const j = await g.json(); p = await f(base + '/releases/' + j.id, { method: 'PATCH', headers: h, body: JSON.stringify({ body: notas }) }); }
+      else if (g.status === 404) {
+        const alvoC = /^[0-9a-f]{40}$/i.test(String(ck.commit_main || '')) ? ck.commit_main : 'main';
+        p = await f(base + '/releases', { method: 'POST', headers: h, body: JSON.stringify({ tag_name: rel.versao, target_commitish: alvoC, name: 'Release ' + rel.versao, body: notas }) });
+      }
+      if (!p || !p.ok) out.erros.push('release ' + (p ? p.status : g.status));
+      else { const j = await p.json().catch(() => ({})); if (j && j.html_url) out.release_url = j.html_url; }
+    }
+    if (rel.numero) {
+      const marca = '<!-- axis-release:' + rel.id + ' -->';
+      const corpo = marca + '\n' + comentarioRelease(rel, ck, reg.membros);
+      const l = await f(base + '/issues/' + rel.numero + '/comments?per_page=100', { method: 'GET', headers: h });
+      if (!l.ok) out.erros.push('comentário ' + l.status);
+      else {
+        const ja = ((await l.json()) || []).find(c => String((c && c.body) || '').includes(marca));
+        const p = ja ? await f(base + '/issues/comments/' + ja.id, { method: 'PATCH', headers: h, body: JSON.stringify({ body: corpo }) })
+                     : await f(base + '/issues/' + rel.numero + '/comments', { method: 'POST', headers: h, body: JSON.stringify({ body: corpo }) });
+        if (!p.ok) out.erros.push('comentário ' + p.status);
+      }
+    }
+  } catch (e) { out.erros.push(String((e && e.message) || e).slice(0, 120)); }
+  out.ok = !out.erros.length;
+  if (!out.ok) console.log(JSON.stringify({ acao: 'release-git', id: rel.id, erros: out.erros }));
+  return out;
 }
 
 function recusaMovimentosQa(recusas, headers) {
@@ -9513,6 +9794,14 @@ async function rotear(request, env, _histFila) {
         await conferirGitDasVencidas(env, atualQ);
         promoveAreaVencida(atualQ);   // 5 dias uteis na area: segue para o PM/PO (toda gravacao)
         await esteiraQaAtribui(env, atualQ, _histFila);   // esteira de QA: quem testa (EP-035)
+        // A RELEASE DOCUMENTADA (AX-2655): o card que saiu do Teste de Release entra nela.
+        let regRelQ = null;
+        const saiuDoReleaseQ = reprovaQ || (paraQ === 'concluido' && baseQ.melhorias.some(x => x && x.id === alvoQ.id && x.status_planejamento === 'teste_release'));
+        if (saiuDoReleaseQ) {
+          const ckRelQ = (passagemDoRelease(alvoQ) || {}).checklist || (body.checklist ? checklistRelease(body.checklist) : null);
+          try { regRelQ = await registraReleaseQa(env, atualQ, alvoQ, ckRelQ); }
+          catch (e) { console.log(JSON.stringify({ acao: 'release-registro', erro: String((e && e.message) || e).slice(0, 160) })); }
+        }
         carimbaCasoDeUso(atualQ);
         tiraInicioDoBacklog(atualQ);
         marcaDadosBiPorTema(atualQ);
@@ -9527,7 +9816,10 @@ async function rotear(request, env, _histFila) {
           if (conflitoDeSha(putQ.status, t) && tentQ < GRAVA_TENTATIVAS - 1) continue;   // outra tela gravou: rele e reaplica
           return json({ error: 'Falha ao salvar', detail: t.slice(0, 200) }, 502, headers);
         }
+        const gitRelQ = regRelQ ? await publicaReleaseGit(env, regRelQ) : null;
         return json({ ok: true, codigo: alvoQ.codigo || '', etapa: alvoQ.status_planejamento, qa: alvoQ.qa || '',
+                      release: regRelQ ? { id: regRelQ.rel.id, versao: regRelQ.rel.versao, tag_url: regRelQ.rel.tag_url, cards: regRelQ.membros.length,
+                                           git: gitRelQ && gitRelQ.ok ? 'publicado' : 'não publicado: ' + ((gitRelQ && (gitRelQ.erros || []).join(', ')) || (gitRelQ && gitRelQ.erro) || '') } : null,
                       qa_testes: alvoQ.qa_testes || [],
                       qa_devolucoes: alvoQ.qa_devolucoes || 0,
                       sustentacao: novoQ ? { id: novoQ.id, codigo: novoQ.codigo || '' } : null }, 200, headers);

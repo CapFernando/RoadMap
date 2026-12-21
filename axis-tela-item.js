@@ -718,9 +718,16 @@
     /* O FIX REPROVADO NO RELEASE (AX-2654): o original e a Sustentacao, ligados. */
     var codDoId = function (id) { var x = lista().find(function (y) { return y && y.id === id; }); return x ? (x.codigo || x.id) : id; };
     if (m.release_resultado && m.release_resultado.resultado) {
-      row('Release', '<b>' + H.esc(m.release_resultado.resultado) + '</b> <span class="dim">· ' + H.esc(m.release_resultado.por || '') + ' em ' + H.esc(m.release_resultado.em || '') + '</span>' +
+      row('Resultado do release', '<b>' + H.esc(m.release_resultado.resultado) + '</b> <span class="dim">· ' + H.esc(m.release_resultado.por || '') + ' em ' + H.esc(m.release_resultado.em || '') + '</span>' +
         (m.release_resultado.sustentacao_id ? ' · correção em <span class="mono">' + H.esc(codDoId(m.release_resultado.sustentacao_id)) + '</span>' : '') +
         (m.release_resultado.motivo ? '<div class="dim">Motivo: ' + H.esc(m.release_resultado.motivo) + '</div>' : ''));
+    }
+    /* A RELEASE EM QUE O CARD FOI PARA PRODUCAO (AX-2655). */
+    if (m.release_qa && m.release_qa.id) {
+      var rq = m.release_qa, lk = function (u, t) { return u ? '<a href="' + H.esc(u) + '" target="_blank" rel="noopener">' + H.esc(t) + '</a>' : ''; };
+      row('Release', '<span class="mono">' + H.esc(rq.versao || rq.id) + '</span>' + (rq.repo ? ' <span class="dim">· ' + H.esc(rq.repo) + '</span>' : '') +
+        [lk(rq.tag_url, 'Release no GitHub'), lk(rq.pr_url, 'PR de release'), '<a href="#paineis/releases">Releases</a>'].filter(Boolean).map(function (x) { return ' · ' + x; }).join('') +
+        ' <span class="dim">· relatório nos anexos</span>');
     }
     if (m.reprovado_de) row('Origem', 'Correção do reprovado no release de <span class="mono">' + H.esc(codDoId(m.reprovado_de)) + '</span>');
     /* QUEM PEDIU SE EDITA DAQUI (`m-solicitante`, admin.html), com a sugestao
