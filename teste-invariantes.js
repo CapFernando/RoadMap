@@ -27012,6 +27012,46 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
             ok(/iniciar: true/.test(lerTela('axis-acoes.js')) && /error: 'nao_seu_teste'/.test(WK) && /error: 'ja_iniciado'/.test(WK) &&
                /\(ESTEIRA_QA_LIGADA && !!\(_ident && _ident\.usuario && _ident\.usuario\.qa\)\)/.test(WK),
                'QA: Iniciar teste so pelo QA do card (ou PM/PO), uma vez; o QA isolado anexa evidencia');
+            /* O TESTE DE RELEASE (AX-2654): checklist para concluir; fix nao volta. */
+            const P2 = new Function('ESTEIRA_QA_LIGADA', 'hojeBR', 'homologada', 'TRAVA_GIT_NOME', 'ETAPA_QA', 'limpaTexto', 'json', 'uid',
+              WK.slice(iniP, fimP) + '\nreturn { travaMovimentosQa, passagemAberta, passagensQa, checklistReleaseFalta, checklistRelease, cardDoFixReprovado, movimentoQa };')(
+              true, () => '2026-12-22', () => false, {}, 'analise_qa', (t, n) => String(t || '').slice(0, n), (o) => o, () => 'm-novo');
+            const ckOk = { versao: 'v1.4.0', repositorios: 'axcred', pr_release: '#812', commit_homolog: 'abc1234', commit_main: 'abc1234',
+                           deploy_em: '21/12/2026 18:30', migrations: 'nao_ha', variaveis: 'iguais', smoke: 'login, cadastro e relatorio em producao' };
+            ok(P2.checklistReleaseFalta(P2.checklistRelease(ckOk)).length === 0 &&
+               P2.checklistReleaseFalta(P2.checklistRelease(Object.assign({}, ckOk, { variaveis: 'diferentes' }))).length === 1 &&
+               P2.checklistReleaseFalta(P2.checklistRelease(Object.assign({}, ckOk, { migrations: 'talvez' }))).length === 1 &&
+               P2.checklistReleaseFalta(P2.checklistRelease({})).length === 9,
+               'QA: o checklist do release — todos os campos, migrations aplicadas ou nao ha, variaveis iguais');
+            const cardR = { id: 'r', tipo: 'evolucao', status_planejamento: 'teste_release', qa: 'Marina', esteira_qa_em: '2026-12-22', dev: 'Jose Caio' };
+            const DR = { melhorias: [cardR] };
+            P2.passagensQa(DR, '2026-12-22T10:00:00.000Z');
+            const srvR = JSON.parse(JSON.stringify(DR));
+            const ev = [{ chave: 'a/abc-999', nome: 'smoke.png', tipo: 'image/png' }];
+            const conclui = (ck) => { const rec = { melhorias: [Object.assign(JSON.parse(JSON.stringify(cardR)), { status_planejamento: 'concluido',
+              qa_roteiro: 'conferi o pacote em producao', qa_evidencias: ev }, ck ? { qa_checklist: ck } : {})] };
+              return { r: P2.travaMovimentosQa(rec, srvR, ident, 'consulta', 'Marina'), c: rec.melhorias[0] }; };
+            const semCk = conclui(null), comCk = conclui(ckOk);
+            const abCk = (comCk.c.qa_testes || []).find(x => x.etapa === 'teste_release');
+            ok(semCk.r.length === 1 && semCk.r[0].campo === 'checklist' && comCk.r.length === 0 && abCk && abCk.checklist &&
+               abCk.checklist.commit_main === 'abc1234' && abCk.resultado === 'aprovado' && comCk.c.qa_checklist === undefined,
+               'QA: concluir do Teste de Release pede o checklist, que fica na passagem', JSON.stringify(semCk.r));
+            const fixR = Object.assign({}, cardR, { tipo: 'sustentacao' });
+            const mv = P2.movimentoQa(fixR, 'teste_release', 'em_andamento', ['qa'], 'quebrou em producao');
+            const mvEv = P2.movimentoQa(cardR, 'teste_release', 'em_andamento', ['qa'], 'quebrou em producao');
+            ok(!mv.ok && mv.campo === 'reprovar' && mvEv.ok && mvEv.tipo === 'devolucao',
+               'QA: o fix no Teste de Release nao volta ao dev; a evolucao volta com o motivo');
+            const nv = P2.cardDoFixReprovado(Object.assign({ codigo: 'AX-9', titulo: 'Erro no boleto', tema_id: 't1', solicitante: 'Ana (Op)', projeto_id: 'EP-1' }, fixR),
+                                             'o boleto saiu sem desconto', 'Marina', '22/12/2026');
+            ok(nv.id === 'm-novo' && nv.tipo === 'sustentacao' && nv.status_planejamento === 'backlog' && nv.reprovado_de === 'r' &&
+               nv.dev === 'Jose Caio' && nv.tema_id === 't1' && /AX-9/.test(nv.descricao) && /sem desconto/.test(nv.descricao) && !nv.codigo,
+               'QA: o fix reprovado abre a Sustentacao ligada ao original, com o motivo, no backlog', JSON.stringify(nv).slice(0, 200));
+            const forjado = { melhorias: [Object.assign(JSON.parse(JSON.stringify(cardR)), { release_resultado: { resultado: 'reprovado no release' } })] };
+            P2.travaMovimentosQa(forjado, srvR, ident, 'consulta', 'Marina');
+            ok(forjado.melhorias[0].release_resultado === undefined &&
+               /travaMovimentosQa\(atualQ, baseQ, identQ, identQ\.papel, quemQ, \{ reprovado: reprovaQ \? alvoQ\.id : '' \}\)/.test(WK) &&
+               /caminhoQa\(alvoQ\) !== 'fix'/.test(WK) && /reprovar = true/.test(lerTela('axis-acoes.js')) && /ck_smoke/.test(lerTela('axis-acoes.js')),
+               'QA: o resultado do release e do servidor; so a rota qa-mover reprova, e so o fix em Teste de Release');
           }
           ok(/analise_qa: 'Análise QA'/.test(WK) && /nova === 'analise_qa' \|\| nova === 'validacao_area'[^\n]*precisa = 'homolog'/.test(WK),
              'QA: a trava do git conhece a Analise QA e cobra o link de homolog');
