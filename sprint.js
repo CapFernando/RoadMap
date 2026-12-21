@@ -681,7 +681,7 @@
    *  `atrasado` entra porque é uma etapa de trabalho em curso, e sair da
    *  Planning direto para ela seria o mesmo atalho por outro nome. */
   var ETAPAS_POS_PLANNING = ['planejado', 'em_andamento', 'analise_qa', 'validacao_area',
-                             'validacao', 'release', 'concluido', 'atrasado'];
+                             'validacao', 'release', 'teste_release', 'concluido', 'atrasado'];
 
   /** Onde o time de produto chega sem sprint (ver `travaDeAlocacao`).
    *  Planejado entrou em 24/11/2026: "às vezes vou precisar deixar algo sem

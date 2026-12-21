@@ -73,14 +73,56 @@
                        em_andamento: 'iniciada', release: 'iniciada', concluido: 'iniciada', atrasado: 'iniciada', negada: 'negada' };
   var STATUS_DEV = { backlog: 'recebida', levantar_req: 'recebida', planning: 'estimada', planejado: 'estimada',
                      em_andamento: 'iniciada', analise_qa: 'iniciada', validacao_area: 'iniciada', validacao: 'iniciada',
-                     release: 'iniciada', concluido: 'iniciada', atrasado: 'iniciada' };
+                     release: 'iniciada', teste_release: 'iniciada', concluido: 'iniciada', atrasado: 'iniciada' };
   /* O que o painel do dev move (`ETAPAS_DO_DEV`, dev.html). O servidor devolve
      qualquer outra (`ETAPAS_QUE_O_DEV_MOVE`, worker.js). */
   var ETAPAS_DO_DEV = ['em_andamento', 'validacao_area', 'validacao'];
   var ETAPAS_COM_DEV = ['planejado', 'em_andamento', 'validacao_area', 'validacao'];
-  // `analise_qa` (EP-035): so aparece como coluna com a esteira de QA ligada.
+  // `analise_qa` e `teste_release` (EP-035): so aparecem com a esteira de QA ligada.
   var ETAPAS_VALIDAS = ['backlog', 'levantar_req', 'planning', 'planejado', 'em_andamento', 'analise_qa',
-                        'validacao_area', 'validacao', 'release', 'concluido', 'negada'];
+                        'validacao_area', 'validacao', 'release', 'teste_release', 'concluido', 'negada'];
+  var ETAPAS_SO_COM_QA = ['analise_qa', 'teste_release'];
+
+  /* A ESTEIRA DE QA (EP-035, AX-2651): a MESMA matriz do Worker (`QA_MATRIZ`
+     e `QA_QUEM_DEVOLVE`), conferida lado a lado pela invariante. O servidor
+     decide; a tela so oferece o que ele vai aceitar. */
+  var QA_MATRIZ = {
+    evolucao: { em_andamento: { analise_qa: 'dev' }, analise_qa: { validacao_area: 'qa' },
+                validacao_area: { validacao: 'qa' }, validacao: { release: 'pmpo' },
+                release: { teste_release: 'dev' }, teste_release: { concluido: 'qa' } },
+    fix:      { em_andamento: { validacao_area: 'dev' }, validacao_area: { validacao: 'qa' },
+                validacao: { release: 'pmpo' }, release: { teste_release: 'dev' }, teste_release: { concluido: 'qa' } },
+    spike:    { em_andamento: { validacao: 'dev' }, validacao: { concluido: 'pmpo' } }
+  };
+  var QA_QUEM_DEVOLVE = { analise_qa: 'qa', validacao_area: 'qa', validacao: 'pmpo', release: 'pmpo', teste_release: 'qa' };
+  function caminhoQa(m) {
+    if (m && m.spike === true) return 'spike';
+    return txt((m || {}).tipo).toLowerCase() === 'sustentacao' ? 'fix' : 'evolucao';
+  }
+  function qaLigada(c) { return !!(c && c.eu && c.eu.esteira_qa); }
+  /** Os papeis da pessoa NESTE card. O dev do card nao age como QA dele. */
+  function papeisQaTela(m, c) {
+    var p = [];
+    if (txt((c || {}).papel) === 'admin') p.push('admin', 'pmpo');
+    var dele = (c && c.nomes || []).some(function (n) { return raiz.DEVNOME ? raiz.DEVNOME.eDe(m, n) : txt(m.dev) === n; });
+    if (c && c.eu && c.eu.qa && !dele) p.push('qa');
+    return p;
+  }
+  /** Para onde a pessoa leva o card pela esteira (passo de QA/PM-PO ou devolucao). */
+  function destinosQa(m, c) {
+    if (!qaLigada(c) || !m || ehEpico(m)) return [];
+    var de = etapa(m), papeis = papeisQaTela(m, c), out = [];
+    var passos = (QA_MATRIZ[caminhoQa(m)] || {})[de] || {};
+    Object.keys(passos).forEach(function (para) {
+      var quemMove = passos[para];
+      if (quemMove !== 'dev' && (papeis.indexOf(quemMove) >= 0 || (quemMove === 'pmpo' && papeis.indexOf('admin') >= 0))) {
+        out.push({ v: para, r: rotulo(para), devolve: false });
+      }
+    });
+    var dv = QA_QUEM_DEVOLVE[de];
+    if (dv && (papeis.indexOf(dv) >= 0 || papeis.indexOf('admin') >= 0)) out.push({ v: 'em_andamento', r: 'Devolver ao dev (Em andamento)', devolve: true });
+    return out;
+  }
 
   function etapa(m) { return txt((m || {}).status_planejamento); }
   /** admin e analista tem a caneta do PM/PO para etapa; o dev, so a dele. */
@@ -190,7 +232,7 @@
 
   var ROTULOS = { backlog: 'Backlog', levantar_req: 'Em aprovação de requisitos', planning: 'Planning', planejado: 'Planejado',
                   em_andamento: 'Em Andamento', analise_qa: 'Análise QA', validacao_area: 'Validação da área', validacao: 'Validação PM/PO',
-                  release: 'Release', concluido: 'Concluído', negada: 'Negada' };
+                  release: 'Release', teste_release: 'Teste de Release', concluido: 'Concluído', negada: 'Negada' };
   function rotulo(e) { return ROTULOS[e] || e; }
 
   /* A DATA DA ENTREGA DO DEV (`updateStatus`, dev.html): ir para a area
@@ -612,7 +654,7 @@
     if (papel === 'admin' || papel === 'analista') {
       // A Analise QA so e destino com a esteira de QA ligada no servidor (EP-035).
       var qaLigada = !!((c || {}).eu && c.eu.esteira_qa);
-      return ETAPAS_VALIDAS.filter(function (e) { return e !== atual && (e !== 'analise_qa' || qaLigada); })
+      return ETAPAS_VALIDAS.filter(function (e) { return e !== atual && (ETAPAS_SO_COM_QA.indexOf(e) < 0 || qaLigada); })
         .map(function (e) { return { v: e, r: rotulo(e), via: e === 'negada' ? 'negar' : 'mover' }; });
     }
     if (!ehDev(c) || !m || ehEpico(m)) return [];
@@ -1723,6 +1765,9 @@
       // O select "Mover para" do card (`ms-status`), com as etapas do dev.
       if (etapasDoSeletor(m, contexto()).length) poe('moverPara', 'Mover para…', 'board');
     }
+    /* A ESTEIRA DE QA (EP-035): o QA (inclusive o isolado, sem papel de
+       trabalho) e o PM/PO andam o card por aqui, pela rota `qa-mover`. */
+    if (destinosQa(m, contexto()).length) poe('andarQa', 'Esteira de QA…', 'check', 'btn', 'Passo do QA ou do PM/PO, ou devolver ao dev com o motivo');
     return out;
   }
 
@@ -1781,6 +1826,42 @@
       if (op.via === 'negar') return GESTOS.negar(m);
       if (op.via === 'entregar') return GESTOS.entregar(m, { getAttribute: function () { return op.v; } });
       return aplicar('mover', m, { destino: op.v });
+    },
+
+    /* A ESTEIRA DE QA (EP-035, AX-2651): o passo pela rota `qa-mover`, que
+       confere tudo no servidor. Devolver pede o motivo; sair da Validacao da
+       area registra o aceite do solicitante quando ainda falta. */
+    andarQa: async function (m) {
+      var ops = destinosQa(m, contexto());
+      if (!ops.length) { H.toast('Pela esteira de QA, este card não anda por você.', 'erro'); return; }
+      var HO = raiz.HOMOLOGACAO;
+      var pedeAceite = etapa(m) === 'validacao_area' && !(HO && HO.registro(m));
+      var campos = [{ nome: 'destino', rotulo: 'Levar para', tipo: 'lista', valor: '', obrig: true,
+                      opcoes: [{ v: '', r: '— escolha —' }].concat(ops.map(function (o) { return { v: o.v, r: o.r }; })) },
+                    { nome: 'motivo', rotulo: 'Motivo (obrigatório para devolver ao dev)', tipo: 'area', valor: '' }];
+      if (pedeAceite) {
+        campos.push({ nome: 'aceite_quem', rotulo: 'Quem aceitou na área (para seguir ao PM/PO)', valor: txt(m.solicitante) });
+        campos.push({ nome: 'aceite_obs', rotulo: 'Como aceitou (e-mail, conversa, reunião)', tipo: 'area', valor: '' });
+      }
+      var v = await caixa({ titulo: 'Esteira de QA · ' + cod(m), texto: 'Hoje em ' + rotEtapa(etapa(m)) + '. O servidor confere o caminho do tipo do card antes de gravar.',
+        campos: campos, ok: 'Gravar',
+        valida: function (x) {
+          var o = ops.find(function (p) { return p.v === x.destino; });
+          if (o && o.devolve && txt(x.motivo).length < 10) return { erro: 'Diga o motivo da devolução (pelo menos 10 caracteres): é o que o dev lê.', campo: 'motivo' };
+          return '';
+        } });
+      if (!v || !v.destino) return;
+      var corpo = { id: m.id, codigo: m.codigo || '', etapa: v.destino, motivo: txt(v.motivo) };
+      if (pedeAceite && v.destino === 'validacao' && txt(v.aceite_quem)) {
+        corpo.homologacao = { quem: txt(v.aceite_quem), em: H.hoje(), ok: true, obs: txt(v.aceite_obs) };
+      }
+      try {
+        await H.api('qa-mover', corpo);
+        H.toast(cod(m) + ': ' + (v.destino === 'em_andamento' ? 'devolvida ao dev.' : 'agora em ' + rotEtapa(v.destino) + '.'));
+        try { await H.recarregar(); } catch (_) { AX.desenhar(true); }
+      } catch (e) {
+        H.toast(e.message || 'Não foi possível.', 'erro');
+      }
     },
 
     /* A ESTRELA (`destaqueAlterna`): um clique grava, sem caixa. */

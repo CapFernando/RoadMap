@@ -133,10 +133,15 @@
      ligada (`esteira_qa`, chave ESTEIRA_QA_LIGADA do Worker). */
   var ETAPA_QA = { id: 'analise_qa', rotulo: 'Análise QA', cor: 'pu', dot: 'var(--pu)' };
   ETAPA_POR_ID.analise_qa = ETAPA_QA;
+  // TESTE DE RELEASE (21/12/2026): "primeiro e release (dev), depois o teste da release (QA)".
+  var ETAPA_TR = { id: 'teste_release', rotulo: 'Teste de Release', cor: 'pu', dot: 'var(--pu)' };
+  ETAPA_POR_ID.teste_release = ETAPA_TR;
   function sincronizaEtapaQa() {
-    var i = ETAPAS.indexOf(ETAPA_QA);
-    if (esteiraQa()) { if (i < 0) ETAPAS.splice(ETAPAS.indexOf(ETAPA_POR_ID.em_andamento) + 1, 0, ETAPA_QA); }
-    else if (i >= 0) ETAPAS.splice(i, 1);
+    [[ETAPA_QA, 'em_andamento'], [ETAPA_TR, 'release']].forEach(function (par) {
+      var i = ETAPAS.indexOf(par[0]);
+      if (esteiraQa()) { if (i < 0) ETAPAS.splice(ETAPAS.indexOf(ETAPA_POR_ID[par[1]]) + 1, 0, par[0]); }
+      else if (i >= 0) ETAPAS.splice(i, 1);
+    });
   }
   /** A esteira de QA esta ligada no servidor (vem no login e no quem-sou). */
   function esteiraQa() { return !!(APP && APP.eu && APP.eu.esteira_qa); }

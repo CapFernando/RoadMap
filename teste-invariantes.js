@@ -22662,7 +22662,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(/const semHomologPub = entrandoSemHomologacao\(data, antesPub\)/.test(WC) &&
        /const semHomologDev = entrandoSemHomologacao\(data, antesDev\)/.test(WC),
        'as duas rotas de publicacao consultam a regra');
-    ok(/m\.status_planejamento = vaiDireto \? 'validacao' : HOMOLOG_AREA;/.test(WC),
+    ok(/m\.status_planejamento = (destinoQa \|\| \()?vaiDireto \? 'validacao' : HOMOLOG_AREA\)?;/.test(WC),
        'e a entrega pela API cai na Validacao da area, e nao no PM/PO');
     ok(/if \(m\.status_planejamento === HOMOLOG_AREA && !m\.validacao_area_em\)/.test(WC),
        'e carimba a entrada na area, senao o contador de 5 dias nunca comeca');
@@ -26823,11 +26823,96 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
           const etapasApp = AP.match(/var ETAPAS = \[([\s\S]*?)\];/);
           ok(!!etapasApp && !/analise_qa/.test(etapasApp[1]) && /ETAPA_POR_ID\.analise_qa = ETAPA_QA;/.test(AP),
              'QA: com a chave desligada a Analise QA nao esta na lista de etapas, mas tem rotulo');
-          ok(/var COLUNAS_QA = \['analise_qa', 'validacao_area', 'release'\];/.test(QD) &&
+          ok(/var COLUNAS_QA = \['analise_qa', 'validacao_area', 'teste_release'\];/.test(QD) &&
              /if \(!\(H\.esteiraQa && H\.esteiraQa\(\)\)\) return COLUNAS;/.test(QD) && /var COLUNAS = colunasDoQuadro\(\);/.test(QD),
-             'QA: o quadro so muda com a chave ligada; o QA ve Analise QA, Validacao da area e Release');
-          ok(/e !== 'analise_qa' \|\| qaLigada/.test(AA) && /'u-qa': async function/.test(CF) && /chamaConta\('qa'/.test(CF),
-             'QA: Mover para so oferece a Analise QA com a chave ligada, e Configuracoes liga a marca');
+             'QA: o quadro so muda com a chave ligada; o QA ve Analise QA, Validacao da area e Teste de Release');
+          ok(/ETAPAS_SO_COM_QA\.indexOf\(e\) < 0 \|\| qaLigada/.test(AA) && /var ETAPAS_SO_COM_QA = \['analise_qa', 'teste_release'\];/.test(AA) && /'u-qa': async function/.test(CF) && /chamaConta\('qa'/.test(CF),
+             'QA: Mover para so oferece Analise QA e Teste de Release com a chave ligada, e Configuracoes liga a marca');
+          {
+            /* O objeto vai de `NOME = {` ate o primeiro `};` depois dele. */
+            const pega = (src, nome) => {
+              const ini = src.search(new RegExp('(?:const|var) ' + nome + ' = \\{'));
+              if (ini < 0) return null;
+              const a = src.indexOf('{', ini), f = src.indexOf('};', a);
+              try { return new Function('return ' + src.slice(a, f + 1))(); } catch (e) { return null; }
+            };
+            const mW = pega(WK, 'QA_MATRIZ'), mT = pega(AA, 'QA_MATRIZ');
+            const dW = pega(WK, 'QA_QUEM_DEVOLVE'), dT = pega(AA, 'QA_QUEM_DEVOLVE');
+            ok(!!mW && !!dW && JSON.stringify(mW) === JSON.stringify(mT) && JSON.stringify(dW) === JSON.stringify(dT),
+               'QA: a tela e o Worker tem a MESMA matriz de movimentos e a mesma regra de devolucao',
+               JSON.stringify({ mW, mT }).slice(0, 300));
+            ok(/'qa-mover':\s+\{ max: \d+/.test(WK) && /if \(body\.action === 'qa-mover'\)/.test(WK) && /H\.api\('qa-mover', corpo\)/.test(AA) &&
+               /exigePapel\(env, body, \['consulta', 'dev', 'analista', 'admin'\], headers\)/.test(WK) && /error: 'segregacao'/.test(WK),
+               'QA: o QA isolado anda o card pela rota qa-mover, com limite, segregacao e as travas das outras portas');
+            ok(/if \(m\.esteira_qa_em && typeof esteiraQaVale === 'function' && esteiraQaVale\(m\)\) \{\s+m\.status_planejamento = 'teste_release';/.test(WK),
+               'QA: na esteira a main comprovada leva a Release ao Teste de Release, e nao conclui');
+          }
+          /* QUEM MOVE CADA ETAPA (AX-2651), executado com a chave LIGADA. */
+          {
+            const iniM = WK.indexOf('const ESTEIRA_QA_DESDE');
+            const fimM = WK.indexOf('function recusaMovimentosQa');
+            ok(iniM > 0 && fimM > iniM, 'QA: a matriz de movimentos foi achada para ser executada');
+            const mk = (ligada) => new Function('ESTEIRA_QA_LIGADA', 'hojeBR', 'homologada', 'TRAVA_GIT_NOME', 'ETAPA_QA',
+              WK.slice(iniM, fimM) + '\nreturn { movimentoQa, travaMovimentosQa, esteiraQaVale, destinoDaEntregaQa, papeisQa };')(
+              ligada, () => '2026-12-22', (m) => !!(m && m.homologacao && m.homologacao.ok), {}, 'analise_qa');
+            const Q = mk(true);
+            const ev = { tipo: 'evolucao' }, fx = { tipo: 'sustentacao' }, sp = { tipo: 'evolucao', spike: true };
+            const pode = (m, de, para, papeis, mot) => Q.movimentoQa(m, de, para, papeis, mot || '').ok;
+            ok(pode(ev, 'em_andamento', 'analise_qa', ['dev']) && !pode(ev, 'em_andamento', 'validacao_area', ['dev']) &&
+               !pode(ev, 'em_andamento', 'validacao', ['dev']),
+               'QA: evolucao — o dev so entrega para a Analise QA');
+            ok(pode(fx, 'em_andamento', 'validacao_area', ['dev']) && !pode(fx, 'em_andamento', 'analise_qa', ['dev']) &&
+               !pode(fx, 'em_andamento', 'validacao', ['dev']) && pode(Object.assign({ homologacao: { ok: true } }, fx), 'em_andamento', 'validacao', ['dev']),
+               'QA: fix — sem Analise QA, para a area (ou ao PM/PO com a homologacao registrada)');
+            ok(pode(sp, 'em_andamento', 'validacao', ['dev']) && !pode(sp, 'em_andamento', 'analise_qa', ['dev']) &&
+               pode(sp, 'validacao', 'concluido', ['admin', 'pmpo']) && !pode(sp, 'validacao', 'release', ['qa']),
+               'QA: spike ou estudo — direto ao PM/PO, que conclui');
+            ok(pode(ev, 'analise_qa', 'validacao_area', ['qa']) && !pode(ev, 'analise_qa', 'validacao_area', ['dev']) &&
+               pode(ev, 'validacao_area', 'validacao', ['qa']) && !pode(ev, 'validacao_area', 'validacao', ['dev']),
+               'QA: Analise QA e Validacao da area sao do QA, e nao do dev');
+            ok(pode(ev, 'validacao', 'release', ['admin', 'pmpo']) && !pode(ev, 'validacao', 'release', ['qa']) &&
+               pode(ev, 'release', 'teste_release', ['dev']) && !pode(ev, 'release', 'teste_release', ['qa']) &&
+               pode(ev, 'teste_release', 'concluido', ['qa']) && !pode(ev, 'teste_release', 'concluido', ['dev']) &&
+               !pode(ev, 'release', 'concluido', ['dev']),
+               'QA: PM/PO leva a Release, a Release e do dev, o Teste de Release e do QA, que conclui');
+            const dv = Q.movimentoQa(ev, 'analise_qa', 'em_andamento', ['qa'], 'falta o filtro por data');
+            ok(!pode(ev, 'analise_qa', 'em_andamento', ['qa']) && dv.ok && dv.tipo === 'devolucao' &&
+               !pode(ev, 'analise_qa', 'em_andamento', ['dev'], 'falta o filtro por data') &&
+               pode(ev, 'validacao', 'em_andamento', ['admin', 'pmpo'], 'regra de negocio errada'),
+               'QA: devolver ao dev e de quem cuida da etapa, com motivo obrigatorio');
+            const fo = Q.movimentoQa(ev, 'analise_qa', 'concluido', ['admin', 'pmpo'], 'card duplicado do AX-1');
+            ok(!pode(ev, 'analise_qa', 'concluido', ['admin', 'pmpo']) && fo.ok && fo.tipo === 'fora' &&
+               pode(ev, 'planejado', 'em_andamento', ['dev']),
+               'QA: o admin move fora do caminho so com motivo; antes de Em andamento nada muda');
+            const marina = { usuario: { qa: true, nome: 'Marina Komatsu', nome_demandas: 'Marina' } };
+            ok(!Q.papeisQa(marina, 'admin', { dev: 'Marina' }).includes('qa') && Q.papeisQa(marina, 'admin', { dev: 'Jose Caio' }).includes('qa') &&
+               Q.papeisQa(marina, 'consulta', { dev: 'Jose Caio' }).join() === 'qa',
+               'QA: segregacao — o dev do card nao age como QA dele');
+            ok(Q.destinoDaEntregaQa(ev) === 'analise_qa' && Q.destinoDaEntregaQa(fx) === 'validacao_area' && Q.destinoDaEntregaQa(sp) === 'validacao',
+               'QA: a entrega pela API cai no destino do tipo');
+            const srv = { melhorias: [
+              { id: 'a', tipo: 'evolucao', status_planejamento: 'analise_qa', esteira_qa_em: '2026-12-22', qa_devolucoes: 1 },
+              { id: 'b', tipo: 'evolucao', status_planejamento: 'em_andamento' },
+              { id: 'c', tipo: 'evolucao', status_planejamento: 'validacao_area' },
+              { id: 'd', tipo: 'evolucao', status_planejamento: 'em_andamento' } ] };
+            const rec = { melhorias: [
+              { id: 'a', tipo: 'evolucao', status_planejamento: 'em_andamento', qa_motivo: 'faltou o teste de borda', qa_devolucoes: 0 },
+              { id: 'b', tipo: 'evolucao', status_planejamento: 'analise_qa' },
+              { id: 'c', tipo: 'evolucao', status_planejamento: 'validacao' },
+              { id: 'd', tipo: 'evolucao', status_planejamento: 'validacao_area' } ] };
+            // Conta dev + QA (Marina), que nao e a dev destes cards.
+            const recus = Q.travaMovimentosQa(rec, srv, { usuario: { qa: true, nome: 'Marina' } }, 'dev', 'Marina');
+            const [ra, rb, rc] = rec.melhorias;
+            ok(recus.length === 1 && recus[0].id === 'd' && ra.qa_devolucoes === 2 && !('qa_motivo' in ra) &&
+               ra.qa_trilha.length === 1 && ra.qa_trilha[0].motivo === 'faltou o teste de borda' &&
+               rb.esteira_qa_em === '2026-12-22' && !rc.qa_trilha,
+               'QA: a gravacao conta a devolucao (o corpo nao reescreve o contador), carimba a esteira e deixa o card antigo nas regras de antes',
+               JSON.stringify({ recus, ra, rb, rc }));
+            const Q0 = mk(false);
+            const rec0 = { melhorias: [{ id: 'd', tipo: 'evolucao', status_planejamento: 'validacao_area' }] };
+            ok(Q0.travaMovimentosQa(rec0, srv, {}, 'dev', 'x').length === 0 && !Q0.esteiraQaVale(srv.melhorias[1]),
+               'QA: com a chave desligada nenhum movimento e conferido');
+          }
           ok(/analise_qa: 'Análise QA'/.test(WK) && /nova === 'analise_qa' \|\| nova === 'validacao_area'[^\n]*precisa = 'homolog'/.test(WK),
              'QA: a trava do git conhece a Analise QA e cobra o link de homolog');
         }
@@ -31928,7 +32013,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(/preservaCamposGit\(data, antesPub\);\s*const gitPub = recusaTravaGit\(await travaGit\(env, data, antesPub\), headers\);\s*if \(gitPub\) return gitPub;/.test(W) &&
        W.indexOf('const gitPub') < W.indexOf("registraHistorico(data, antesPub"),
        'entrega com git: o publish do Admin (PM/PO) confere antes de registrar o historico');
-    ok(/const todasGit = \{ melhorias: _todasDev \};\s*preservaCamposGit\(todasGit, antesDev\);\s*const gitDev = recusaTravaGit\(await travaGit\(env, todasGit, antesDev\), headers\);\s*if \(gitDev\) return gitDev;/.test(W),
+    ok(/const todasGit = \{ melhorias: _todasDev \};[\s\S]{0,700}?preservaCamposGit\(todasGit, antesDev\);\s*const gitDev = recusaTravaGit\(await travaGit\(env, todasGit, antesDev\), headers\);\s*if \(gitDev\) return gitDev;/.test(W),
        'entrega com git: o painel do dev confere a lista INTEIRA — o Kanban livre (Sales Ops) nao dispensa a PR');
     {
       const IT = fs.readFileSync('axis-tela-item.js', 'utf8');
@@ -31945,7 +32030,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
          !falta({ dados_bi: true }) && !falta({ epico: true }) && !falta({ em_producao: true }) && !falta({ git_prova: { main_em: 'x' } }),
          'bloco Codigo: sem a PR de homolog diz que falta, menos antes do andamento, em Dados/BI, epico e codigo ja na main');
     }
-    ok(/normalizaEstados\(atual\);\s*(\/\/[^\n]*\n\s*)*const gitApi = recusaTravaGit\(await travaGit\(env, atual, base\), headers\);\s*if \(gitApi\) return gitApi;\s*registraHistorico\(atual, base, eu \|\| ident\.papel, 'api'\);/.test(W),
+    ok(/normalizaEstados\(atual\);\s*(\/\/[^\n]*\n\s*)*(const qaApi[^\n]*\n\s*if \(qaApi\) return qaApi;\s*(\/\/[^\n]*\n\s*)*)?const gitApi = recusaTravaGit\(await travaGit\(env, atual, base\), headers\);\s*if \(gitApi\) return gitApi;\s*registraHistorico\(atual, base, eu \|\| ident\.papel, 'api'\);/.test(W),
        'entrega com git: a API (demanda-atualizar e demanda-entregar) confere antes de gravar');
     const chamadas = (WC.match(/^\s+promoveAreaVencida\((\w+)\);/gm) || []).length;
     const conferidas = (WC.match(/await conferirGitDasVencidas\(env, (\w+)\);[^\n]*\n\s+promoveAreaVencida\(\1\);/g) || []).length;
