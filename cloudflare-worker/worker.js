@@ -513,7 +513,7 @@ async function loginLivre(db, base) {
 //
 // Consequencia assumida: o cumprimento so passa a valer de agora em diante. O mes
 // corrente comeca sem "comprometido no inicio", porque de fato nao houve.
-const MES_ETAPAS = ['planejado', 'em_andamento', 'validacao_area', 'validacao', 'release'];
+const MES_ETAPAS = ['planejado', 'em_andamento', 'analise_qa', 'validacao_area', 'validacao', 'release'];
 
 function mesValido(v) {
   return /^\d{4}-(0[1-9]|1[0-2])$/.test(String(v || ''));
@@ -1571,7 +1571,7 @@ async function exigePapel(env, body, papeis, headers) {
 // passo. Mas ele nao pode mais contradizer a etapa: quem grava nao escolhe o valor.
 const SP_PARA_STATUS = {
   backlog: 'recebida', levantar_req: 'recebida', planning: 'estimada',
-  planejado: 'estimada', em_andamento: 'iniciada', validacao: 'iniciada',
+  planejado: 'estimada', em_andamento: 'iniciada', analise_qa: 'iniciada', validacao: 'iniciada',
   release: 'iniciada', concluido: 'concluida', negada: 'negada',
 };
 
@@ -1609,7 +1609,7 @@ const STATUS_PARA_SP = {
    carta que o time usa para o que sai em ate duas horas. */
 const PONTOS_PADRAO = 3;
 
-const ETAPAS_ALOCADA = ['planejado', 'em_andamento', 'validacao_area',
+const ETAPAS_ALOCADA = ['planejado', 'em_andamento', 'analise_qa', 'validacao_area',
                         'validacao', 'release', 'concluido'];
 
 function normalizaEstados(data) {
@@ -1962,7 +1962,7 @@ function carimbaAreaValidacao(recebido, servidor) {
        (ele encerra o prazo) e o `validacao_area_em` some ao sair da area.
        Vale o do servidor; sem ele, aceita a data valida que veio (a carga
        retroativa pelo historico); sem nenhuma, nasce hoje ao entrar. */
-    const naValidacao = ['validacao_area', 'validacao', 'release'].includes(String(m.status_planejamento || ''));
+    const naValidacao = ['analise_qa', 'validacao_area', 'validacao', 'release'].includes(String(m.status_planejamento || ''));
     const pvServ = velha && /^\d{4}-\d{2}-\d{2}/.test(String(velha.primeira_validacao_em || ''))
       ? String(velha.primeira_validacao_em).slice(0, 10) : '';
     const pvVeio = /^\d{4}-\d{2}-\d{2}/.test(String(m.primeira_validacao_em || ''))
@@ -2065,7 +2065,7 @@ function fimDaSprintW(rotulo, fer) {
  * Reaberta de novo, so soma `vezes`. O registro e do servidor: o envio que o
  * omite (tela que remonta a demanda por lista de campos) recebe de volta.
  * Roda ANTES de `rolaDevolvidaDaArea`, que entao ja a encontra na corrente. */
-const ETAPAS_ENTREGUES_FP = ['validacao_area', 'validacao', 'release', 'concluido'];
+const ETAPAS_ENTREGUES_FP = ['analise_qa', 'validacao_area', 'validacao', 'release', 'concluido'];
 function sprintEntregueNaFotoW(servidor, id) {
   let achou = '';
   for (const s of (servidor && servidor.sprints) || []) {
@@ -2718,7 +2718,7 @@ function fechadasNoServidor(servidor) {
  * prazo, fica fora da contagem do fechamento"): a conclusao depois do
  * fechamento nao soma fechada nem pontos na sprint fechada (sprint.js,
  * situacaoNaSprint). Sair de fechada continua proibido. */
-const ETAPAS_JA_ENTREGUES = ['validacao_area', 'validacao', 'release', 'concluido'];
+const ETAPAS_JA_ENTREGUES = ['analise_qa', 'validacao_area', 'validacao', 'release', 'concluido'];
 function chaveSprintW(r) { r = String(r || ''); return r.slice(6, 10) + r.slice(3, 5) + r.slice(1, 2); }
 function diaUtilAteW(d, fer) {
   const dt = new Date(d + 'T12:00:00Z');
@@ -3060,7 +3060,7 @@ const TIPOS_LIVRES_DA_SPRINT = [];
    (sprint.js); a invariante confere as duas copias. */
 const TEMAS_SEM_SPRINT = ['mvvalh3cantyz'];          // tema "Auto"
 const PROJETOS_SEM_SPRINT = ['prj-mumpeiq0-bkq6r'];  // projeto "AudaxAuto" (EP-011)
-const ETAPAS_POS_PLANNING = ['planejado', 'em_andamento', 'validacao_area',
+const ETAPAS_POS_PLANNING = ['planejado', 'em_andamento', 'analise_qa', 'validacao_area',
                              'validacao', 'release', 'concluido', 'atrasado'];
 
 function alocacaoSemSprint(recebido, servidor, papel, hoje, produto) {
@@ -3100,7 +3100,7 @@ function alocacaoSemSprint(recebido, servidor, papel, hoje, produto) {
     if (!cruza && !comeca && !conclui) continue;
     /* TIME DE PRODUTO SEM SPRINT EM PLANEJADO, NA VALIDACAO E NO FECHAMENTO
        (24/11/2026): mesma regra de `SPRINTPO.travaDeAlocacao` com `opts.produto`. */
-    if (produto && ['planejado', 'validacao_area', 'validacao', 'release', 'concluido'].includes(depois)) continue;
+    if (produto && ['planejado', 'analise_qa', 'validacao_area', 'validacao', 'release', 'concluido'].includes(depois)) continue;
     if (TIPOS_LIVRES_DA_SPRINT.includes(String(m.tipo || '').toLowerCase())) continue;
     if (TEMAS_SEM_SPRINT.includes(String(m.tema_id || '').trim()) ||
         PROJETOS_SEM_SPRINT.includes(String(m.projeto_id || '').trim())) continue;
@@ -3199,7 +3199,7 @@ function diasDeAtraso(m, hoje) {
 // Demanda que ainda nao existe no servidor, ou que esta em backlog / levantar_req
 // / planning, segue editavel: ali nada foi prometido, e e onde o dev de fato
 // precisa registrar uma previsao.
-const ETAPAS_DATA_TRAVADA = ['planejado', 'em_andamento', 'validacao_area',
+const ETAPAS_DATA_TRAVADA = ['planejado', 'em_andamento', 'analise_qa', 'validacao_area',
                              'validacao', 'release', 'concluido'];
 
 function travaDatasComprometidas(recebido, servidor) {
@@ -3253,6 +3253,20 @@ function travaDatasComprometidas(recebido, servidor) {
 // adiante. Fora daqui o Worker REVERTERIA a movimentacao dele, e o dev ficaria
 // sem caminho para a propria entrega.
 const ETAPAS_QUE_O_DEV_MOVE = ['em_andamento', 'validacao_area', 'validacao'];
+
+/* ═══ ESTEIRA DE QA (EP-035, 21/12/2026) ═══════════════════════════════════
+ *
+ * "Toda entrega (menos fix) cai na esteira de teste; fix entra na esteira de
+ *  teste da Release." A etapa `analise_qa` (Analise QA) fica entre Em andamento
+ *  e Validacao da area, e a marca `qa` da conta diz quem testa.
+ *
+ * TUDO ATRAS DESTA CHAVE. Desligada, nada muda para o time: a coluna nao
+ * aparece, nenhum card entra em `analise_qa` e as regras de hoje valem. As
+ * listas de etapa ja conhecem `analise_qa` (sem card nela, nao mudam nada) para
+ * que ligar seja trocar so isto. A chave vai no quem-sou e no login
+ * (`esteira_qa`), e e por ela que as telas mostram a coluna. */
+const ESTEIRA_QA_LIGADA = false;
+const ETAPA_QA = 'analise_qa';
 
 /* ═══ A DATA COM QUE UMA DEMANDA PODE NASCER ════════════════════════════════
  *
@@ -3414,7 +3428,7 @@ function entrandoEmValidacaoSemEntrega(recebido, servidor) {
     /* A VALIDACAO DA AREA TAMBEM (30/10/2026): "quando o dev marcar validacao da
        area ou pm/po exigir o lancamento das horas". Na area so as horas; o
        texto continua cobrado na entrega ao PM/PO. */
-    if (!m || (etapa !== 'validacao' && etapa !== 'validacao_area') || m.epico === true) continue;
+    if (!m || (etapa !== 'validacao' && etapa !== 'validacao_area' && etapa !== 'analise_qa') || m.epico === true) continue;
     const velha = antes.get(m.id);
     if (!velha) continue;                                        // demanda nova
     if (String(velha.status_planejamento || '') === etapa) continue;  // ja estava
@@ -3469,7 +3483,7 @@ function entrandoEmValidacaoSemHoras(recebido, servidor) {
   const presos = [];
   for (const m of recebido.melhorias) {
     const etapa = String((m && m.status_planejamento) || '');
-    if (!m || (etapa !== 'validacao' && etapa !== 'validacao_area') || m.epico === true) continue;
+    if (!m || (etapa !== 'validacao' && etapa !== 'validacao_area' && etapa !== 'analise_qa') || m.epico === true) continue;
     const velha = antes.get(m.id);
     if (!velha || String(velha.status_planejamento || '') === etapa) continue;
     if (faltaHoras(m)) presos.push(m.codigo || m.id);
@@ -3541,7 +3555,7 @@ const TRAVA_RELEASE_DESDE = '2026-12-11';
  * desligada, sair do PM/PO para o Concluido nao pede a main. O Release que
  * existir continua concluindo sozinho quando o codigo chega a main. */
 const TRAVA_RELEASE_LIGADA = false;
-const TRAVA_GIT_NOME = { validacao_area: 'Validação da área', validacao: 'Validação PM/PO', release: 'Release', concluido: 'Concluído' };
+const TRAVA_GIT_NOME = { analise_qa: 'Análise QA', validacao_area: 'Validação da área', validacao: 'Validação PM/PO', release: 'Release', concluido: 'Concluído' };
 // So o servidor escreve estes campos: as telas mandam o que leram, e o publish devolve o do servidor.
 const TRAVA_GIT_CAMPOS = ['git_prova', 'git_pendencia', 'git_justificativa'];
 // Consultas ao GitHub que a promocao da area (e a conferencia do Release) faz por gravacao.
@@ -3610,7 +3624,7 @@ function travaGitExigencias(recebido, servidor) {
     const orig = String(velha.status_planejamento || '');
     if (nova === orig) continue;
     let precisa = '';
-    if (nova === 'validacao_area' || nova === 'validacao' || nova === 'release') precisa = 'homolog';
+    if (nova === 'analise_qa' || nova === 'validacao_area' || nova === 'validacao' || nova === 'release') precisa = 'homolog';
     else if (nova === 'concluido') {
       // A TRANSICAO: quem ja estava no PM/PO antes do Release conclui como antes.
       const entrouNoPO = String(velha.primeira_validacao_em || velha.entregue_em || '').slice(0, 10);
@@ -4775,7 +4789,7 @@ function criandoTituloRepetido(recebido, servidor) {
    So a TRANSICAO: o que ja estava assim no servidor nao trava a gravacao de
    outra coisa. */
 function entrandoNoTrabalhoSemDev(recebido, servidor) {
-  const ETAPAS = ['em_andamento', 'validacao_area', 'validacao', 'release'];
+  const ETAPAS = ['em_andamento', 'analise_qa', 'validacao_area', 'validacao', 'release'];
   if (!recebido || !Array.isArray(recebido.melhorias)) return [];
   const antes = new Map();
   for (const m of (servidor && servidor.melhorias) || []) if (m && m.id) antes.set(m.id, m);
@@ -5090,7 +5104,7 @@ function corrigeProjetoInvalido(data) {
 // mundo por um card. Devolve a etapa para 'backlog' e informa quais mexeu, para a
 // tela avisar.
 function corrigeSemDev(data) {
-  const ETAPAS = ['planejado', 'em_andamento', 'validacao_area', 'validacao', 'release'];
+  const ETAPAS = ['planejado', 'em_andamento', 'analise_qa', 'validacao_area', 'validacao', 'release'];
   const ajustados = [];
   for (const m of (data.melhorias || [])) {
     if (!m || m.mesclado_em) continue;
@@ -5271,6 +5285,9 @@ async function contasMigrarAgora(db) {
      Depois disso, quem decide e a tela (Usuarios / Configuracoes > Pessoas). */
   await colunaSeFaltar(db, 'usuario', 'kanban_livre', 'INTEGER NOT NULL DEFAULT 0');
   await colunaSeFaltar(db, 'usuario', 'marca_comite', 'INTEGER NOT NULL DEFAULT 0');
+  /* MARCA QA (EP-035): quem testa. Cumulativa com qualquer papel (dev + QA,
+     Dados/BI + QA) ou isolada (conta de consulta com a marca). Padrao 0. */
+  await colunaSeFaltar(db, 'usuario', 'qa', 'INTEGER NOT NULL DEFAULT 0');
   try {
     const jaK = await db.prepare('SELECT 1 AS x FROM usuario WHERE kanban_livre = 1 LIMIT 1').first();
     if (!jaK) {
@@ -5351,7 +5368,8 @@ async function identifica(env, body) {
                                            interface_nova: !!r.interface_nova,
                                            area_produto: !!r.area_produto,
                                            kanban_livre: !!r.kanban_livre,
-                                           marca_comite: !!r.marca_comite } };
+                                           marca_comite: !!r.marca_comite,
+                                           qa: !!r.qa } };
       }
     } catch (_) {}
   }
@@ -9903,7 +9921,8 @@ async function rotear(request, env, _histFila) {
                                interface_nova: !!u.interface_nova,
                                area_produto: !!u.area_produto,
                                kanban_livre: !!u.kanban_livre,
-                               marca_comite: !!u.marca_comite } }, 200, headers);
+                               marca_comite: !!u.marca_comite,
+                               qa: !!u.qa }, esteira_qa: ESTEIRA_QA_LIGADA }, 200, headers);
     }
 
     // ── Meu vinculo: o nome que EU uso nas demandas ─────────────────
@@ -10344,7 +10363,7 @@ async function rotear(request, env, _histFila) {
         espelho_dif = u ? Number(u.diferencas) || 0 : 0;
       }
       return json({ ok: true, papel: ident.papel, usuario: ident.usuario,
-                    legado: !ident.usuario, espelho_dif }, 200, headers);
+                    legado: !ident.usuario, espelho_dif, esteira_qa: ESTEIRA_QA_LIGADA }, 200, headers);
     }
 
     /* ═══ O ESPELHO DA BASE NO D1 (PRD RF-35/36, passo 1) — so admin ═══════
@@ -10557,7 +10576,7 @@ async function rotear(request, env, _histFila) {
         const r = await env.POKER_DB.prepare(
           `SELECT id, login, nome, email, papel, ativo, pendente, criado_em, ultimo_acesso,
                   nome_demandas, reset_em, aprova_spike, interface_nova, area_produto,
-                  kanban_livre, marca_comite
+                  kanban_livre, marca_comite, qa
              FROM usuario ORDER BY pendente DESC, nome`).all();
         // Pedidos de senha em aberto, para o admin resolver na mesma tela.
         const p = await env.POKER_DB.prepare(
@@ -10781,8 +10800,10 @@ async function rotear(request, env, _histFila) {
       /* KANBAN SEM TRAVAS E MARCA DO COMITE (PRD RF-24): qualquer admin liga ou
          desliga, em qualquer conta, como as outras marcas. A do comite so faz
          diferenca em conta que nao e admin (admin ja marca). */
-      if (op === 'kanban-livre' || op === 'marca-comite') {
-        const col = op === 'kanban-livre' ? 'kanban_livre' : 'marca_comite';
+      /* MARCA QA (EP-035): a mesma regra das outras marcas — qualquer admin liga
+         ou desliga, em qualquer conta. */
+      if (op === 'kanban-livre' || op === 'marca-comite' || op === 'qa') {
+        const col = op === 'kanban-livre' ? 'kanban_livre' : op === 'qa' ? 'qa' : 'marca_comite';
         const loginK = String(body.login || '').trim().toLowerCase();
         const uK = await env.POKER_DB.prepare('SELECT id FROM usuario WHERE login = ?').bind(loginK).first();
         if (!uK) return json({ error: 'nao_encontrado' }, 404, headers);

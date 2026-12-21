@@ -610,7 +610,7 @@
         status: u.pendente ? 'pendente' : (u.ativo ? 'ativo' : 'off'), nomeDev: nd, declarado: decl.join(' / '),
         frente: (desenvolve || ehAtivo(nd)) ? frenteDe(nd, D) : { txt: '', padrao: false },
         axcred: !!(perf && perf.axcred), spike: !!u.aprova_spike, nova: !!u.interface_nova, produto: !!u.area_produto,
-        kanban: !!u.kanban_livre, comite: !!u.marca_comite,
+        kanban: !!u.kanban_livre, comite: !!u.marca_comite, qa: !!u.qa,
         capacidade: nd && ehAtivo(nd), acesso: u.ultimo_acesso || '', criado: u.criado_em || '',
         dem: contaDemandas(decl.length ? decl : (nd ? [nd] : []))
       };
@@ -822,6 +822,11 @@
         ? sw('Kanban sem travas', p.kanban, 'Move todo o Kanban de Desenvolvimento e Sales Ops sem as travas do dev (menos Dados/BI)', 'u-kanban', dLogin) : '') +
       (p.papel !== 'semconta' && p.papel !== 'admin' && p.status !== 'pendente'
         ? sw('Marca o comitê', p.comite, 'Pode marcar o validado pelo comitê (admin já pode)', 'u-comite', dLogin) : '') +
+      /* PERFIL QA (EP-035): cumulativo com qualquer papel. Conta so de consulta
+         com a marca e o QA isolado, que ve so a esteira de QA. Aparece quando
+         a esteira esta ligada no servidor. */
+      (H.esteiraQa && H.esteiraQa() && p.papel !== 'semconta' && p.status !== 'pendente'
+        ? sw('QA', p.qa, 'Testa as entregas: Análise QA, Validação da área e Teste de Release (soma ao papel da conta)', 'u-qa', dLogin) : '') +
       (noDev ? sw('DEV-AXCred', p.axcred, 'Aparece primeiro no Planejamento', 'perfil-axcred', dDev) : '');
     if (p.status !== 'semconta') {
       h += '<span class="note" style="font-size:12px">' + (p.acesso ? 'Último acesso em ' + esc(quando(p.acesso)) : '<span style="color:var(--wn-t)">Nunca entrou com a conta</span> (pode estar usando a senha geral)') +
@@ -1207,6 +1212,13 @@
       var login = el.getAttribute('data-cfg-login'), u = contaDe(login) || {};
       var liga = !u.marca_comite;
       return chamaConta('marca-comite', { login: login, liga: liga }, (liga ? 'Ligado' : 'Desligado') + ' "Marca o comitê" para "' + login + '".');
+    },
+    'u-qa': async function (el) {
+      var login = el.getAttribute('data-cfg-login'), u = contaDe(login) || {};
+      var liga = !u.qa;
+      var r = await chamaConta('qa', { login: login, liga: liga }, (liga ? 'Ligado' : 'Desligado') + ' o perfil "QA" para "' + login + '".');
+      var eu = raiz.AXIS_APP.APP.eu; if (r && eu && eu.login === login) eu.qa = liga;
+      return r;
     },
     'u-spike': async function (el) {
       var login = el.getAttribute('data-cfg-login'), u = contaDe(login) || {};

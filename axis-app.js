@@ -126,6 +126,25 @@
   var ETAPA_POR_ID = {};
   ETAPAS.forEach(function (e) { ETAPA_POR_ID[e.id] = e; });
   ETAPA_POR_ID.atrasado = { id: 'atrasado', rotulo: 'Atrasado', cor: 'dg', dot: 'var(--dg)' };
+  /* ANALISE QA (EP-035, 21/12/2026): a etapa da esteira de QA, entre Em
+     andamento e Validacao da area. O rotulo existe sempre (uma demanda que la
+     estiver tem nome em qualquer tela), mas ela so entra na lista de etapas
+     (seletores, importacao, paineis) quando o servidor diz que a esteira esta
+     ligada (`esteira_qa`, chave ESTEIRA_QA_LIGADA do Worker). */
+  var ETAPA_QA = { id: 'analise_qa', rotulo: 'Análise QA', cor: 'pu', dot: 'var(--pu)' };
+  ETAPA_POR_ID.analise_qa = ETAPA_QA;
+  function sincronizaEtapaQa() {
+    var i = ETAPAS.indexOf(ETAPA_QA);
+    if (esteiraQa()) { if (i < 0) ETAPAS.splice(ETAPAS.indexOf(ETAPA_POR_ID.em_andamento) + 1, 0, ETAPA_QA); }
+    else if (i >= 0) ETAPAS.splice(i, 1);
+  }
+  /** A esteira de QA esta ligada no servidor (vem no login e no quem-sou). */
+  function esteiraQa() { return !!(APP && APP.eu && APP.eu.esteira_qa); }
+  /** A conta tem a marca QA (cumulativa com dev, Dados/BI ou admin). */
+  function souQa() { return esteiraQa() && !!APP.eu.qa; }
+  /** QA ISOLADO: a marca QA numa conta sem papel de trabalho (consulta). Ve so
+      a esteira de QA: Analise QA, Validacao da area e Teste de Release. */
+  function soQa() { return souQa() && ['admin', 'analista', 'dev'].indexOf(APP.papel) < 0; }
   var TIPOS = { sustentacao: { rotulo: 'Sustentação', ico: 'wrench' }, evolucao: { rotulo: 'Evolução', ico: 'rocket' } };
 
   // ── Estado do app ─────────────────────────────────────────────────────
@@ -150,6 +169,7 @@
     // Link de visualizacao sem login (PRD RF-32): so quando ninguem entrou.
     APP.visao = !APP.token && modoVisao();
     if (APP.visao) { APP.eu = null; APP.papel = 'consulta'; }
+    if (typeof sincronizaEtapaQa === 'function') sincronizaEtapaQa();
   }
 
   /* O LINK DE VISUALIZACAO SEM LOGIN (PRD RF-32), o mesmo do gantt.html:
@@ -474,7 +494,7 @@
   async function entrar(login, senha) {
     var j = await api('login', { login: login, senhaUsuario: senha });
     if (!j.token) throw new Error('O servidor nao devolveu sessao.');
-    gravarSessao(j.token, j.usuario || {});
+    gravarSessao(j.token, Object.assign({}, j.usuario || {}, { esteira_qa: !!j.esteira_qa }));
     return j.usuario;
   }
 
@@ -1710,7 +1730,7 @@
   var H = {
     esc: esc, hoje: hoje, dm: dm, dma: dma, dataLonga: dataLonga, mesAno: mesAno, dias: dias, data: data, ehISO: ehISO,
     iniciais: iniciais, saudacao: saudacao, plural: plural, num: num, MESES: MESES, MESES_C: MESES_C,
-    ETAPAS: ETAPAS, ETAPA_POR_ID: ETAPA_POR_ID, TIPOS: TIPOS,
+    ETAPAS: ETAPAS, ETAPA_POR_ID: ETAPA_POR_ID, TIPOS: TIPOS, esteiraQa: esteiraQa, souQa: souQa, soQa: soQa,
     visiveis: visiveis, etapaDe: etapaDe, colunaDe: colunaDe, pausada: pausada, prazoDe: prazoDe, atrasoDe: atrasoDe,
     pontosDe: pontosDe, devsDe: devsDe, tema: tema, caminho: caminho, projeto: projeto, sprintAtual: sprintAtual,
     porCodigo: porCodigo, meusNomes: meusNomes, minha: minha, pode: pode, donoDaSprint: donoDaSprint, hidrata: hidrata,
