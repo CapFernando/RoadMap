@@ -191,6 +191,11 @@
     if (c && c.eu && c.eu.qa && !dele) p.push('qa');
     return p;
   }
+  /** O QA decide a justificativa sem codigo no git (EP-035), menos no card em que e o dev. */
+  function qaDecideJustificativa(m, c) {
+    c = c || contexto();
+    return qaLigada(c) && !!(c.eu && c.eu.qa) && papeisQaTela(m, c).indexOf('qa') >= 0;
+  }
   /** Para onde a pessoa leva o card pela esteira (passo de QA/PM-PO ou devolucao). */
   function destinosQa(m, c) {
     if (!qaLigada(c) || !m || ehEpico(m)) return [];
@@ -1585,7 +1590,7 @@
     STATUS_ADMIN: STATUS_ADMIN, STATUS_DEV: STATUS_DEV, ETAPAS_DO_DEV: ETAPAS_DO_DEV, rotulo: rotulo,
     etapasDoSeletor: etapasDoSeletor, horasDaEntrega: horasDaEntrega, sprintOpcoes: sprintOpcoes,
     // Esteira de QA (EP-035): os tempos de cada card, para o item e o painel de QA.
-    temposQa: temposQa, passagemAbertaQa: passagemAbertaQa, caminhoQa: caminhoQa, painelQa: painelQa, releasesDe: releasesDe
+    temposQa: temposQa, passagemAbertaQa: passagemAbertaQa, caminhoQa: caminhoQa, painelQa: painelQa, releasesDe: releasesDe, qaDecideJustificativa: qaDecideJustificativa
   };
   Object.assign(REGRAS, REGRAS_DO_DEV);
   Object.assign(api, { SUB: SUB, donoDoCard: donoDoCard, mostraNoPainel: mostraNoPainel, doMeuTime: doMeuTime, timeDeOutro: timeDeOutro,
