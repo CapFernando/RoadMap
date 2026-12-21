@@ -60,6 +60,10 @@
     'md':   'text/markdown',
     'json': 'application/json',
     'zip':  'application/zip',
+    // EVIDENCIA DE TESTE (esteira de QA, AX-2653): video e log, so para baixar.
+    'mp4':  'video/mp4',
+    'webm': 'video/webm',
+    'log':  'text/plain',
     /* HTML, PARA O DEV ANEXAR ESTUDO E SPIKE.
      *
      * Ele entra EXATAMENTE como o `svg` entrou, e pelo mesmo motivo: o perigo

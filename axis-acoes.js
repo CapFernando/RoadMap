@@ -100,6 +100,65 @@
     return txt((m || {}).tipo).toLowerCase() === 'sustentacao' ? 'fix' : 'evolucao';
   }
   function qaLigada(c) { return !!(c && c.eu && c.eu.esteira_qa); }
+  /* OS TEMPOS DO QA (AX-2653), em horas corridas, de `qa_testes`:
+     na fila = entrada ate o inicio; testando = inicio ate o fim (ou agora);
+     total = entrada ate o fim (ou agora). */
+  function passagemAbertaQa(m) {
+    var l = Array.isArray(m && m.qa_testes) ? m.qa_testes : [];
+    var u = l[l.length - 1];
+    return u && !u.fim_em ? u : null;
+  }
+  function horasEntre(a, b) {
+    var x = Date.parse(a), y = Date.parse(b);
+    return isFinite(x) && isFinite(y) && y >= x ? (y - x) / 3600000 : 0;
+  }
+  /* O PAINEL DE QA (AX-2653): das passagens de todos os cards. Tempo medio por
+     etapa (fila, testando, total), taxa de devolucao, throughput por QA e por
+     sprint, fixes reprovados no Teste de Release e a lista dos cards na esteira. */
+  function painelQa(lista, agora) {
+    var ag = agora || new Date().toISOString();
+    var porEtapa = {}, porQa = {}, porSprint = {}, cards = [], fechadas = 0, devolvidas = 0, fixReprovados = [];
+    (lista || []).forEach(function (m) {
+      if (!m || m.oculto || m.mesclado_em || !Array.isArray(m.qa_testes) || !m.qa_testes.length) return;
+      var t = temposQa(m, ag);
+      var ab = passagemAbertaQa(m);
+      cards.push({ id: m.id, codigo: m.codigo || '', titulo: m.titulo || '', qa: m.qa || '', etapa: txt(m.status_planejamento),
+                   aberta: !!ab, iniciado: !!(ab && ab.inicio_em), fila: t.fila, testando: t.testando, total: t.total, voltas: t.voltas });
+      m.qa_testes.forEach(function (p) {
+        if (!p || !p.fila_em || !p.fim_em) return;
+        fechadas++;
+        var dev = p.resultado === 'devolvido' || p.resultado === 'reprovado';
+        if (dev) devolvidas++;
+        var e = porEtapa[p.etapa] = porEtapa[p.etapa] || { n: 0, fila: 0, testando: 0, total: 0 };
+        e.n++; e.fila += horasEntre(p.fila_em, p.inicio_em || p.fim_em); e.testando += p.inicio_em ? horasEntre(p.inicio_em, p.fim_em) : 0;
+        e.total += horasEntre(p.fila_em, p.fim_em);
+        var q = porQa[p.qa || '—'] = porQa[p.qa || '—'] || { n: 0, aprovados: 0, devolvidos: 0 };
+        q.n++; if (dev) q.devolvidos++; else q.aprovados++;
+        var sp = txt(m.sprint_po) || 'sem sprint';
+        var s = porSprint[sp] = porSprint[sp] || { n: 0, devolvidos: 0 };
+        s.n++; if (dev) s.devolvidos++;
+        if (p.etapa === 'teste_release' && dev && caminhoQa(m) === 'fix') fixReprovados.push(m.codigo || m.id);
+      });
+    });
+    Object.keys(porEtapa).forEach(function (k) { var e = porEtapa[k]; e.mFila = e.fila / e.n; e.mTestando = e.testando / e.n; e.mTotal = e.total / e.n; });
+    return { fechadas: fechadas, devolvidas: devolvidas, taxaDevolucao: fechadas ? devolvidas / fechadas : 0,
+             porEtapa: porEtapa, porQa: porQa, porSprint: porSprint, fixReprovados: fixReprovados,
+             cards: cards.sort(function (a, b) { return (b.aberta - a.aberta) || (b.total - a.total); }) };
+  }
+  function temposQa(m, agora) {
+    var ag = agora || new Date().toISOString();
+    var t = { fila: 0, testando: 0, total: 0, passagens: 0, devolvidas: 0, voltas: Number((m || {}).qa_devolucoes) || 0 };
+    (Array.isArray(m && m.qa_testes) ? m.qa_testes : []).forEach(function (p) {
+      if (!p || !p.fila_em) return;
+      var fim = p.fim_em || ag;
+      t.passagens++;
+      if (p.resultado === 'devolvido') t.devolvidas++;
+      t.fila += horasEntre(p.fila_em, p.inicio_em || fim);
+      if (p.inicio_em) t.testando += horasEntre(p.inicio_em, fim);
+      t.total += horasEntre(p.fila_em, fim);
+    });
+    return t;
+  }
   /** Os papeis da pessoa NESTE card. O dev do card nao age como QA dele. */
   function papeisQaTela(m, c) {
     var p = [];
@@ -116,7 +175,7 @@
     Object.keys(passos).forEach(function (para) {
       var quemMove = passos[para];
       if (quemMove !== 'dev' && (papeis.indexOf(quemMove) >= 0 || (quemMove === 'pmpo' && papeis.indexOf('admin') >= 0))) {
-        out.push({ v: para, r: rotulo(para), devolve: false });
+        out.push({ v: para, r: rotulo(para), devolve: false, doQa: quemMove === 'qa' });
       }
     });
     var dv = QA_QUEM_DEVOLVE[de];
@@ -1486,7 +1545,9 @@
     tiraInicioDoBacklog: tiraInicioDoBacklog, assumeAoComecar: assumeAoComecar,
     candidatasMescla: candidatasMescla, mescladasDe: mescladasDe, semADemanda: semADemanda,
     STATUS_ADMIN: STATUS_ADMIN, STATUS_DEV: STATUS_DEV, ETAPAS_DO_DEV: ETAPAS_DO_DEV, rotulo: rotulo,
-    etapasDoSeletor: etapasDoSeletor, horasDaEntrega: horasDaEntrega, sprintOpcoes: sprintOpcoes
+    etapasDoSeletor: etapasDoSeletor, horasDaEntrega: horasDaEntrega, sprintOpcoes: sprintOpcoes,
+    // Esteira de QA (EP-035): os tempos de cada card, para o item e o painel de QA.
+    temposQa: temposQa, passagemAbertaQa: passagemAbertaQa, caminhoQa: caminhoQa, painelQa: painelQa
   };
   Object.assign(REGRAS, REGRAS_DO_DEV);
   Object.assign(api, { SUB: SUB, donoDoCard: donoDoCard, mostraNoPainel: mostraNoPainel, doMeuTime: doMeuTime, timeDeOutro: timeDeOutro,
@@ -1558,6 +1619,8 @@
         var ctl;
         var max = f.max ? ' maxlength="' + f.max + '"' : '';
         if (f.tipo === 'area') ctl = '<textarea class="in" id="' + id + '" rows="' + (f.linhas || 4) + '"' + max + ' placeholder="' + H.esc(f.dica || '') + '">' + H.esc(v) + '</textarea>';
+        // ARQUIVOS (evidencia de teste, AX-2653): devolve a lista escolhida.
+        else if (f.tipo === 'arquivos') ctl = '<input class="in" id="' + id + '" type="file" multiple' + (f.aceita ? ' accept="' + H.esc(f.aceita) + '"' : '') + '>';
         else if (f.tipo === 'lista') {
           ctl = '<select class="in" id="' + id + '">' + (f.opcoes || []).map(function (op) {
             return '<option value="' + H.esc(op.v) + '"' + (v === op.v ? ' selected' : '') + '>' + H.esc(op.r) + '</option>';
@@ -1593,6 +1656,7 @@
         var v = {};
         (o.campos || []).forEach(function (f) {
           if (f.tipo === 'opcoes') { var r = ov.querySelector('input[name="axc-' + f.nome + '"]:checked'); v[f.nome] = r ? r.value : ''; }
+          else if (f.tipo === 'arquivos') { var fi = ov.querySelector('#axc-' + f.nome); v[f.nome] = fi && fi.files ? [].slice.call(fi.files) : []; }
           else v[f.nome] = String((ov.querySelector('#axc-' + f.nome) || {}).value || '').trim();
         });
         return v;
@@ -1768,6 +1832,8 @@
     /* A ESTEIRA DE QA (EP-035): o QA (inclusive o isolado, sem papel de
        trabalho) e o PM/PO andam o card por aqui, pela rota `qa-mover`. */
     if (destinosQa(m, contexto()).length) poe('andarQa', 'Esteira de QA…', 'check', 'btn', 'Passo do QA ou do PM/PO, ou devolver ao dev com o motivo');
+    var abQa = passagemAbertaQa(m);
+    if (abQa && !abQa.inicio_em && destinosQa(m, contexto()).some(function (o) { return o.doQa; })) poe('iniciarTeste', 'Iniciar teste', 'clock', 'btnp', 'Marca o início do teste: conta o tempo na fila e o tempo testando');
     return out;
   }
 
@@ -1840,7 +1906,11 @@
                       opcoes: [{ v: '', r: '— fica nesta etapa —' }].concat(ops.map(function (o) { return { v: o.v, r: o.r }; })) },
                     { nome: 'motivo', rotulo: 'Motivo (obrigatório para devolver ao dev)', tipo: 'area', valor: '' },
                     // QUEM TESTA (AX-2652): o PM/PO ou o QA passa o teste a outro QA ativo.
-                    { nome: 'qa', rotulo: 'QA que testa (nome nas demandas)', valor: txt(m.qa) }];
+                    { nome: 'qa', rotulo: 'QA que testa (nome nas demandas)', valor: txt(m.qa) },
+                    // O PASSO DO QA LEVA ROTEIRO E EVIDENCIA (AX-2653); o servidor recusa sem eles.
+                    { nome: 'roteiro', rotulo: 'Roteiro testado (obrigatório para seguir)', tipo: 'area', valor: '' },
+                    { nome: 'evidencias', rotulo: 'Evidências: print, vídeo ou log (ao menos uma para seguir)', tipo: 'arquivos',
+                      aceita: '.png,.jpg,.jpeg,.gif,.webp,.pdf,.mp4,.webm,.log,.txt' }];
       if (pedeAceite) {
         campos.push({ nome: 'aceite_quem', rotulo: 'Quem aceitou na área (para seguir ao PM/PO)', valor: txt(m.solicitante) });
         campos.push({ nome: 'aceite_obs', rotulo: 'Como aceitou (e-mail, conversa, reunião)', tipo: 'area', valor: '' });
@@ -1850,13 +1920,23 @@
         valida: function (x) {
           var o = ops.find(function (p) { return p.v === x.destino; });
           if (o && o.devolve && txt(x.motivo).length < 10) return { erro: 'Diga o motivo da devolução (pelo menos 10 caracteres): é o que o dev lê.', campo: 'motivo' };
+          if (o && o.doQa && (txt(x.roteiro).length < 10 || !(x.evidencias || []).length)) {
+            return { erro: 'Para seguir, informe o roteiro testado (pelo menos 10 caracteres) e anexe ao menos uma evidência.', campo: txt(x.roteiro).length < 10 ? 'roteiro' : 'evidencias' };
+          }
           return '';
         } });
       if (!v) return;
       var trocaQa = txt(v.qa) !== txt(m.qa);
       if (!v.destino && !trocaQa) return;
-      var corpo = { id: m.id, codigo: m.codigo || '', etapa: v.destino || '', motivo: txt(v.motivo) };
+      var corpo = { id: m.id, codigo: m.codigo || '', etapa: v.destino || '', motivo: txt(v.motivo), roteiro: txt(v.roteiro) };
       if (trocaQa) corpo.qa = txt(v.qa);
+      if ((v.evidencias || []).length) {
+        corpo.evidencias = [];
+        for (var iE = 0; iE < v.evidencias.length; iE++) {
+          try { H.toast('Enviando "' + v.evidencias[iE].name + '"…'); corpo.evidencias.push(await subirAnexo(v.evidencias[iE])); }
+          catch (exE) { H.toast((exE && exE.message) || 'Não foi possível enviar a evidência.', 'erro'); return; }
+        }
+      }
       if (pedeAceite && v.destino === 'validacao' && txt(v.aceite_quem)) {
         corpo.homologacao = { quem: txt(v.aceite_quem), em: H.hoje(), ok: true, obs: txt(v.aceite_obs) };
       }
@@ -1868,6 +1948,15 @@
       } catch (e) {
         H.toast(e.message || 'Não foi possível.', 'erro');
       }
+    },
+
+    /* INICIAR TESTE (AX-2653): marca o inicio da passagem aberta. */
+    iniciarTeste: async function (m) {
+      try {
+        await H.api('qa-mover', { id: m.id, codigo: m.codigo || '', iniciar: true });
+        H.toast(cod(m) + ': teste iniciado.');
+        try { await H.recarregar(); } catch (_) { AX.desenhar(true); }
+      } catch (e) { H.toast(e.message || 'Não foi possível.', 'erro'); }
     },
 
     /* A ESTRELA (`destaqueAlterna`): um clique grava, sem caixa. */

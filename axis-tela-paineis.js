@@ -942,7 +942,39 @@
       { id: 'tema', rotulo: 'Por tema', href: '#paineis/tema' },
       // A sprint atual no formato da TV, com as escolhas de cada pessoa (axis-tela-tv.js, 10/12/2026).
       { id: 'sprint', rotulo: 'Sprint', href: '#paineis/sprint' }
-    ];
+    ].concat(H.esteiraQa && H.esteiraQa() ? [{ id: 'qa', rotulo: 'Esteira de QA', href: '#paineis/qa' }] : []);
+  }
+
+  // ── Esteira de QA (EP-035, AX-2653) ─────────────────────────────────
+  function horas(h) { return h >= 48 ? (h / 24).toFixed(1).replace('.', ',') + ' d' : h.toFixed(1).replace('.', ',') + ' h'; }
+  function painelQa(ctx) {
+    var AC = raiz.AXIS_ACOES;
+    if (!(H.esteiraQa && H.esteiraQa()) || !AC || !AC.painelQa) return cabecalho('Esteira de QA', 'A esteira de QA ainda não está ligada.', '');
+    var P = AC.painelQa((ctx.D || {}).melhorias || []);
+    var h = cabecalho('Esteira de QA', 'Tempo de cada teste e o que ele devolveu ao dev, das passagens registradas pelo QA. Horas corridas.', '');
+    h += '<div class="gx-g gx-k6">' +
+      k('Passagens concluídas', H.num(P.fechadas), 'saídas do QA registradas') +
+      k('Taxa de devolução', P.fechadas ? Math.round(P.taxaDevolucao * 100) + '%' : '—', H.num(P.devolvidas) + ' voltaram ao dev') +
+      k('Na fila agora', H.num(P.cards.filter(function (c) { return c.aberta && !c.iniciado; }).length), 'sem teste iniciado') +
+      k('Testando agora', H.num(P.cards.filter(function (c) { return c.iniciado; }).length), 'teste em curso') +
+      k('Fixes reprovados no release', H.num(P.fixReprovados.length), P.fixReprovados.slice(0, 4).join(', ') || 'nenhum') + '</div>';
+    var et = Object.keys(P.porEtapa);
+    h += '<div class="gx-g gx-3">' +
+      '<section class="pn"><h2 class="h2">Tempo médio por etapa</h2>' + (et.length ? '<table class="tbl"><thead><tr><th>Etapa</th><th class="num">Passagens</th><th class="num">Fila</th><th class="num">Testando</th><th class="num">Total</th></tr></thead><tbody>' +
+        et.map(function (e) { var x = P.porEtapa[e]; return '<tr><td>' + esc((H.ETAPA_POR_ID[e] || {}).rotulo || e) + '</td><td class="num mono">' + x.n + '</td><td class="num mono">' + horas(x.mFila) + '</td><td class="num mono">' + horas(x.mTestando) + '</td><td class="num mono">' + horas(x.mTotal) + '</td></tr>'; }).join('') +
+        '</tbody></table>' : H.vazio('clock', 'Nenhuma passagem concluída ainda')) + '</section>' +
+      '<section class="pn"><h2 class="h2">Por QA</h2>' + (Object.keys(P.porQa).length ? '<table class="tbl"><thead><tr><th>QA</th><th class="num">Aprovados</th><th class="num">Devolvidos</th><th class="num">Devolução</th></tr></thead><tbody>' +
+        Object.keys(P.porQa).sort().map(function (q) { var x = P.porQa[q]; return '<tr><td>' + esc(q) + '</td><td class="num mono">' + x.aprovados + '</td><td class="num mono">' + x.devolvidos + '</td><td class="num mono">' + Math.round(x.devolvidos / x.n * 100) + '%</td></tr>'; }).join('') +
+        '</tbody></table>' : H.vazio('users', 'Ninguém testou ainda')) + '</section>' +
+      '<section class="pn"><h2 class="h2">Por sprint</h2>' + (Object.keys(P.porSprint).length ? '<table class="tbl"><thead><tr><th>Sprint</th><th class="num">Passagens</th><th class="num">Devolvidas</th></tr></thead><tbody>' +
+        Object.keys(P.porSprint).sort().reverse().map(function (s) { var x = P.porSprint[s]; return '<tr><td>' + esc(s) + '</td><td class="num mono">' + x.n + '</td><td class="num mono">' + x.devolvidos + '</td></tr>'; }).join('') +
+        '</tbody></table>' : H.vazio('chart', 'Sem passagens por sprint')) + '</section></div>';
+    h += '<section class="pn"><h2 class="h2">Cards na esteira</h2>' + (P.cards.length ? '<table class="tbl"><thead><tr><th>Card</th><th>QA</th><th>Etapa</th><th class="num">Fila</th><th class="num">Testando</th><th class="num">Total no QA</th><th class="num">Voltas ao dev</th></tr></thead><tbody>' +
+      P.cards.slice(0, 80).map(function (c) {
+        return '<tr><td><a href="#item/' + encodeURIComponent(c.codigo) + '"><span class="mono">' + esc(c.codigo || '—') + '</span> ' + esc(c.titulo.slice(0, 70)) + '</a></td><td>' + esc(c.qa || '—') + '</td><td>' +
+          esc((H.ETAPA_POR_ID[c.etapa] || {}).rotulo || c.etapa) + '</td><td class="num mono">' + horas(c.fila) + '</td><td class="num mono">' + horas(c.testando) + '</td><td class="num mono">' + horas(c.total) + '</td><td class="num mono">' + c.voltas + '</td></tr>';
+      }).join('') + '</tbody></table>' : H.vazio('inbox', 'Nenhum card passou pelo QA ainda')) + '</section>';
+    return h;
   }
 
   // ── Visao geral ─────────────────────────────────────────────────────
@@ -1487,9 +1519,9 @@
   css();
   raiz.AXIS_APP.tela({
     id: 'paineis', rotulo: 'Painéis', papeis: ['admin', 'consulta'],
-    abas: [{ id: 'visao', rotulo: 'Visão geral' }, { id: 'fluxo', rotulo: 'Fluxo e pessoas' }, { id: 'pontos', rotulo: 'Pontos' }, { id: 'saude', rotulo: 'Saúde' }, { id: 'tema', rotulo: 'Por tema' }, { id: 'sprint', rotulo: 'Sprint' }],
+    abas: [{ id: 'visao', rotulo: 'Visão geral' }, { id: 'fluxo', rotulo: 'Fluxo e pessoas' }, { id: 'pontos', rotulo: 'Pontos' }, { id: 'saude', rotulo: 'Saúde' }, { id: 'tema', rotulo: 'Por tema' }, { id: 'sprint', rotulo: 'Sprint' }, { id: 'qa', rotulo: 'Esteira de QA' }],
     abasDe: abasDe,
-    titulo: function (r) { return 'Painéis · ' + ({ visao: 'Visão geral', fluxo: 'Fluxo e pessoas', pontos: 'Pontos', saude: 'Saúde', tema: 'Por tema', sprint: 'Sprint' }[r.aba] || ''); },
+    titulo: function (r) { return 'Painéis · ' + ({ visao: 'Visão geral', fluxo: 'Fluxo e pessoas', pontos: 'Pontos', saude: 'Saúde', tema: 'Por tema', sprint: 'Sprint', qa: 'Esteira de QA' }[r.aba] || ''); },
     render: function (el, ctx) {
       css();
       var alvo = alvoDe(ctx.param);
@@ -1499,6 +1531,7 @@
       if (ctx.aba === 'saude') return saude(ctx);
       if (ctx.aba === 'tema') return porTema(ctx);
       if (ctx.aba === 'sprint') return raiz.AXIS_TV_PAINEL ? raiz.AXIS_TV_PAINEL.render(ctx) : '';
+      if (ctx.aba === 'qa') return painelQa(ctx);
       return visao(ctx, alvo);
     },
     depois: function (el, ctx) {
