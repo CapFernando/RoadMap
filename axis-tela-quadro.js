@@ -734,6 +734,14 @@
       if (dA != null) c.push(H.chip(H.ico('eye') + ' área · ' + dA + 'd', PRAZO.areaVenceu(m, hoje, feriadosISO()) ? 'wn' : 'in',
         'Esperando a área homologar.'));
     }
+    /* A TAG DA VALIDACAO DA AREA (22/12/2026): validado pelo QA ou pelo produto
+       pode subir para producao; quem subiu sem ela fica so em homologacao. */
+    var HOt = window.HOMOLOGACAO;
+    var vA = HOt && HOt.validacaoArea ? HOt.validacaoArea(m) : null;
+    if (vA) c.push(H.chip(H.ico('check') + ' validado · ' + H.esc(vA.por), 'ok', 'Validado na área por ' + vA.por + (vA.papel ? ' (' + (vA.papel === 'qa' ? 'QA' : 'produto') + ')' : '') + ': pode subir para produção.'));
+    else if (HOt && HOt.semValidacaoDaArea && HOt.semValidacaoDaArea(m) && col !== 'validacao_area') {
+      c.push(H.chip(H.ico('alert') + ' só homologação', 'wn', 'Subiu sem a validação da área (QA ou produto): não vai para produção.'));
+    }
     if (m.em_producao && (col === 'validacao' || col === 'validacao_area' || col === 'release' || col === 'concluido')) c.push(H.chip('no ar', 'ok'));
     /* ONDE O CODIGO ESTA (11/12/2026): o nivel mais adiante que o git comprovou
        (`git_prova`), nas etapas em que ele anda. Dados/BI nao passa pelo git. */

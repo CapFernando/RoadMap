@@ -4889,7 +4889,7 @@ sec('Novembro: o servidor recusa a pausa que nao passou pelo PM/PO');
   /* ── AS DUAS ROTAS ESTAO LIGADAS ──
      Escrever a trava e nao chama-la e o modo mais silencioso de nao ter trava. */
   const devPub = W.slice(W.indexOf("body.action === 'dev-publish'"),
-                         W.indexOf("body.action === 'dev-publish'") + 12000);
+                         W.indexOf("body.action === 'dev-publish'") + 14000);
   ok(/pausandoSemSerAdm\(data, antesDev\)/.test(devPub),
      'dev-publish consulta quem pode pausar');
   ok(/pausandoSemMotivo\(data, antesDev\)/.test(devPub),
@@ -22636,6 +22636,11 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     if (srcW) {
       const doW = new Function('recebido', 'servidor',
         "const HOMOLOG_AREA = 'validacao_area', HOMOLOG_PMPO = 'validacao';\n" +
+        "const VALIDACAO_AREA_DESDE = '2026-12-22';\n" +
+        corpo(W, 'function areaValidada(') + '\n' +
+        corpo(W, 'function regraValidacaoArea(') + '\n' +
+        corpo(W, 'function semValidacaoDaArea(') + '\n' +
+        corpo(W, 'function saiDaAreaValidada(') + '\n' +
         corpo(W, 'function homologRegistro(') + '\n' +
         corpo(W, 'function homologada(') + '\n' +
         corpo(W, 'function homologEhEvolucao(') + '\n' +
@@ -22654,6 +22659,58 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       ok(!divergem.length,
          'modulo e Worker barram as MESMAS transicoes, pelo mesmo motivo',
          divergem.join(' | '));
+    }
+
+    /* ── A VALIDACAO DA AREA PELO QA OU PELO PRODUTO (22/12/2026) ──
+       "Validado" (QA ou produto) envia ao PM/PO e libera producao; quem subiu
+       pelos 5 dias sem validacao fica so em homologacao: sem Release. Daqui
+       para frente: so quem entrou na area a partir da virada. */
+    {
+      const wDesde = (W.match(/const VALIDACAO_AREA_DESDE = '([^']+)'/) || [])[1];
+      ok(wDesde && wDesde === HOM.VALIDACAO_AREA_DESDE, 'validacao da area: a virada e a mesma no Worker e no modulo', wDesde + ' / ' + HOM.VALIDACAO_AREA_DESDE);
+      const naArea = (x) => Object.assign({ tipo: 'evolucao', solicitante: 'Ana', status_planejamento: 'validacao_area', validacao_area_em: '2026-12-22' }, x);
+      const noPO = (x) => Object.assign(naArea(x), { status_planejamento: 'validacao' });
+      const validada = { area_validada: { por: 'Bia QA', papel: 'qa', em: '2026-12-22T15:00:00Z' } };
+      const VCASOS = [
+        ['area ao PM/PO com aceite de hoje e sem Validado', naArea({ homologacao: { quem: 'Ana', ok: true, em: '2026-12-22T10:00:00Z' } }), 'validacao', 'homologacao'],
+        ['area ao PM/PO com Validado', naArea(Object.assign({ homologacao: { quem: 'Bia QA', ok: true, em: '2026-12-22T15:00:00Z' } }, validada)), 'validacao', null],
+        ['area ao PM/PO com aceite de antes da virada', naArea({ validacao_area_em: '2026-12-15', homologacao: { quem: 'Ana', ok: true, em: '2026-12-16' } }), 'validacao', null],
+        ['PM/PO a Release sem validacao (subiu pelos 5 dias)', noPO({ homologacao: { quem: 'Ana', ok: true, tacito: true, em: '2026-12-30' } }), 'release', 'validacao_area'],
+        ['PM/PO a Release validado', noPO(Object.assign({ homologacao: { quem: 'Bia QA', ok: true, em: '2026-12-22' } }, validada)), 'release', null],
+        ['PM/PO a Release de quem entrou na area antes da virada', noPO({ validacao_area_em: '2026-12-15', homologacao: { quem: 'Ana', ok: true, tacito: true } }), 'release', null],
+      ];
+      VCASOS.forEach(([nome, m, destino, campo]) => {
+        const r = HOM.barra(m, destino);
+        ok((r ? r.campo : null) === campo, 'validacao da area (modulo): ' + nome, r ? r.campo + ' ' + r.motivo : '(passou)');
+      });
+      const doWv = new Function('recebido', 'servidor',
+        "const HOMOLOG_AREA = 'validacao_area', HOMOLOG_PMPO = 'validacao';\n" +
+        "const VALIDACAO_AREA_DESDE = '" + wDesde + "';\n" +
+        ['function areaValidada(', 'function regraValidacaoArea(', 'function semValidacaoDaArea(', 'function saiDaAreaValidada(',
+         'function homologRegistro(', 'function homologada(', 'function homologEhEvolucao(', 'function entrandoSemHomologacao(']
+          .map(f => corpo(W, f)).join('\n') + '\nreturn entrandoSemHomologacao(recebido, servidor);');
+      const divV = [];
+      VCASOS.forEach(([nome, m, destino, campo]) => {
+        const r = doWv({ melhorias: [Object.assign({}, m, { id: 'v1', status_planejamento: destino })] }, { melhorias: [Object.assign({}, m, { id: 'v1' })] });
+        const wc = r.length ? r[0].campo : null;
+        if (wc !== campo) divV.push(nome + ' (worker:' + wc + ')');
+      });
+      ok(!divV.length, 'validacao da area: o Worker barra as mesmas transicoes que o modulo', divV.join(' | '));
+      ok(HOM.semValidacaoDaArea(noPO({})) && !HOM.semValidacaoDaArea(noPO(validada)) && !HOM.semValidacaoDaArea(noPO({ validacao_area_em: '2026-12-15' })),
+         'validacao da area: "so homologacao" e quem entrou a partir da virada e nao foi validado');
+      ok(HOM.podeValidarArea({ qa: true }, false) && HOM.podeValidarArea({ area_produto: true }, false) &&
+         !HOM.podeValidarArea({ qa: true }, true) && !HOM.podeValidarArea({ papel: 'admin' }, false),
+         'validacao da area: so QA ou produto valida, e nunca o dev do card');
+      const presV = new Function(corpo(W, 'function preservaValidacaoArea(') + '\nreturn preservaValidacaoArea;')();
+      const forjaV = { melhorias: [Object.assign({ id: 'f1' }, validada), { id: 'f2' }] };
+      presV(forjaV, { melhorias: [{ id: 'f1' }, Object.assign({ id: 'f2' }, validada)] });
+      ok(!forjaV.melhorias[0].area_validada && forjaV.melhorias[1].area_validada && forjaV.melhorias[1].area_validada.por === 'Bia QA',
+         'validacao da area: a publicacao nao forja nem apaga a validacao');
+      const rotaV = W.slice(W.indexOf("body.action === 'validar-area'"), W.indexOf("body.action === 'validar-area'") + 6000);
+      ok(/!uV\.qa && !uV\.area_produto/.test(rotaV) && /ehDevDoCard\(identV, alvoV\)/.test(rotaV) && /validadoArea: alvoV\.id/.test(rotaV),
+         'validacao da area: a rota confere QA ou produto, recusa o dev do card e passa pelas travas da esteira');
+      ok(/preservaValidacaoArea\(data, antesPub\);[^\n]*\n\s*const semHomologPub/.test(WC) && /preservaValidacaoArea\(\{ melhorias: _todasDev \}, antesDev\)/.test(WC),
+         'validacao da area: as duas publicacoes preservam a validacao antes das travas');
     }
 
     /* ── AS TRES PORTAS DO SERVIDOR ──
@@ -23484,6 +23541,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     if (promove && feriadosFn && diasUteisFn && mDias) {
       const WAREA = new Function([
         feriadosFn, diasUteisFn, promove, corpo(W, 'function faltaHoras(m) {'),
+        // A validacao da area (22/12/2026): `promoveAreaVencida` e `travaGitExigencias` a consultam.
+        W.match(/const VALIDACAO_AREA_DESDE = '[^']+';/)[0], corpo(W, 'function areaValidada('), corpo(W, 'function regraValidacaoArea('), corpo(W, 'function semValidacaoDaArea('),
         // O vinculo do Worker (`vinAbertos`): dependencia aberta segura o card na area.
         W.slice(W.indexOf('const VIN_DEPENDENCIA'), W.indexOf('const vinPai')),
         'const DIAS_UTEIS_NA_AREA = ' + mDias[1] + ';',
@@ -29094,7 +29153,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       const appDe = (minha) => new Function('H', 'window', 'var SPIKE = { lista: null }, AX = { APP: {} };\n' + corAviso + '\n' + fnsApp.join('\n') + '\nreturn { avisosEntrega, entregaSec };')(
         { esc: escApp, ico: () => '', hoje: () => HOJE, colunaDe: gravada, minha: () => !!minha },
         { HOMOLOGACAO: HOM, AXIS_ACOES: { botao: (a) => '<button data-axa-acao="' + a + '"></button>',
-                                          disponiveis: (m) => (HOM.registro(m) ? [] : [{ acao: 'homologar' }]) } });
+                                          disponiveis: (m) => (HOM.saiDaAreaValidada(m) ? [] : [{ acao: 'validarArea' }]) } });
       const APPE = appDe(false);
       const AM = [
         { id: 'e1', codigo: 'AX-1', titulo: 'Saldo', status_planejamento: 'validacao', dev: 'Ana', implementacao: 'Calculo do saldo com estorno.\nCaso do print coberto.',
@@ -29140,8 +29199,9 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       ok(/<button data-axa-acao="devolver">/.test(s1) && /<button data-axa-acao="validar">/.test(s1) &&
          /valAprovar\(\)/.test(entregaAdm(AM[0], {})) && /valRejeitar\(\)/.test(entregaAdm(AM[0], {})) &&
          !/data-axa-acao/.test(APPE.entregaSec(AM[0], { papel: 'dev' })) && !/valAprovar/.test(entregaAdm(AM[0], { leitura: true })) &&
-         /data-axa-acao="homologar"/.test(APPE.entregaSec(AM[7], { papel: 'admin' })) && !/data-axa-acao="homologar"/.test(APPE.entregaSec(AM[8], { papel: 'admin' })),
-         'A7: Devolver e Aprovar ficam junto do texto para o PM/PO (como no admin), e nao para quem so le; na area, Registrar homologacao enquanto nao ha registro');
+         /data-axa-acao="validarArea"/.test(APPE.entregaSec(AM[7], { papel: 'admin' })) && /data-va-texto/.test(APPE.entregaSec(AM[7], { papel: 'admin' })) &&
+         !/data-axa-acao="validarArea"/.test(APPE.entregaSec(AM[8], { papel: 'admin' })),
+         'A7: Devolver e Aprovar ficam junto do texto para o PM/PO (como no admin), e nao para quem so le; na area, o espaco Validado (texto e evidencias) enquanto o card nao pode sair (22/12/2026)');
       const fora = ['backlog', 'planning', 'planejado', 'em_andamento', 'negada'].filter((e) => APPE.entregaSec({ id: 'f', status_planejamento: e, implementacao: 'x' }, { papel: 'admin' }));
       ok(!fora.length && /ainda não foi entregue/.test(entregaAdm({ status_planejamento: 'em_andamento' }, {})) &&
          /var h = \(noTopo \? ent : ''\)/.test(ITM) && /if \(!noTopo\) h \+= ent;/.test(ITM),
@@ -31982,6 +32042,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       corpo(W, 'function promoveAreaVencida(data, hoje) {'), corpo(W, 'function faltaHoras(m) {'),
       W.slice(W.indexOf('const VIN_DEPENDENCIA'), W.indexOf('const vinPai')),
       'const DIAS_UTEIS_NA_AREA = ' + (mDias ? mDias[1] : 5) + ';',
+      // A validacao da area (22/12/2026): `promoveAreaVencida` e `travaGitExigencias` a consultam.
+      W.match(/const VALIDACAO_AREA_DESDE = '[^']+';/)[0], corpo(W, 'function areaValidada('), corpo(W, 'function regraValidacaoArea('), corpo(W, 'function semValidacaoDaArea('),
       'function hojeBR(){ return "2026-12-14"; }',
       W.slice(ini, fim),
       'return { codigoNoTexto, travaGitExigencias, travaGit, recusaTravaGit, preservaCamposGit, conferirGitDasVencidas, promoveAreaVencida, TRAVA_GIT_ORG, codigosDoPr, aplicaSincGit, prsRecentes };',

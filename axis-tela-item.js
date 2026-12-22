@@ -856,8 +856,12 @@
     var exigeArea = !window.HOMOLOGACAO || HOMOLOGACAO.ehEvolucao(m);
     h += sec('ENTREGA',
       dod(!!m.entregue_em, m.entregue_em ? 'Entregue pelo dev em ' + H.esc(H.dma(m.entregue_em)) : 'Entregue pelo dev') +
-      dod(!!hom, hom ? (hom.tacito ? 'Aceite tácito (' + DIAS_AREA() + ' dias sem resposta da área)' : 'Aceite de ' + H.esc(hom.quem)) + (hom.em ? ' em ' + H.esc(H.dma(hom.em)) : '') +
-        (hom.por && !hom.tacito ? ' · registrado por ' + H.esc(hom.por) : '') : 'Aceite do solicitante' + (exigeArea ? '' : ' (sustentação: registro de quem validou)')) +
+      (window.HOMOLOGACAO && window.HOMOLOGACAO.validacaoArea && window.HOMOLOGACAO.validacaoArea(m)
+        ? dod(true, 'Validado na área por ' + H.esc(window.HOMOLOGACAO.validacaoArea(m).por) + ' em ' + H.esc(H.dma(window.HOMOLOGACAO.validacaoArea(m).em)))
+        : window.HOMOLOGACAO && window.HOMOLOGACAO.semValidacaoDaArea && window.HOMOLOGACAO.semValidacaoDaArea(m)
+        ? dod(false, 'Sem validação da área: só homologação, sem produção')
+        : dod(!!hom, hom ? (hom.tacito ? 'Aceite tácito (' + DIAS_AREA() + ' dias sem resposta da área)' : 'Aceite de ' + H.esc(hom.quem)) + (hom.em ? ' em ' + H.esc(H.dma(hom.em)) : '') +
+        (hom.por && !hom.tacito ? ' · registrado por ' + H.esc(hom.por) : '') : 'Aceite do solicitante' + (exigeArea ? '' : ' (sustentação: registro de quem validou)'))) +
       dod(!!m.validado_por || col === 'concluido' || col === 'release', m.validado_por ? 'Validado por ' + H.esc(m.validado_por) + (m.validado_em ? ' em ' + H.esc(H.dma(m.validado_em)) : '') : 'Validado pelo PM/PO') +
       dod(!!(m.em_producao || (m.git_prova && m.git_prova.main_em)) || col === 'concluido', m.em_producao ? 'Em produção' + (m.producao_por ? ' (' + H.esc(m.producao_por) + ')' : '') :
         m.git_prova && m.git_prova.main_em ? 'Código na main em ' + H.esc(H.dma(m.git_prova.main_em)) : 'Release: código na main') +
@@ -1015,6 +1019,15 @@
     var esc = H.esc, out = [];
     if (col === 'validacao_area') {
       if (!HO) return out;
+      /* VALIDACAO PELO QA OU PRODUTO (22/12/2026): o aviso diz quem valida e o
+         que acontece aos 5 dias uteis — sobe ao PM/PO sem producao. */
+      if (HO.saiDaAreaValidada && !HO.saiDaAreaValidada(m)) {
+        var dV = HO.diasNaArea(m, hoje);
+        out.push({ tipo: 'espera', html: '<b>Aguardando a validação do QA ou do produto</b>' + (dV != null ? ' (' + dV + ' dia(s) na área)' : '') +
+          '. Validado, segue ao PM/PO e pode subir para produção. Sem validação em ' + HO.DIAS_ATE_COBRAR +
+          ' dias úteis, vai ao PM/PO <b>só como homologação</b>, sem produção.' });
+        return out;
+      }
       var reg = HO.registro(m);
       if (reg) {
         out.push({ tipo: 'aprovada', html: '<b>' + (reg.tacito ? 'Aceite tácito' : 'Aceite de ' + esc(reg.quem)) + '</b>' + (reg.em ? ' em ' + esc(quandoEnt(reg.em)) : '') +
@@ -1027,6 +1040,14 @@
         ? { tipo: 'espera', html: '<b>Parada há ' + dias + ' dias na área.</b> Passou dos ' + HO.DIAS_ATE_COBRAR + ' dias combinados — o solicitante aceitou?' }
         : { tipo: 'espera', html: '<b>Em homologação</b>' + (dias != null ? ' há ' + dias + ' dia(s)' : '') + '. Quando o solicitante aceitar (conferindo em hml), registre o aceite aqui.' });
       return out;
+    }
+    var vReg = HO && HO.validacaoArea ? HO.validacaoArea(m) : null;
+    if (vReg) {
+      out.push({ tipo: 'aprovada', html: '<b>Validado na área por ' + esc(vReg.por) + '</b>' + (vReg.papel ? ' (' + (vReg.papel === 'qa' ? 'QA' : 'produto') + ')' : '') +
+        (vReg.em ? ' em ' + esc(quandoEnt(vReg.em)) : '') + '. Pode subir para produção.' + (vReg.texto ? '<br>' + esc(vReg.texto) : '') });
+    } else if (HO && HO.semValidacaoDaArea && HO.semValidacaoDaArea(m)) {
+      out.push({ tipo: 'rejeitada', html: '<b>Sem validação da área.</b> Subiu ao PM/PO pelos ' + HO.DIAS_ATE_COBRAR +
+        ' dias úteis: fica só em homologação e <b>não vai para produção</b>' + (col === 'validacao' ? '. O PM/PO conclui sem produção.' : '.') });
     }
     if (col === 'release') {
       out.push({ tipo: 'aprovada', html: '<b>Aprovada pelo PM/PO</b>' + (m.validado_por ? ' (' + esc(m.validado_por) + ')' : '') +
@@ -1203,11 +1224,22 @@
         '<div class="it-ent-t' + (t ? '' : ' vz') + '">' + H.esc(t || vazio) + '</div></div>';
     };
     var bt = '';
+    var vaBloco = '';
     if (AC && admin && col === 'validacao') {
+      var semVal = !!(window.HOMOLOGACAO && window.HOMOLOGACAO.semValidacaoDaArea && window.HOMOLOGACAO.semValidacaoDaArea(m));
       bt = AC.botao('devolver', m, 'Devolver ao dev', 'btn perigo', { ico: 'undo', titulo: 'Volta para o dev, com o motivo que ele vai ler' }) +
-           AC.botao('validar', m, 'Aprovar entrega', 'btnp ok', { ico: 'check', titulo: 'Conclui a demanda com o seu nome como quem validou' });
-    } else if (AC && col === 'validacao_area' && AC.disponiveis(m).some(function (d) { return d.acao === 'homologar'; })) {
-      bt = AC.botao('homologar', m, 'Registrar aceite do solicitante', 'btnp', { ico: 'check', titulo: 'Registra quem aceitou a entrega; enviar ao PM/PO é o passo seguinte' });
+           (semVal ? AC.botao('validar', m, 'Concluir sem produção', 'btnp', { ico: 'check', titulo: 'Sem validação da área: conclui só como homologação, sem Release' })
+                   : AC.botao('validar', m, 'Aprovar entrega', 'btnp ok', { ico: 'check', titulo: 'Aprova com o seu nome: o que já está em produção conclui; o resto vai para a Release' }));
+    } else if (AC && col === 'validacao_area' && AC.disponiveis(m).some(function (d) { return d.acao === 'validarArea'; })) {
+      /* O ESPACO DA VALIDACAO (22/12/2026): texto e evidencias opcionais, e o
+         botao Validado (QA ou produto), que ja envia ao PM/PO. */
+      vaBloco = '<div class="it-va" data-va-bloco style="display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--bd);border-radius:12px">' +
+        '<span class="it-ent-l">VALIDAÇÃO DA ÁREA</span>' +
+        '<label class="note" for="it-va-texto">Observação (opcional)</label>' +
+        '<textarea class="in" id="it-va-texto" data-va-texto rows="3" maxlength="1000" placeholder="Ex.: conferido em homologação com a área em 22/12"></textarea>' +
+        '<label class="note" for="it-va-arq">Evidências (opcional): print, vídeo, PDF ou log</label>' +
+        '<input type="file" id="it-va-arq" data-va-arq multiple accept=".png,.jpg,.jpeg,.gif,.webp,.pdf,.mp4,.webm,.log,.txt">' +
+        '<div class="it-ent-ac">' + AC.botao('validarArea', m, 'Validado', 'btnp ok', { ico: 'check', titulo: 'Marca a entrega como validada, com o seu nome, e já envia ao PM/PO' }) + '</div></div>';
     }
     return '<section class="it-sec it-ent' + (col === 'validacao' ? ' x-wn' : '') + '" id="it-entrega" aria-labelledby="it-ent-t">' +
       '<h2 class="it-h2" id="it-ent-t">' + (col === 'validacao_area' ? 'ENTREGA · NA ÁREA' : 'ENTREGA DO DEV') + '</h2>' + av +
@@ -1218,7 +1250,7 @@
       bloco('RESUMO DA ENTREGA', res, 'O dev não escreveu resumo.') +
       (col === 'validacao_area' ? '' : '<div style="display:flex;flex-direction:column;gap:8px"><span class="it-ent-l">DADOS DA ENTREGA</span><div class="it-ent-dados">' +
         dadosEntrega(m).map(function (d) { return '<span>' + (d.length > 1 ? H.esc(d[0]) + ': <b>' + H.esc(d[1]) + '</b>' : '<b>' + H.esc(d[0]) + '</b>') + '</span>'; }).join('') + '</div></div>') +
-      (bt ? '<div class="it-ent-ac">' + bt + '</div>' : '') + '</section>';
+      vaBloco + (bt ? '<div class="it-ent-ac">' + bt + '</div>' : '') + '</section>';
   }
 
   // ── Discovery do painel publico (`renderMDiscovery`, admin.html) ────
