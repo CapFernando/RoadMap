@@ -269,16 +269,27 @@
     return out;
   }
 
-  /* O CHECKLIST DO RELEASE (AX-2654), espelho do `checklistReleaseFalta` do Worker. */
-  var CK_RELEASE = ['versao', 'repositorios', 'pr_release', 'commit_homolog', 'commit_main', 'deploy_em', 'migrations', 'variaveis', 'smoke'];
-  var CK_ROTULO = { versao: 'a versão ou tag', repositorios: 'os repositórios', pr_release: 'o PR de release', commit_homolog: 'o commit em homolog',
-                    commit_main: 'o commit em main', deploy_em: 'a data e hora do deploy', migrations: 'as migrations', variaveis: 'as variáveis', smoke: 'o smoke test' };
-  function checklistFaltaTela(x) {
-    var k = CK_RELEASE.find(function (c) { return !txt(x['ck_' + c]); });
-    if (k) return CK_ROTULO[k];
-    if (txt(x.ck_variaveis) !== 'iguais') return 'variáveis iguais entre homolog e produção';
-    if (txt(x.ck_smoke).length < 10) return 'descrever o smoke test';
-    return '';
+  /* O ESPACO DO QA (22/12/2026): "um quadro dividido contendo todas as acoes
+     necessarias do QA" — Analise QA (Aprovado avanca, Negado volta ao dev),
+     Validacao da area (Validado, com texto e anexo) e Validacao da release
+     (obs opcional). Diz o que ESTA pessoa faz AGORA neste card; a area segue
+     a regra do Validado (`HOMOLOGACAO.podeValidarArea`). Fora da esteira, null. */
+  function qaProximo(m) {
+    var p = (QA_MATRIZ[caminhoQa(m)] || {})[etapa(m)] || {};
+    return Object.keys(p).filter(function (k) { return p[k] === 'qa'; })[0] || '';
+  }
+  function espacoQa(m, c) {
+    c = c || {};
+    if (!qaLigada(c) || !m || ehEpico(m)) return null;
+    var e = etapa(m);
+    if (!esteiraVale(m, c) && ETAPAS_SO_COM_QA.indexOf(e) < 0) return null;
+    var qa = papeisQaTela(m, c).indexOf('qa') >= 0;
+    var cam = caminhoQa(m);
+    return { etapa: e, caminho: cam, proximo: qaProximo(m),
+             analise: qa && e === 'analise_qa', release: qa && e === 'teste_release',
+             // O fix no Teste de Release nao volta ao dev: reprova (AX-2654).
+             reprova: qa && e === 'teste_release' && cam === 'fix',
+             devolve: qa && e === 'teste_release' && cam !== 'fix' };
   }
 
   function etapa(m) { return txt((m || {}).status_planejamento); }
@@ -659,8 +670,13 @@
   }
 
   /** NEGAR, com o motivo (o campo `motivo_negacao` do formulario do admin). */
+  /* NEGAR E DO TIME DE PRODUTO (22/12/2026): "ajuste o botao Negar acima do
+     card - para uso apenas para o time de Produto". A marca Area de produto da
+     conta; sem conta na tela (`c.eu` vazio, as telas antigas) vale o papel. */
+  function podeNegar(c) { return !(c && c.eu) || !!c.eu.area_produto; }
   function negar(m, a, c) {
     if (ehDev(c)) return falha('Negar é do PM/PO ou do analista de requisitos.');
+    if (!podeNegar(c)) return falha('Negar é do time de produto (marca Área de produto na conta).');
     if (etapa(m) === 'negada') return falha('A demanda já está negada.');
     var motivo = txt((a || {}).motivo);
     if (!motivo) return falha('Informe o motivo da negativa.', 'motivo');
@@ -841,7 +857,7 @@
     if (papel === 'admin' || papel === 'analista') {
       // A Analise QA so e destino com a esteira de QA ligada no servidor (EP-035).
       var qaLigada = !!((c || {}).eu && c.eu.esteira_qa);
-      return ETAPAS_VALIDAS.filter(function (e) { return e !== atual && (ETAPAS_SO_COM_QA.indexOf(e) < 0 || qaLigada); })
+      return ETAPAS_VALIDAS.filter(function (e) { return e !== atual && (ETAPAS_SO_COM_QA.indexOf(e) < 0 || qaLigada) && (e !== 'negada' || podeNegar(c)); })
         .map(function (e) { return { v: e, r: rotulo(e), via: e === 'negada' ? 'negar' : 'mover' }; });
     }
     if (!ehDev(c) || !m || ehEpico(m)) return [];
@@ -1678,7 +1694,7 @@
     STATUS_ADMIN: STATUS_ADMIN, STATUS_DEV: STATUS_DEV, ETAPAS_DO_DEV: ETAPAS_DO_DEV, rotulo: rotulo,
     etapasDoSeletor: etapasDoSeletor, horasDaEntrega: horasDaEntrega, sprintOpcoes: sprintOpcoes,
     // Esteira de QA (EP-035): os tempos de cada card, para o item e o painel de QA.
-    temposQa: temposQa, passagemAbertaQa: passagemAbertaQa, caminhoQa: caminhoQa, painelQa: painelQa, releasesDe: releasesDe, qaDecideJustificativa: qaDecideJustificativa
+    temposQa: temposQa, passagemAbertaQa: passagemAbertaQa, espacoQa: espacoQa, podeNegar: podeNegar, caminhoQa: caminhoQa, painelQa: painelQa, releasesDe: releasesDe, qaDecideJustificativa: qaDecideJustificativa
   };
   Object.assign(REGRAS, REGRAS_DO_DEV);
   Object.assign(api, { SUB: SUB, donoDoCard: donoDoCard, mostraNoPainel: mostraNoPainel, doMeuTime: doMeuTime, timeDeOutro: timeDeOutro,
@@ -1848,7 +1864,9 @@
   function avisaRevertidos(r) {
     var rs = (r && r.resp) || {};
     var partes = [];
-    if ((rs.etapas_revertidas || []).length) partes.push('a etapa voltou (' + rs.etapas_revertidas.join(', ') + ')');
+    /* A etapa que volta quase sempre e tela desatualizada (aba aberta antes da
+       ultima publicacao, AX-2682): o aviso diz como sair dela. */
+    if ((rs.etapas_revertidas || []).length) partes.push('a etapa voltou (' + rs.etapas_revertidas.join(', ') + ') — recarregue a tela (Ctrl+F5) e entregue de novo');
     if ((rs.datas_revertidas || []).length) partes.push('a data voltou ao valor do PM/PO (' + rs.datas_revertidas.join(', ') + ')');
     if ((rs.sprints_revertidas || []).length) partes.push('a sprint é do PM/PO (' + rs.sprints_revertidas.join(', ') + ')');
     if ((rs.tipos_revertidos || []).length) partes.push('a classificação ficou a de antes (' + rs.tipos_revertidos.join(', ') + ')');
@@ -1944,11 +1962,11 @@
       else if (aberta) poe('pausar', 'Pausar', 'pause');
       if (aberta && col !== 'validacao' && col !== 'validacao_area') poe('replanejar', 'Replanejar prazo', 'calendar');
       poe('moverPara', 'Mover para…', 'board');
-      if (col !== 'negada') poe('negar', 'Negar', 'ban', 'btn perigo');
+      if (col !== 'negada' && podeNegar(contexto())) poe('negar', 'Negar', 'ban', 'btn perigo');
     } else if (papel === 'analista') {
       poe('editar', 'Editar', 'edit');
       poe('moverPara', 'Mover para…', 'board');
-      if (col !== 'negada') poe('negar', 'Negar', 'ban', 'btn perigo');
+      if (col !== 'negada' && podeNegar(contexto())) poe('negar', 'Negar', 'ban', 'btn perigo');
     } else if (papel === 'dev' && minha(m)) {
       if (col !== 'concluido') poe('editar', 'Editar', 'edit');
       // Com o PM/PO, o dev ainda corrige o proprio texto (`btn-save-entrega`, dev.html).
@@ -2003,6 +2021,43 @@
     };
   }
 
+  /** O passo do espaco do QA: `aprovar` (Aprovado / Validado), `negar` (volta
+   *  ao dev, com o motivo) ou `reprovar` (fix no Teste de Release). */
+  async function passoDoEspacoQa(m, el, tipo) {
+    var e = espacoQa(m, contexto());
+    if (!e || !(e.analise || e.release)) { H.toast('Pela esteira de QA, este card não anda por você agora.', 'erro'); return; }
+    var bloco = el && el.closest ? el.closest('[data-qa-bloco]') : null;
+    var ta = bloco && bloco.querySelector('[data-qa-texto]'), fi = bloco && bloco.querySelector('[data-qa-arq]');
+    var texto = txt(ta && ta.value);
+    var arquivos = fi && fi.files ? Array.prototype.slice.call(fi.files) : [];
+    var foco = function (msg) { H.toast(msg, 'erro'); if (ta && ta.focus) ta.focus(); };
+    if (tipo === 'aprovar' && e.analise && texto.length < 10) return foco('Para aprovar, escreva a análise do QA: o que foi testado (pelo menos 10 caracteres). O anexo é opcional.');
+    if (tipo === 'negar' && texto.length < 10) return foco('Para negar, escreva o motivo (pelo menos 10 caracteres): é o que o dev lê.');
+    if (tipo === 'reprovar' && (texto.length < 10 || !arquivos.length)) return foco('Para reprovar no release, escreva o motivo (pelo menos 10 caracteres) e anexe ao menos uma evidência.');
+    if (tipo === 'aprovar' && !e.proximo) { H.toast('Não há passo do QA a partir desta etapa.', 'erro'); return; }
+    if (tipo === 'negar' && !(e.analise || e.devolve)) { H.toast('Daqui o card não volta ao dev.', 'erro'); return; }
+    if (tipo === 'reprovar' && !e.reprova) { H.toast('Reprovar no release é do fix (Sustentação).', 'erro'); return; }
+    var corpo = { id: m.id, codigo: m.codigo || '' };
+    if (tipo === 'aprovar') { corpo.etapa = e.proximo; corpo.roteiro = texto; corpo.motivo = ''; }
+    else if (tipo === 'negar') { corpo.etapa = 'em_andamento'; corpo.motivo = texto; corpo.roteiro = ''; }
+    else { corpo.etapa = ''; corpo.reprovar = true; corpo.motivo = texto; corpo.roteiro = ''; }
+    if (arquivos.length) {
+      corpo.evidencias = [];
+      for (var i = 0; i < arquivos.length; i++) {
+        try { H.toast('Enviando "' + arquivos[i].name + '"…'); corpo.evidencias.push(await subirAnexo(arquivos[i])); }
+        catch (exA) { H.toast((exA && exA.message) || 'Não foi possível enviar o anexo.', 'erro'); return; }
+      }
+    }
+    try {
+      var rq = await H.api('qa-mover', corpo);
+      if (rq && rq.release) H.toast('Release ' + (rq.release.versao || rq.release.id) + ': relatório com ' + rq.release.cards + ' card(s); GitHub ' + rq.release.git + '.',
+                                    /^publicado/.test(rq.release.git) ? '' : 'erro');
+      H.toast(cod(m) + ': ' + (tipo === 'reprovar' ? 'reprovado no release; aberta a Sustentação ' + ((rq && rq.sustentacao && rq.sustentacao.codigo) || '') + '.'
+        : tipo === 'negar' ? 'negado — voltou ao dev (Em andamento).' : 'aprovado — agora em ' + rotEtapa(e.proximo) + '.'));
+      try { await H.recarregar(); } catch (_) { AX.desenhar(true); }
+    } catch (ex) { H.toast(ex.message || 'Não foi possível gravar.', 'erro'); }
+  }
+
   var GESTOS = {
     editar: function (m) { if (raiz.AXIS_FORM) raiz.AXIS_FORM.abrir(m); },
 
@@ -2048,36 +2103,24 @@
                     // QUEM TESTA (AX-2652): o PM/PO ou o QA passa o teste a outro QA ativo.
                     { nome: 'qa', rotulo: 'QA que testa (nome nas demandas)', valor: txt(m.qa) },
                     // O PASSO DO QA LEVA ROTEIRO E EVIDENCIA (AX-2653); o servidor recusa sem eles.
-                    { nome: 'roteiro', rotulo: 'Roteiro testado (obrigatório para seguir)', tipo: 'area', valor: '' },
-                    { nome: 'evidencias', rotulo: 'Evidências: print, vídeo ou log (ao menos uma para seguir)', tipo: 'arquivos',
+                    { nome: 'roteiro', rotulo: noRelease ? 'Observação (opcional)' : 'Análise do QA: o que foi testado (obrigatória para seguir)', tipo: 'area', valor: '' },
+                    { nome: 'evidencias', rotulo: 'Evidências (opcional): print, vídeo ou log', tipo: 'arquivos',
                       aceita: '.png,.jpg,.jpeg,.gif,.webp,.pdf,.mp4,.webm,.log,.txt' }];
-      if (noRelease) {
-        campos.push({ nome: 'ck_versao', rotulo: 'Checklist · versão ou tag do pacote', valor: '', max: 120 });
-        campos.push({ nome: 'ck_repositorios', rotulo: 'Checklist · repositórios', valor: '', max: 300 });
-        campos.push({ nome: 'ck_pr_release', rotulo: 'Checklist · PR de release (link ou número)', valor: '', max: 300 });
-        campos.push({ nome: 'ck_commit_homolog', rotulo: 'Checklist · commit em homolog', valor: '', max: 120 });
-        campos.push({ nome: 'ck_commit_main', rotulo: 'Checklist · commit em main', valor: '', max: 120 });
-        campos.push({ nome: 'ck_deploy_em', rotulo: 'Checklist · data e hora do deploy em produção', valor: '', max: 40, dica: 'Ex.: 21/12/2026 18:30' });
-        campos.push({ nome: 'ck_migrations', rotulo: 'Checklist · migrations', tipo: 'lista', valor: '',
-                      opcoes: [{ v: '', r: '—' }, { v: 'aplicadas', r: 'Aplicadas em produção' }, { v: 'nao_ha', r: 'Não há migrations' }] });
-        campos.push({ nome: 'ck_variaveis', rotulo: 'Checklist · variáveis de ambiente e chaves', tipo: 'lista', valor: '',
-                      opcoes: [{ v: '', r: '—' }, { v: 'iguais', r: 'Iguais entre homolog e produção' }, { v: 'diferentes', r: 'Diferentes (não aprova)' }] });
-        campos.push({ nome: 'ck_smoke', rotulo: 'Checklist · smoke test em produção (o que foi conferido)', tipo: 'area', valor: '' });
-      }
       var v = await caixa({ titulo: 'Esteira de QA · ' + cod(m), texto: 'Hoje em ' + rotEtapa(etapa(m)) + '. O servidor confere o caminho do tipo do card antes de gravar.',
         campos: campos, ok: 'Gravar',
         valida: function (x) {
           var o = ops.find(function (p) { return p.v === x.destino; });
+          /* SEM DESTINO A ANALISE NAO GRAVA (22/12/2026, "ao salvar analise de QA
+             nao esta salvando"): a caixa fechava calada com o texto escrito. */
+          if (!x.destino && txt(x.qa) === txt(m.qa) && (txt(x.roteiro) || txt(x.motivo) || (x.evidencias || []).length)) {
+            return { erro: 'Escolha para onde levar o card: a análise só grava junto com o passo (Aprovado ou devolver ao dev).', campo: 'destino' };
+          }
           if (x.destino === '__reprovar' && (txt(x.motivo).length < 10 || !(x.evidencias || []).length)) {
             return { erro: 'Para reprovar, diga o motivo (pelo menos 10 caracteres) e anexe ao menos uma evidência.', campo: txt(x.motivo).length < 10 ? 'motivo' : 'evidencias' };
           }
-          if (noRelease && x.destino === 'concluido') {
-            var faltaCk = checklistFaltaTela(x);
-            if (faltaCk) return { erro: 'Checklist do release: falta ' + faltaCk + '.', campo: '' };
-          }
           if (o && o.devolve && txt(x.motivo).length < 10) return { erro: 'Diga o motivo da devolução (pelo menos 10 caracteres): é o que o dev lê.', campo: 'motivo' };
-          if (o && o.doQa && (txt(x.roteiro).length < 10 || !(x.evidencias || []).length)) {
-            return { erro: 'Para seguir, informe o roteiro testado (pelo menos 10 caracteres) e anexe ao menos uma evidência.', campo: txt(x.roteiro).length < 10 ? 'roteiro' : 'evidencias' };
+          if (o && o.doQa && !noRelease && txt(x.roteiro).length < 10) {
+            return { erro: 'Para seguir, escreva a análise do QA: o que foi testado (pelo menos 10 caracteres).', campo: 'roteiro' };
           }
           return '';
         } });
@@ -2087,10 +2130,6 @@
       var reprova = v.destino === '__reprovar';
       var corpo = { id: m.id, codigo: m.codigo || '', etapa: reprova ? '' : (v.destino || ''), motivo: txt(v.motivo), roteiro: txt(v.roteiro) };
       if (reprova) corpo.reprovar = true;
-      if (noRelease && v.destino === 'concluido') {
-        corpo.checklist = {};
-        CK_RELEASE.forEach(function (k) { corpo.checklist[k] = txt(v['ck_' + k]); });
-      }
       if (trocaQa) corpo.qa = txt(v.qa);
       if ((v.evidencias || []).length) {
         corpo.evidencias = [];
@@ -2112,6 +2151,12 @@
         H.toast(e.message || 'Não foi possível.', 'erro');
       }
     },
+
+    /* O ESPACO DO QA (22/12/2026): os botoes do quadro do QA no card leem o
+       texto e os anexos do proprio bloco e gravam pela rota `qa-mover`. */
+    qaAprovar: function (m, el) { return passoDoEspacoQa(m, el, 'aprovar'); },
+    qaNegar: function (m, el) { return passoDoEspacoQa(m, el, 'negar'); },
+    qaReprovar: function (m, el) { return passoDoEspacoQa(m, el, 'reprovar'); },
 
     /* INICIAR TESTE (AX-2653): marca o inicio da passagem aberta. */
     iniciarTeste: async function (m) {

@@ -27060,9 +27060,13 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
             ab.inicio_em = '2026-12-22T11:00:00.000Z';
             const srv = JSON.parse(JSON.stringify(D));
             const ident = { usuario: { qa: true, nome: 'Marina' } };
+            /* ESPACO DO QA (22/12/2026): "texto obrigatorio, anexo opcional". */
+            const semTx = { melhorias: [Object.assign({}, JSON.parse(JSON.stringify(card)), { status_planejamento: 'validacao_area', qa_roteiro: 'ok' })] };
+            const r1 = P.travaMovimentosQa(semTx, srv, ident, 'consulta', 'Marina');
+            ok(r1.length === 1 && r1[0].campo === 'roteiro', 'QA: sem a analise escrita o passo do QA e recusado', JSON.stringify(r1));
             const semEv = { melhorias: [Object.assign({}, JSON.parse(JSON.stringify(card)), { status_planejamento: 'validacao_area', qa_roteiro: 'abri a tela e filtrei' })] };
-            const r1 = P.travaMovimentosQa(semEv, srv, ident, 'consulta', 'Marina');
-            ok(r1.length === 1 && r1[0].campo === 'evidencia', 'QA: sem evidencia o passo do QA e recusado', JSON.stringify(r1));
+            ok(P.travaMovimentosQa(semEv, JSON.parse(JSON.stringify(srv)), ident, 'consulta', 'Marina').length === 0,
+               'QA: com a analise escrita e sem anexo, o passo do QA passa (anexo opcional)');
             const comEv = { melhorias: [Object.assign({}, JSON.parse(JSON.stringify(card)), { status_planejamento: 'validacao_area',
               qa_roteiro: 'abri a tela e filtrei por data', qa_evidencias: [{ chave: 'a/abc-123', nome: 'print.png', tipo: 'image/png' }],
               qa_testes: [] })] };
@@ -27114,9 +27118,12 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
               return { r: P2.travaMovimentosQa(rec, srvR, ident, 'consulta', 'Marina'), c: rec.melhorias[0] }; };
             const semCk = conclui(null), comCk = conclui(ckOk);
             const abCk = (comCk.c.qa_testes || []).find(x => x.etapa === 'teste_release');
-            ok(semCk.r.length === 1 && semCk.r[0].campo === 'checklist' && comCk.r.length === 0 && abCk && abCk.checklist &&
+            const soObs = (() => { const rec = { melhorias: [Object.assign(JSON.parse(JSON.stringify(cardR)), { status_planejamento: 'concluido' })] };
+              return P2.travaMovimentosQa(rec, JSON.parse(JSON.stringify(srvR)), ident, 'consulta', 'Marina'); })();
+            /* VALIDACAO DA RELEASE (22/12/2026): "campo texto de obs caso necessario" — sem checklist e sem texto obrigatorios. */
+            ok(semCk.r.length === 0 && soObs.length === 0 && comCk.r.length === 0 && abCk && abCk.checklist &&
                abCk.checklist.commit_main === 'abc1234' && abCk.resultado === 'aprovado' && comCk.c.qa_checklist === undefined,
-               'QA: concluir do Teste de Release pede o checklist, que fica na passagem', JSON.stringify(semCk.r));
+               'QA: validar a release conclui sem checklist e sem obs; o checklist enviado ainda fica na passagem', JSON.stringify(semCk.r));
             const fixR = Object.assign({}, cardR, { tipo: 'sustentacao' });
             const mv = P2.movimentoQa(fixR, 'teste_release', 'em_andamento', ['qa'], 'quebrou em producao');
             const mvEv = P2.movimentoQa(cardR, 'teste_release', 'em_andamento', ['qa'], 'quebrou em producao');
@@ -27131,7 +27138,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
             P2.travaMovimentosQa(forjado, srvR, ident, 'consulta', 'Marina');
             ok(forjado.melhorias[0].release_resultado === undefined &&
                /travaMovimentosQa\(atualQ, baseQ, identQ, identQ\.papel, quemQ, \{ reprovado: reprovaQ \? alvoQ\.id : '' \}\)/.test(WK) &&
-               /caminhoQa\(alvoQ\) !== 'fix'/.test(WK) && /reprovar = true/.test(lerTela('axis-acoes.js')) && /ck_smoke/.test(lerTela('axis-acoes.js')),
+               /caminhoQa\(alvoQ\) !== 'fix'/.test(WK) && /reprovar = true/.test(lerTela('axis-acoes.js')) && !/ck_smoke/.test(lerTela('axis-acoes.js')),
                'QA: o resultado do release e do servidor; so a rota qa-mover reprova, e so o fix em Teste de Release');
           }
           /* A RELEASE DOCUMENTADA E LIGADA AO GIT (AX-2655), executada com a chave LIGADA. */
@@ -32956,6 +32963,83 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const SPT = fs.readFileSync(__dirname + '/axis-tela-sprints.js', 'utf8'), TVJ = fs.readFileSync(__dirname + '/axis-tela-tv.js', 'utf8');
     ok(/'teste_release', 'validacao', 'validacao_area', 'analise_qa'\]\.indexOf\(etapa\)/.test(SPT) && /'teste_release', 'validacao', 'validacao_area', 'analise_qa'\]/.test(TVJ),
        'o burndown da sprint e a TV contam a Analise QA e o Teste de Release como entrega');
+  }
+
+  /* ═══ O ESPACO DO QA E O NEGAR DO PRODUTO (22/12/2026) ═══════════════════
+   * "Criar um espaco apenas de QA: um quadro dividido contendo todas as acoes
+   * do QA" (Analise QA Aprovado/Negado, Validacao da area Validado, Validacao
+   * da release com obs) e "o botao Negar ... apenas para o time de Produto". */
+  {
+    sec('Espaco do QA: Analise QA, Validacao da area e Validacao da release; Negar so do produto');
+    const AC = require('./axis-acoes.js');
+    const R = { PAUSA: require('./pausa.js'), HOMOLOGACAO: require('./homologacao.js'), SPRINTPO: require('./sprint.js') };
+    const cQa = { papel: 'consulta', quem: 'Marina', nomes: ['Marina'], hoje: '2026-12-22', lista: [], R, eu: { esteira_qa: true, qa: true, nome: 'Marina' } };
+    const evo = { id: 'q1', codigo: 'AX-9', tipo: 'evolucao', dev: 'Jose Caio', status_planejamento: 'analise_qa', esteira_qa_em: '2026-12-22', solicitante: 'Bia' };
+    const e1 = AC.espacoQa(evo, cQa);
+    ok(e1 && e1.analise && e1.proximo === 'validacao_area' && !e1.release, 'evolucao na Analise QA: o QA aprova (vai a area) ou nega', JSON.stringify(e1));
+    ok(AC.espacoQa(Object.assign({}, evo, { spike: true }), cQa).proximo === 'validacao', 'o spike aprovado na Analise QA vai ao PM/PO');
+    ok(!AC.espacoQa(evo, Object.assign({}, cQa, { nomes: ['Jose Caio'], eu: { esteira_qa: true, qa: true, nome: 'Jose Caio' } })).analise,
+       'o QA que e o dev do card nao age no espaco (segregacao)');
+    ok(AC.espacoQa(evo, Object.assign({}, cQa, { eu: { esteira_qa: false, qa: true } })) === null, 'com a esteira desligada, nao ha espaco do QA');
+    const rl = AC.espacoQa(Object.assign({}, evo, { status_planejamento: 'teste_release' }), cQa);
+    const rlFix = AC.espacoQa(Object.assign({}, evo, { status_planejamento: 'teste_release', tipo: 'sustentacao' }), cQa);
+    ok(rl.release && rl.proximo === 'concluido' && rl.devolve && !rl.reprova && rlFix.reprova && !rlFix.devolve,
+       'na release: Validado conclui; a evolucao devolve ao dev e o fix reprova');
+    const ACJ = fs.readFileSync(__dirname + '/axis-acoes.js', 'utf8');
+    const fPasso = corpo(ACJ, 'async function passoDoEspacoQa(');
+    ok(!!fPasso && /tipo === 'aprovar' && e\.analise && texto\.length < 10/.test(fPasso) && /tipo === 'negar' && texto\.length < 10/.test(fPasso) &&
+       /corpo\.etapa = 'em_andamento'; corpo\.motivo = texto/.test(fPasso) && /H\.api\('qa-mover', corpo\)/.test(fPasso) &&
+       /\[data-qa-texto\]/.test(fPasso) && /\[data-qa-arq\]/.test(fPasso),
+       'Aprovado pede a analise escrita (anexo opcional); Negado volta ao dev com o motivo; grava pela rota qa-mover');
+    ok(/qaAprovar: function \(m, el\) \{ return passoDoEspacoQa\(m, el, 'aprovar'\); \}/.test(ACJ) && /qaNegar:/.test(ACJ) && /qaReprovar:/.test(ACJ),
+       'os gestos do espaco: qaAprovar, qaNegar e qaReprovar');
+    ok(/a análise só grava junto com o passo/.test(ACJ), 'a caixa da esteira nao fecha calada com a analise escrita e sem destino');
+    const IT = fs.readFileSync(__dirname + '/axis-tela-item.js', 'utf8');
+    const fSec = corpo(IT, 'function qaSec(m, ctx) {');
+    ok(!!fSec && /'1 · ANÁLISE QA'/.test(fSec) && /'2 · VALIDAÇÃO DA ÁREA'/.test(fSec) && /'3 · VALIDAÇÃO DA RELEASE'/.test(fSec) &&
+       /AC\.botao\('qaAprovar', m, 'Aprovado'/.test(fSec) && /AC\.botao\('qaNegar', m, 'Negado'/.test(fSec) &&
+       /AC\.botao\('validarArea', m, 'Validado'/.test(fSec) && /data-va-arq/.test(fSec) && /AC\.botao\('qaAprovar', m, 'Validado'/.test(fSec),
+       'o quadro do QA no card tem as tres colunas e os botoes de cada uma');
+    ok(/if \(qaTopo\) h = qa \+ h;/.test(IT) && /!noEspacoQa && AC\.disponiveis\(m\)/.test(IT),
+       'nas etapas do QA o espaco vem no topo, e o Validado da area nao aparece duas vezes');
+    /* NEGAR: so a marca Area de produto. */
+    const cAdm = { papel: 'admin', hoje: '2026-12-22', eu: { area_produto: false } };
+    const neg = AC.REGRAS.negar({ status_planejamento: 'planning' }, { motivo: 'fora do escopo' }, cAdm);
+    const negP = AC.REGRAS.negar({ status_planejamento: 'planning' }, { motivo: 'fora do escopo' }, Object.assign({}, cAdm, { eu: { area_produto: true } }));
+    ok(!neg.ok && /time de produto/.test(neg.erro) && negP.ok, 'negar: admin sem a marca Area de produto e recusado; com a marca, nega');
+    ok(!AC.etapasDoSeletor({ status_planejamento: 'planning' }, cAdm).some(o => o.v === 'negada') &&
+       AC.etapasDoSeletor({ status_planejamento: 'planning' }, Object.assign({}, cAdm, { eu: { area_produto: true } })).some(o => o.v === 'negada'),
+       'o "Mover para" so oferece Negada ao time de produto');
+    ok((ACJ.match(/if \(col !== 'negada' && podeNegar\(contexto\(\)\)\) poe\('negar'/g) || []).length === 2, 'o botao Negar do topo so aparece para o time de produto');
+  }
+
+  /* ═══ VERSAO NOVA COM A TELA ABERTA (22/12/2026) ═════════════════════════
+   * AX-2682: o dev entregou na Validacao da area com a aba aberta desde antes
+   * do deploy da esteira de QA, e o servidor devolveu a etapa. O app compara os
+   * selos `?v=` do axis.html publicado com os scripts da tela e pede recarga. */
+  {
+    sec('Versao nova: a tela aberta avisa para recarregar');
+    const APPJ = fs.readFileSync(__dirname + '/axis-app.js', 'utf8');
+    const pedacos = ['function nomeComSelo(', 'function selosNoHtml(', 'function versaoMudou('].map(n => corpo(APPJ, n));
+    ok(pedacos.every(Boolean), 'o app tem nomeComSelo, selosNoHtml e versaoMudou');
+    if (pedacos.every(Boolean)) {
+      const mudou = new Function(pedacos.join('\n') + '\nreturn versaoMudou;')();
+      const HTMLA = fs.readFileSync(__dirname + '/axis.html', 'utf8');
+      const tela = {};
+      for (const t of HTMLA.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<script[^>]*\ssrc="([^"]+)"/gi)) {
+        const r = /([^\/?#]+\.js)\?v=([0-9a-z]+)/i.exec(t[1]); if (r) tela[r[1] + '?v=' + r[2]] = 1;
+      }
+      ok(Object.keys(tela).length > 20 && !mudou(HTMLA, tela), 'a mesma versao nao avisa');
+      ok(mudou(HTMLA.replace(/axis-acoes\.js\?v=[0-9a-z]+/, 'axis-acoes.js?v=0000000000'), tela), 'um selo novo no publicado avisa');
+      ok(!mudou('', tela) && !mudou(HTMLA, {}), 'sem leitura (rede) ou sem selos na tela, nao avisa');
+      ok(!mudou(HTMLA + '<!-- <script src="velho.js?v=abc"></script> -->', tela), 'script dentro de comentario nao conta');
+    }
+    ok(/function vigiarVersao\(\) \{\s*if \(_vigiandoVersao\) return;/.test(APPJ) && /setInterval\(conferirVersao, VERSAO_A_CADA_MS\)/.test(APPJ) &&
+       /visibilitychange/.test(APPJ) && /\n    vigiarVersao\(\);\n  \}/.test(APPJ) && /cache: 'no-store'/.test(APPJ),
+       'o app confere a cada 5 minutos e ao voltar para a aba, sem cache, e liga o vigia uma vez');
+    ok(/location\.reload\(\)/.test(corpo(APPJ, 'function avisarVersaoNova(') || ''), 'a faixa recarrega so no clique (nao perde formulario)');
+    ok(/a etapa voltou \(' \+ rs\.etapas_revertidas\.join\(', '\) \+ '\) — recarregue a tela \(Ctrl\+F5\)/.test(fs.readFileSync(__dirname + '/axis-acoes.js', 'utf8')),
+       'a etapa devolvida pelo servidor diz para recarregar a tela');
   }
 
   Promise.all(pendentes).then(() => {
