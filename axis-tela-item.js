@@ -243,12 +243,20 @@
   }
   function permite(acao, m, a) { var AC = window.AXIS_ACOES; return !!(AC && AC.permite && AC.permite(acao, m, a)); }
 
+  /* O CAMINHO DESTE CARD (`AXIS_ACOES.fluxoDe`): com a esteira de QA, a
+     evolucao vai de Em andamento a Analise QA, e nao a area (22/12/2026). Sem
+     o modulo, o fluxo de sempre. */
+  function fluxoDo(m) {
+    var AC = window.AXIS_ACOES;
+    return AC && AC.fluxoDe && AC.contexto ? AC.fluxoDe(m, AC.contexto()) : FLUXO;
+  }
   /* A PROXIMA ETAPA no caminho do fluxo. Sustentacao pode pular a area com
      registro (homologacao.js), mas o caminho padrao — e o que a barra mostra —
      passa por ela. */
-  function proxima(col) {
-    var i = FLUXO.indexOf(col);
-    return i >= 0 && i < FLUXO.length - 1 ? FLUXO[i + 1] : '';
+  function proxima(col, m) {
+    var fl = m ? fluxoDo(m) : FLUXO;
+    var i = fl.indexOf(col);
+    return i >= 0 && i < fl.length - 1 ? fl[i + 1] : '';
   }
 
   /** A frase da ultima recusa de pausa (`devPausaRender`, dev.html), ou ''. */
@@ -267,7 +275,7 @@
   function travas(m, D, papel) {
     var hoje = H.hoje();
     var col = H.colunaDe(m);
-    var prox = papel === 'dev' && ANTES_DE_COMECAR.indexOf(col) >= 0 ? 'em_andamento' : proxima(col);
+    var prox = papel === 'dev' && ANTES_DE_COMECAR.indexOf(col) >= 0 ? 'em_andamento' : proxima(col, m);
     var out = [];      // { cls, html, trava }
     var faltas = [];
 
@@ -610,7 +618,8 @@
     } else if (ctx.papel === 'admin' && col === 'validacao') {
       b.push(AC.botao('devolver', m, 'Devolver com motivo', 'btn perigo', { ico: 'undo' }));
       b.push(AC.botao('validar', m, 'Aprovar', 'btnp ok', { ico: 'check', titulo: 'Conclui a demanda com o seu nome como quem validou' }));
-    } else if (ctx.papel === 'dev' && (col === 'em_andamento' || col === 'validacao_area')) {
+    } else if (ctx.papel === 'dev' && (col === 'em_andamento' || (col === 'validacao_area' && !(AC.esteiraVale && AC.esteiraVale(m, AC.contexto()))))) {
+      // Na esteira de QA, da area em diante quem move e o QA (Validado), nao o dev.
       // A trava e a da regra `entregar` (`saveStatus`): a dependencia so barra o PM/PO.
       var pe = podeEntregar(m);
       b.push(AC.botao('entregar', m, col === 'em_andamento' ? 'Registrar entrega' : 'Enviar ao PM/PO', 'btnp',
@@ -649,9 +658,10 @@
 
   function barraEtapas(m, tv) {
     var col = H.colunaDe(m);
-    var i = FLUXO.indexOf(col);
+    var FL = fluxoDo(m);
+    var i = FL.indexOf(col);
     var seta = '<span class="it-seta" aria-hidden="true">›</span>';
-    var passos = FLUXO.map(function (k, j) {
+    var passos = FL.map(function (k, j) {
       var cls = col === 'negada' ? '' : j < i ? ' feito' : j === i ? ' atual' : '';
       return '<span class="it-passo' + cls + '"' + (j === i ? ' aria-current="step"' : '') + '>' + (j < i && col !== 'negada' ? H.ico('check') + ' ' : '') + H.esc(rotEtapa(k)) + '</span>';
     }).join(seta);
