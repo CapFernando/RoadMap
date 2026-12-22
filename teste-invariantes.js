@@ -32810,6 +32810,15 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(AC.destinosDeEntrega(Object.assign({}, evo, { status_planejamento: 'validacao_area', esteira_qa_em: '2026-12-22' }), c).length === 0,
        'na esteira, da area em diante o dev nao entrega');
     ok(AC.destinosDeEntrega(evo, Object.assign({}, c, { eu: {} })).indexOf('analise_qa') < 0, 'com a chave desligada, nada de Analise QA');
+    // O CAMINHO DO CARD (barra do Item e "proxima etapa"): depois de Em andamento vem a Analise QA.
+    const fl = AC.fluxoDe(evo, c);
+    ok(fl[fl.indexOf('em_andamento') + 1] === 'analise_qa' && fl.indexOf('teste_release') > 0, 'evolucao: Em andamento > Analise QA no caminho do card');
+    const flFix = AC.fluxoDe(Object.assign({}, evo, { tipo: 'sustentacao' }), c);
+    ok(flFix[flFix.indexOf('em_andamento') + 1] === 'validacao_area' && flFix.indexOf('analise_qa') < 0, 'fix: Em andamento > Validacao da area, sem Analise QA');
+    ok(AC.fluxoDe(Object.assign({}, evo, { spike: true }), c).slice(4).join('>') === 'em_andamento>validacao>concluido', 'spike: Em andamento > PM/PO > Concluido');
+    ok(AC.fluxoDe(evo, Object.assign({}, c, { eu: {} })).indexOf('analise_qa') < 0, 'com a chave desligada, o fluxo de sempre');
+    const ITEM = fs.readFileSync(__dirname + '/axis-tela-item.js', 'utf8');
+    ok(/proxima\(col, m\)/.test(ITEM) && /var FL = fluxoDo\(m\)/.test(ITEM), 'o Item tira a proxima etapa e a barra do caminho do card');
     const fW = corpo(W, 'function destinoDaEntregaQa(');
     ok(!!fW && /return ETAPA_QA/.test(fW), 'o Worker manda a evolucao para a Analise QA, como a tela');
   }

@@ -112,6 +112,24 @@
     var e = etapa(m);
     return QA_ETAPAS_DA_ESTEIRA.indexOf(e) < 0 && e !== 'concluido' && e !== 'negada';
   }
+  /* O CAMINHO DO CARD, ETAPA A ETAPA — o que a barra do Item mostra e de onde
+     sai a "proxima etapa". Com a esteira de QA valendo para o card (ou ele ja
+     numa etapa so dela), segue a QA_MATRIZ do tipo: a evolucao passa pela
+     Analise QA antes da area; sem a esteira, o fluxo de sempre. */
+  var FLUXO_INICIO = ['backlog', 'levantar_req', 'planning', 'planejado', 'em_andamento'];
+  var FLUXO_ANTIGO = FLUXO_INICIO.concat(['validacao_area', 'validacao', 'release', 'concluido']);
+  function fluxoDe(m, c) {
+    if (!qaLigada(c) || !m || ehEpico(m)) return FLUXO_ANTIGO.slice();
+    if (!esteiraVale(m, c) && ETAPAS_SO_COM_QA.indexOf(etapa(m)) < 0) return FLUXO_ANTIGO.slice();
+    var mat = QA_MATRIZ[caminhoQa(m)] || {}, out = FLUXO_INICIO.slice(), e = 'em_andamento';
+    for (var n = 0; n < 10 && mat[e]; n++) {
+      var nx = e === 'em_andamento' ? destinoEntregaQa(m, c) : Object.keys(mat[e])[0];
+      if (!nx || out.indexOf(nx) >= 0) break;
+      out.push(nx); e = nx;
+    }
+    if (out[out.length - 1] !== 'concluido') out.push('concluido');
+    return out;
+  }
   /** Para onde o dev entrega na esteira — `destinoDaEntregaQa` do Worker:
    *  evolucao vai a Analise QA; fix a Validacao da area (ou ao PM/PO ja
    *  homologado); spike ao PM/PO. */
@@ -1647,7 +1665,7 @@
     sprint: sprint, solicitante: solicitante, epico: epico
   };
   var api = {
-    REGRAS: REGRAS, gestoSemDev: gestoSemDev, marcaConclusao: marcaConclusao, destinosDeEntrega: destinosDeEntrega,
+    REGRAS: REGRAS, fluxoDe: fluxoDe, esteiraVale: esteiraVale, gestoSemDev: gestoSemDev, marcaConclusao: marcaConclusao, destinosDeEntrega: destinosDeEntrega,
     tiraInicioDoBacklog: tiraInicioDoBacklog, assumeAoComecar: assumeAoComecar,
     candidatasMescla: candidatasMescla, mescladasDe: mescladasDe, semADemanda: semADemanda,
     STATUS_ADMIN: STATUS_ADMIN, STATUS_DEV: STATUS_DEV, ETAPAS_DO_DEV: ETAPAS_DO_DEV, rotulo: rotulo,
