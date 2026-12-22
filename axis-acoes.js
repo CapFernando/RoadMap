@@ -1848,7 +1848,9 @@
   function avisaRevertidos(r) {
     var rs = (r && r.resp) || {};
     var partes = [];
-    if ((rs.etapas_revertidas || []).length) partes.push('a etapa voltou (' + rs.etapas_revertidas.join(', ') + ')');
+    /* A etapa que volta quase sempre e tela desatualizada (aba aberta antes da
+       ultima publicacao, AX-2682): o aviso diz como sair dela. */
+    if ((rs.etapas_revertidas || []).length) partes.push('a etapa voltou (' + rs.etapas_revertidas.join(', ') + ') — recarregue a tela (Ctrl+F5) e entregue de novo');
     if ((rs.datas_revertidas || []).length) partes.push('a data voltou ao valor do PM/PO (' + rs.datas_revertidas.join(', ') + ')');
     if ((rs.sprints_revertidas || []).length) partes.push('a sprint é do PM/PO (' + rs.sprints_revertidas.join(', ') + ')');
     if ((rs.tipos_revertidos || []).length) partes.push('a classificação ficou a de antes (' + rs.tipos_revertidos.join(', ') + ')');

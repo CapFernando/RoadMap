@@ -326,6 +326,70 @@
     return voltaram;
   }
 
+  /* VERSAO NOVA PUBLICADA COM A TELA ABERTA (22/12/2026). A aba aberta antes de
+     um deploy segue com o codigo antigo ate recarregar: foi assim que o dev da
+     AX-2682 entregou na Validacao da area horas depois de a esteira de QA mandar
+     a evolucao para a Analise QA, e o servidor devolveu a etapa. Todo script do
+     axis.html leva o selo `?v=` do proprio conteudo: relido sem cache a cada 5
+     minutos e ao voltar para a aba, um script com selo que a tela aberta nao
+     carregou quer dizer versao nova, e aparece a faixa para recarregar. Nao
+     recarrega sozinho, para nao perder formulario pela metade. */
+  var VERSAO_A_CADA_MS = 5 * 60 * 1000;
+  var _versaoAvisada = false, _versaoUltima = 0;
+  function nomeComSelo(src) {
+    var r = /([^\/?#]+\.js)\?v=([0-9a-z]+)/i.exec(String(src || ''));
+    return r ? r[1] + '?v=' + r[2] : '';
+  }
+  function selosDaTela() {
+    var out = {};
+    Array.prototype.forEach.call(document.querySelectorAll('script[src]'), function (s) {
+      var k = nomeComSelo(s.getAttribute('src')); if (k) out[k] = 1;
+    });
+    return out;
+  }
+  function selosNoHtml(html) {
+    var out = [], re = /<script[^>]*\ssrc="([^"]+)"/gi, r;
+    html = String(html || '').replace(/<!--[\s\S]*?-->/g, '');
+    while ((r = re.exec(html))) { var k = nomeComSelo(r[1]); if (k) out.push(k); }
+    return out;
+  }
+  /** Ha script com selo novo no axis.html publicado? (lista vazia = nao sabe). */
+  function versaoMudou(html, tela) {
+    var pub = selosNoHtml(html);
+    if (!pub.length || !Object.keys(tela).length) return false;
+    return pub.some(function (k) { return !tela[k]; });
+  }
+  function conferirVersao() {
+    var agora = Date.now();
+    if (_versaoAvisada || typeof fetch !== 'function' || agora - _versaoUltima < 60000) return;
+    _versaoUltima = agora;
+    fetch('axis.html?b=' + agora, { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.text() : ''; })
+      .then(function (html) { if (versaoMudou(html, selosDaTela())) avisarVersaoNova(); })
+      .catch(function () {});
+  }
+  function avisarVersaoNova() {
+    if (_versaoAvisada || document.getElementById('axa-versao-nova')) return;
+    _versaoAvisada = true;
+    var d = document.createElement('div');
+    d.id = 'axa-versao-nova';
+    d.setAttribute('role', 'alert');
+    d.style.cssText = 'position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:99999;display:flex;align-items:center;gap:12px;' +
+      'max-width:calc(100% - 24px);padding:10px 14px;border-radius:10px;background:#111;color:#fff;border:1px solid #00FD54;' +
+      'box-shadow:0 6px 24px rgba(0,0,0,.35);font:600 14px/1.35 Inter,Segoe UI,Arial,sans-serif';
+    d.innerHTML = '<span>Saiu uma versão nova do AXIS. Recarregue para usar as regras atuais — salve antes o que estiver pela metade.</span>' +
+      '<button type="button" data-versao-recarregar="1" style="flex:none;background:#00FD54;color:#000;border:0;border-radius:8px;padding:6px 12px;font:700 13px Inter,Segoe UI,Arial,sans-serif;cursor:pointer">Recarregar</button>';
+    d.querySelector('[data-versao-recarregar]').addEventListener('click', function () { location.reload(); });
+    document.body.appendChild(d);
+  }
+  var _vigiandoVersao = false;
+  function vigiarVersao() {
+    if (_vigiandoVersao) return;
+    _vigiandoVersao = true;
+    setInterval(conferirVersao, VERSAO_A_CADA_MS);
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') conferirVersao(); });
+  }
+
   /* A QUEDA DE REDE SE REPETE AQUI TAMBEM (09/11/2026): "nao esta tendo mais
      redundancias para forcar a solucao desse erro". As telas antigas insistem
      (`rede-repete.js`: 2s, 6s e 15s, com "tentando de novo (1 de 3)"); o app
@@ -1672,6 +1736,7 @@
     if (APP.token) carregarLidos();   // os avisos ja lidos por esta conta (RF-07)
     filaPinta();
     if (APP.token) setTimeout(filaProcessa, 3000);
+    vigiarVersao();
   }
 
   function ligar() {
