@@ -2530,6 +2530,22 @@ async function colaboradoresWorkos(env) {
  * Quem NAO e dono: cria demanda sempre no backlog e fora de sprint; nao repassa,
  * nao tira, nao marca prioritaria e nao inicia/fecha sprint. As tentativas sao
  * REVERTIDAS (o resto da gravacao segue) e a resposta diz o que voltou. */
+/** O INICIO OU O FECHAMENTO que quem nao e dono tentou gravar: o registro que o
+ *  corpo traz iniciado (ou fechado) e o servidor nao. A aba antiga que so OMITE
+ *  um registro do servidor nao tentou nada, e nao entra. */
+function cicloDeSprintTentado(recebido, servidor) {
+  if (!recebido || !Array.isArray(recebido.sprints)) return [];
+  const antes = new Map();
+  for (const s of (servidor && servidor.sprints) || []) if (s && s.rotulo) antes.set(String(s.rotulo), s);
+  const out = [];
+  for (const s of recebido.sprints) {
+    if (!s || !s.rotulo) continue;
+    const v = antes.get(String(s.rotulo)) || {};
+    if (String(s.em || '').trim() && !String(v.em || '').trim()) out.push(String(s.rotulo) + ' (fechamento)');
+    else if (String(s.iniciada_em || '').trim() && !String(v.iniciada_em || '').trim()) out.push(String(s.rotulo) + ' (início)');
+  }
+  return out;
+}
 function ehDonoDaSprint(ident) {
   if (!ident || String(ident.papel || '') !== 'admin') return false;
   if (!ident.usuario) return true;                 // senha administrativa
@@ -12119,6 +12135,8 @@ async function rotear(request, env, _histFila) {
       const _donoPub = ehDonoDaSprint(_ident);
       const sprintsRevPub = travaSprintDoPO(data, antesPub, _donoPub);
       const nascidasNoBacklogPub = _donoPub ? [] : nascendoForaDoBacklog(data, antesPub);
+      // O que volta e DITO (22/12/2026): a tela dizia "em curso" e a sprint nao iniciava.
+      const cicloRevPub = _donoPub ? [] : cicloDeSprintTentado(data, antesPub);
       if (!_donoPub) data.sprints = (antesPub && antesPub.sprints) || [];
       // SUSTENTACAO ENTRA NA SPRINT ATUAL — depois da trava do PO, antes da de alocacao.
       const sustPub = sustentacaoNaSprint(data, antesPub, _donoPub, quemDaSustentacao(_ident));
@@ -12383,7 +12401,7 @@ async function rotear(request, env, _histFila) {
                     sem_dev: semDev, sem_projeto: soltas,
                     comite_revertidas: comiteRevPub,
                     // so o dono da sprint repassa e cria fora do backlog (`ehDonoDaSprint`)
-                    sprints_revertidas: sprintsRevPub,
+                    sprints_revertidas: sprintsRevPub, ciclo_revertido: cicloRevPub,
                     nascidas_no_backlog: nascidasNoBacklogPub,
                     sustentacao_na_sprint: sustPub,
                     espelhos_descartados: espelhos,
