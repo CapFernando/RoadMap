@@ -32979,6 +32979,35 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok((ACJ.match(/if \(col !== 'negada' && podeNegar\(contexto\(\)\)\) poe\('negar'/g) || []).length === 2, 'o botao Negar do topo so aparece para o time de produto');
   }
 
+  /* ═══ VERSAO NOVA COM A TELA ABERTA (22/12/2026) ═════════════════════════
+   * AX-2682: o dev entregou na Validacao da area com a aba aberta desde antes
+   * do deploy da esteira de QA, e o servidor devolveu a etapa. O app compara os
+   * selos `?v=` do axis.html publicado com os scripts da tela e pede recarga. */
+  {
+    sec('Versao nova: a tela aberta avisa para recarregar');
+    const APPJ = fs.readFileSync(__dirname + '/axis-app.js', 'utf8');
+    const pedacos = ['function nomeComSelo(', 'function selosNoHtml(', 'function versaoMudou('].map(n => corpo(APPJ, n));
+    ok(pedacos.every(Boolean), 'o app tem nomeComSelo, selosNoHtml e versaoMudou');
+    if (pedacos.every(Boolean)) {
+      const mudou = new Function(pedacos.join('\n') + '\nreturn versaoMudou;')();
+      const HTMLA = fs.readFileSync(__dirname + '/axis.html', 'utf8');
+      const tela = {};
+      for (const t of HTMLA.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<script[^>]*\ssrc="([^"]+)"/gi)) {
+        const r = /([^\/?#]+\.js)\?v=([0-9a-z]+)/i.exec(t[1]); if (r) tela[r[1] + '?v=' + r[2]] = 1;
+      }
+      ok(Object.keys(tela).length > 20 && !mudou(HTMLA, tela), 'a mesma versao nao avisa');
+      ok(mudou(HTMLA.replace(/axis-acoes\.js\?v=[0-9a-z]+/, 'axis-acoes.js?v=0000000000'), tela), 'um selo novo no publicado avisa');
+      ok(!mudou('', tela) && !mudou(HTMLA, {}), 'sem leitura (rede) ou sem selos na tela, nao avisa');
+      ok(!mudou(HTMLA + '<!-- <script src="velho.js?v=abc"></script> -->', tela), 'script dentro de comentario nao conta');
+    }
+    ok(/function vigiarVersao\(\) \{\s*if \(_vigiandoVersao\) return;/.test(APPJ) && /setInterval\(conferirVersao, VERSAO_A_CADA_MS\)/.test(APPJ) &&
+       /visibilitychange/.test(APPJ) && /\n    vigiarVersao\(\);\n  \}/.test(APPJ) && /cache: 'no-store'/.test(APPJ),
+       'o app confere a cada 5 minutos e ao voltar para a aba, sem cache, e liga o vigia uma vez');
+    ok(/location\.reload\(\)/.test(corpo(APPJ, 'function avisarVersaoNova(') || ''), 'a faixa recarrega so no clique (nao perde formulario)');
+    ok(/a etapa voltou \(' \+ rs\.etapas_revertidas\.join\(', '\) \+ '\) — recarregue a tela \(Ctrl\+F5\)/.test(fs.readFileSync(__dirname + '/axis-acoes.js', 'utf8')),
+       'a etapa devolvida pelo servidor diz para recarregar a tela');
+  }
+
   Promise.all(pendentes).then(() => {
     console.log('\n' + (falhas ? falhas + ' INVARIANTE(S) VIOLADA(S)' : 'todas as invariantes de pe'));
     process.exit(falhas ? 1 : 0);
