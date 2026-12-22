@@ -92,7 +92,7 @@
                 release: { teste_release: 'dev' }, teste_release: { concluido: 'qa' } },
     fix:      { em_andamento: { validacao_area: 'dev' }, validacao_area: { validacao: 'qa' },
                 validacao: { release: 'pmpo' }, release: { teste_release: 'dev' }, teste_release: { concluido: 'qa' } },
-    spike:    { em_andamento: { validacao: 'dev' }, validacao: { concluido: 'pmpo' } }
+    spike:    { em_andamento: { analise_qa: 'dev' }, analise_qa: { validacao: 'qa' }, validacao: { concluido: 'pmpo' } }
   };
   var QA_QUEM_DEVOLVE = { analise_qa: 'qa', validacao_area: 'qa', validacao: 'pmpo', release: 'pmpo', teste_release: 'qa' };
   function caminhoQa(m) {
@@ -130,12 +130,19 @@
     if (out[out.length - 1] !== 'concluido') out.push('concluido');
     return out;
   }
+  /** O card ainda nao tem o codigo na homolog nem a justificativa aprovada ou pendente? */
+  function semCodigoNoGit(m, c) {
+    if (!m || m.dados_bi === true || ehEpico(m) || !esteiraVale(m, c)) return false;
+    var pr = m.git_prova || {}, j = m.git_justificativa;
+    if (pr.homolog_em || pr.main_em || m.em_producao) return false;
+    return !(j && (j.status === 'aprovada' || j.status === 'pendente'));
+  }
   /** Para onde o dev entrega na esteira — `destinoDaEntregaQa` do Worker:
    *  evolucao vai a Analise QA; fix a Validacao da area (ou ao PM/PO ja
    *  homologado); spike ao PM/PO. */
   function destinoEntregaQa(m, c) {
     var cam = caminhoQa(m);
-    if (cam === 'spike') return 'validacao';
+    if (cam === 'spike') return 'analise_qa';   // pela Analise QA (22/12/2026): o QA decide a justificativa
     if (cam === 'fix') {
       var HO = mod(c, 'HOMOLOGACAO');
       return HO && HO.homologada && HO.homologada(m) ? 'validacao' : 'validacao_area';
@@ -1849,6 +1856,8 @@
     // Quem nao e dono da sprint so abre no Backlog (`nascendoForaDoBacklog`).
     if ((rs.nascidas_no_backlog || []).length) partes.push('abriu no Backlog — só o PM/PO coloca em outra etapa e na sprint (' + rs.nascidas_no_backlog.join(', ') + ')');
     if (partes.length) H.toast('O servidor gravou com ajustes: ' + partes.join('; ') + '.', 'erro');
+    // ENTREGUE SEM CODIGO NO GIT (22/12/2026): andou, e o QA decide pela justificativa.
+    else if ((rs.git_sem_codigo || []).length) H.toast('Entregue sem código no git (' + rs.git_sem_codigo.join(', ') + '): o QA só avança com o código na homolog ou com a sua justificativa aprovada.', 'erro');
     // SUSTENTACAO NA SPRINT ATUAL (14/12/2026): o que o servidor fez com a sprint, dito.
     var su = rs.sustentacao_na_sprint || {}, sp = [];
     if ((su.entraram || []).length) sp.push('Sustentação entrou na sprint atual: ' + su.entraram.join(', '));
@@ -2140,12 +2149,12 @@
        decide vem da SESSAO no Worker. */
     gitJustificar: async function (m) {
       var v = await caixa({ titulo: 'Justificar ' + cod(m) + ' sem código no git',
-        texto: 'A entrega anda sem branch e sem main só depois que a área de produto aprovar esta justificativa.',
+        texto: 'O QA (ou a área de produto) aprova ou recusa. Aprovada, a entrega anda sem branch e sem main; recusada na etapa do QA, o card volta para você.',
         campos: [{ nome: 'texto', rotulo: 'Por que esta entrega não tem código no git', tipo: 'area',
                    dica: 'Ex.: configuração feita direto no painel do Bitrix, sem código', obrig: true }],
         ok: 'Enviar para o produto' });
       if (!v) return;
-      return chamaGit('git-justificar', m, { texto: v.texto }, 'Justificativa enviada. A área de produto decide.');
+      return chamaGit('git-justificar', m, { texto: v.texto }, 'Justificativa enviada. O QA (ou a área de produto) decide.');
     },
     /* A TRILHA DO GIT A PEDIDO (11/12/2026): atualiza DEV / HML / PROD do card
        e conclui o Release que ja chegou a main. */
@@ -2157,10 +2166,13 @@
     },
     gitRecusar: async function (m) {
       var v = await caixa({ titulo: 'Recusar a justificativa de ' + cod(m),
-        texto: 'O dev lê o motivo e pode justificar de novo ou levar o código para o git.',
+        texto: ['analise_qa', 'validacao_area'].indexOf(etapa(m)) >= 0 && esteiraVale(m, contexto())
+          ? 'O card volta ao dev (Em andamento) com este motivo, contado como devolução. Ele sobe o código ou justifica de novo.'
+          : 'O dev lê o motivo e pode justificar de novo ou levar o código para o git.',
         campos: [{ nome: 'motivo', rotulo: 'Motivo da recusa', tipo: 'area', obrig: true }], ok: 'Recusar' });
       if (!v) return;
-      return chamaGit('git-justificativa-decidir', m, { decisao: 'recusar', motivo: v.motivo }, 'Justificativa recusada.');
+      return chamaGit('git-justificativa-decidir', m, { decisao: 'recusar', motivo: v.motivo }, 'Justificativa recusada.' +
+        (['analise_qa', 'validacao_area'].indexOf(etapa(m)) >= 0 && esteiraVale(m, contexto()) ? ' O card voltou ao dev.' : ''));
     },
 
     validar: async function (m) {
@@ -2431,9 +2443,26 @@
       campos.push({ nome: 'resumo', rotulo: 'Resumo da entrega', tipo: 'area', linhas: 2, valor: m.resumo_entrega || '', dica: 'Vai para o relatório e a apresentação.' });
       var fixo = campos[0].nome === 'destino' ? {} : { destino: ds[0] };
       fixo.naCaixa = { horas: 1 };
-      var v = await caixa({ titulo: 'Registrar entrega de ' + cod(m), campos: campos, ok: 'Registrar entrega', valida: validaCom('entregar', m, fixo) });
+      /* SEM CODIGO NO GIT, SO O ALERTA (22/12/2026): o dev entrega; quem decide
+         e o QA, que so avanca com o codigo na homolog ou com a justificativa
+         aprovada. O campo da justificativa ja vai junto, se ele quiser. */
+      var semGit = semCodigoNoGit(m, c) && ds.some(function (d) { return d === 'analise_qa' || d === 'validacao_area'; });
+      if (semGit) {
+        campos.push({ nome: 'justificativa', rotulo: 'Justificativa sem código no git (opcional agora)', tipo: 'area', linhas: 3,
+          dica: 'Ex.: estudo sem código; configuração feita direto no painel',
+          nota: 'Não encontramos o código de ' + cod(m) + ' na homolog. Você pode entregar, mas o QA só avança o card com o código no git ou aprovando esta justificativa. Se ele recusar, o card volta para você.' });
+      }
+      var v = await caixa({ titulo: 'Registrar entrega de ' + cod(m), campos: campos, ok: 'Registrar entrega', valida: validaCom('entregar', m, fixo),
+                            texto: semGit ? '⚠ Sem código no git: a entrega segue, e o QA decide.' : '' });
       if (!v) return;
+      var justGit = txt(v.justificativa); delete v.justificativa;
       var out = await aplicar('entregar', m, Object.assign({ destino: fixo.destino }, v));
+      if (out && out.ok !== false && justGit.length >= 20) {
+        try { await H.api('git-justificar', { id: m.id, texto: justGit }); H.toast('Justificativa enviada: o QA decide.'); }
+        catch (e) { H.toast('A entrega foi registrada, mas a justificativa não: ' + (e.message || 'tente pelo card.'), 'erro'); }
+      } else if (out && out.ok !== false && justGit) {
+        H.toast('A entrega foi registrada. A justificativa precisa de pelo menos 20 caracteres: envie pelo card ("Justificar entrega sem código").', 'erro');
+      }
       // Entregue, o rascunho cumpriu o papel: sai do servidor.
       if (out && out.ok !== false && rasc && rasc.texto) H.api('rascunho-gravar', { id: m.id, texto: '' }).catch(function () {});
       return out;

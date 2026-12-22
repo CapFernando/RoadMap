@@ -3299,8 +3299,9 @@ const ETAPA_QA = 'analise_qa';
  *             Validacao PM/PO -pmpo-> Release -dev-> Teste de Release -qa-> Concluido
  *   fix       (sustentacao) igual, sem Analise QA: Em andamento -dev-> Validacao
  *             da area (ou direto ao PM/PO com a homologacao ja registrada)
- *   spike     (spike/estudo, `spike: true`) Em andamento -dev-> Validacao PM/PO
- *             -pmpo-> Concluido, sem validacao
+ *   spike     (spike/estudo, `spike: true`) Em andamento -dev-> Analise QA -qa->
+ *             Validacao PM/PO -pmpo-> Concluido, sem validacao da area (22/12/2026:
+ *             o QA aprova ou recusa a justificativa de entrega sem codigo no git)
  * A Release -> Teste de Release tambem anda SOZINHA quando a main e comprovada
  * (`conferirGitDasVencidas`): a mesma regra que hoje conclui o card.
  *
@@ -3321,7 +3322,7 @@ const QA_MATRIZ = {
               release: { teste_release: 'dev' }, teste_release: { concluido: 'qa' } },
   fix:      { em_andamento: { validacao_area: 'dev' }, validacao_area: { validacao: 'qa' },
               validacao: { release: 'pmpo' }, release: { teste_release: 'dev' }, teste_release: { concluido: 'qa' } },
-  spike:    { em_andamento: { validacao: 'dev' }, validacao: { concluido: 'pmpo' } },
+  spike:    { em_andamento: { analise_qa: 'dev' }, analise_qa: { validacao: 'qa' }, validacao: { concluido: 'pmpo' } },
 };
 // Quem devolve ao dev, por etapa de onde o card sai.
 const QA_QUEM_DEVOLVE = { analise_qa: 'qa', validacao_area: 'qa', validacao: 'pmpo', release: 'pmpo', teste_release: 'qa' };
@@ -3343,7 +3344,7 @@ function esteiraQaVale(velha, hoje) {
 /** O destino de quem entrega (dev), pelo tipo do card. */
 function destinoDaEntregaQa(m) {
   const c = caminhoQa(m);
-  if (c === 'spike') return 'validacao';
+  if (c === 'spike') return ETAPA_QA;
   if (c === 'fix') return homologada(m) ? 'validacao' : 'validacao_area';
   return ETAPA_QA;
 }
@@ -3511,6 +3512,8 @@ function travaMovimentosQa(recebido, servidor, ident, papelConta, quem, opcoes) 
  * seja o dev do card; o resto volta ao valor do servidor. Toda troca vai para a
  * trilha. O QA recebe aviso pela mensageria da V2 (`qa_atribuido`). */
 const QA_ETAPAS_DO_QA = ['analise_qa', 'validacao_area', 'teste_release'];
+// Onde o QA decide a justificativa sem codigo no git e a recusa devolve ao dev (22/12/2026).
+const QA_ETAPAS_DEVOLVE_JUSTIFICATIVA = ['analise_qa', 'validacao_area'];
 
 async function contasQaAtivas(env) {
   if (!ESTEIRA_QA_LIGADA || !env || !env.POKER_DB) return [];
@@ -4356,10 +4359,22 @@ function travaGitExigencias(recebido, servidor) {
     if (isentaTravaGit(m) || isentaTravaGit(velha)) precisa = '';   // Dados/BI: sem git
     // Concluir sem producao (sem validacao da area, 22/12/2026) nao espera a main.
     if (nova === 'concluido' && orig === 'validacao' && semValidacaoDaArea(velha)) precisa = '';
-    const aceite = (nova === 'validacao' || nova === 'release') && m.epico !== true && velha.epico !== true;
+    /* A TRAVA DO GIT E DO QA, NAO DO DEV (22/12/2026): "a trava deve ser no QA
+       para ele aprovar a justificativa e nao no dev, so um alerta devera aparecer
+       quando for movimentar sem subir nada no git". Na esteira, a entrega do dev
+       na primeira etapa do QA (Analise QA; a area no fix) confere o git so para
+       avisar. Quem sai dali (o QA) continua pedindo a homolog ou a justificativa
+       aprovada — a regra de baixo, sem mudanca. */
+    const naEsteiraGit = typeof esteiraQaVale === 'function' && esteiraQaVale(velha);
+    const caminhoGit = typeof caminhoQa === 'function' ? caminhoQa(m) : '';
+    const soAviso = !!precisa && naEsteiraGit && orig === 'em_andamento' &&
+                    (nova === 'analise_qa' || (nova === 'validacao_area' && caminhoGit === 'fix'));
+    // O spike nao passa pela area: na esteira, vai ao PM/PO sem o aceite do solicitante.
+    const spikeSemAceite = naEsteiraGit && m.spike === true;
+    const aceite = (nova === 'validacao' || nova === 'release') && m.epico !== true && velha.epico !== true && !spikeSemAceite;
     if (!precisa && !aceite) continue;
     const codigo = String(m.codigo || velha.codigo || '').trim().toUpperCase();
-    fora.push({ m, codigo, etapa: nova, precisa, aceite });
+    fora.push({ m, codigo, etapa: nova, precisa, aceite, soAviso });
   }
   return fora;
 }
@@ -4459,24 +4474,38 @@ async function travaGit(env, recebido, servidor, buscar) {
     if (x.aceite && !aceiteRegistrado(x.m)) presos.push({ codigo: x.codigo || '(sem código)', etapa: x.etapa, falta: 'aceite' });
   }
   const doGit = exig.filter(x => x.precisa);
+  // `avisos`: a entrega do dev na etapa do QA sem codigo no git — anda, e a resposta avisa.
+  const avisos = [];
   if (!travaGitLigada(env)) {
     if (doGit.length) console.log(JSON.stringify({ acao: 'trava-git-desligada', codigos: doGit.map(x => x.codigo) }));
-    return presos.length ? { presos } : { desligada: true, presos: [] };
+    return presos.length ? { presos, avisos } : { desligada: true, presos: [], avisos };
   }
   const hoje = hojeGit();
   for (const x of doGit) {
     if (justificativaAprovada(x.m)) continue;    // o produto liberou sem codigo
     if (x.precisa === 'homolog' ? homologComprovada(x.m) : mainComprovada(x.m)) { delete x.m.git_pendencia; continue; }
-    if (!x.codigo) { presos.push({ codigo: '(sem código)', etapa: x.etapa, falta: x.precisa }); continue; }
+    if (!x.codigo) {
+      if (x.soAviso) avisos.push({ codigo: '(sem código)', etapa: x.etapa });
+      else presos.push({ codigo: '(sem código)', etapa: x.etapa, falta: x.precisa });
+      continue;
+    }
     let r;
     try { r = await niveisDoCodigo(env, x.codigo, buscar, x.precisa === 'main'); }
-    catch (e) { return { erro: String((e && e.message) || e) }; }
+    catch (e) {
+      // So aviso: o GitHub fora do ar nao segura a entrega do dev.
+      if (x.soAviso) { avisos.push({ codigo: x.codigo, etapa: x.etapa }); continue; }
+      return { erro: String((e && e.message) || e) };
+    }
     registraProvaGit(x.m, r, hoje);
     const ok = x.precisa === 'homolog' ? !!(r.homolog || r.main) : !!r.main;
-    if (!ok) { presos.push({ codigo: x.codigo, etapa: x.etapa, falta: x.precisa }); continue; }
+    if (!ok) {
+      if (x.soAviso) avisos.push({ codigo: x.codigo, etapa: x.etapa });
+      else presos.push({ codigo: x.codigo, etapa: x.etapa, falta: x.precisa });
+      continue;
+    }
     delete x.m.git_pendencia;
   }
-  return { presos };
+  return { presos, avisos };
 }
 
 /** A resposta da trava: null se pode gravar. */
@@ -4501,7 +4530,7 @@ function recusaTravaGit(res, headers) {
                         res.presos.map(p => p.codigo + ' para ' + (TRAVA_GIT_NOME[p.etapa] || p.etapa) + ', ' + FALTA[p.falta]).join('; ') +
                         '. A Validação da área pede o merge na homolog; a Validação PM/PO e o Release pedem também o aceite do solicitante (registrado na Validação da área); ' +
                         'o Concluído pede o código na main. ' +
-                        (soAceite ? '' : 'Sem código no git, registre a justificativa no card para a área de produto aprovar.') },
+                        (soAceite ? '' : 'Sem código no git, o dev registra a justificativa no card e o QA (ou a área de produto) aprova.') },
               409, headers);
 }
 
@@ -9727,6 +9756,7 @@ async function rotear(request, env, _histFila) {
         }
         const jAtual = alvoJ.git_justificativa && typeof alvoJ.git_justificativa === 'object' ? alvoJ.git_justificativa : null;
         const hojeJ = hojeBR();
+        let devolvidoJ = false;
         if (!decidirJ) {
           if (jAtual && jAtual.status === 'aprovada') {
             return json({ error: 'ja_aprovada', detail: 'A justificativa desta demanda já foi aprovada pela área de produto.' }, 409, headers);
@@ -9744,6 +9774,17 @@ async function rotear(request, env, _histFila) {
           jAtual.status = decisaoJ === 'aprovar' ? 'aprovada' : 'recusada';
           jAtual.decidido_por = quemJ + (qaDecideJ ? ' (QA)' : ''); jAtual.decidido_em = hojeJ; jAtual.motivo = textoJ;
           if (jAtual.status === 'aprovada') delete alvoJ.git_pendencia;
+          /* RECUSADA NA ETAPA DO QA, VOLTA AO DEV (22/12/2026): Em andamento, com o
+             motivo, contada como devolucao — pela mesma conferencia da esteira
+             (`travaMovimentosQa`), que fecha a passagem e escreve a trilha. */
+          if (jAtual.status === 'recusada' && esteiraQaVale(alvoJ) && QA_ETAPAS_DEVOLVE_JUSTIFICATIVA.includes(String(alvoJ.status_planejamento || ''))) {
+            const etapaJ = alvoJ.status_planejamento, statusJ = alvoJ.status;
+            alvoJ.status_planejamento = 'em_andamento'; alvoJ.status = 'iniciada';
+            alvoJ.qa_motivo = 'Justificativa sem código no git recusada: ' + textoJ;
+            const recJ = travaMovimentosQa({ melhorias: [alvoJ] }, baseJ, identJ, identJ.papel, quemJ);
+            if (recJ.length) { alvoJ.status_planejamento = etapaJ; alvoJ.status = statusJ; }
+            else devolvidoJ = true;
+          }
         }
         normalizaEstados(atualJ);
         registraHistorico(atualJ, baseJ, quemJ, 'api');
@@ -9770,7 +9811,7 @@ async function rotear(request, env, _histFila) {
         }
         // Justificativa nova espera o produto: vira aviso (a decisao nao).
         if (!decidirJ) (_histFila.avisos = _histFila.avisos || []).push({ tipo: 'justificativa_git', id: alvoJ.id, codigo: alvoJ.codigo || '', quem: quemJ });
-        return json({ ok: true, codigo: alvoJ.codigo || '', git_justificativa: alvoJ.git_justificativa }, 200, headers);
+        return json({ ok: true, codigo: alvoJ.codigo || '', git_justificativa: alvoJ.git_justificativa, devolvido: devolvidoJ }, 200, headers);
       }
     }
 
@@ -12161,7 +12202,8 @@ async function rotear(request, env, _histFila) {
       travaQaManual(data, antesPub, _ident, 'admin', nomeNaDemanda(_ident) || 'PM/PO', await contasQaAtivas(env), _histFila);
       // A ENTREGA SO COM O CODIGO NO GIT — tambem para o PM/PO (ver TRAVA_GIT_ORG).
       preservaCamposGit(data, antesPub);
-      const gitPub = recusaTravaGit(await travaGit(env, data, antesPub), headers);
+      const tgPub = await travaGit(env, data, antesPub);
+      const gitPub = recusaTravaGit(tgPub, headers);
       if (gitPub) return gitPub;
       const aprovadoresPub = await spikeAprovadores(env);
       const spikeSemAssPub = entrandoEmConcluidoSpikeSemAssinatura(data, antesPub, aprovadoresPub);
@@ -12402,6 +12444,7 @@ async function rotear(request, env, _histFila) {
                     comite_revertidas: comiteRevPub,
                     // so o dono da sprint repassa e cria fora do backlog (`ehDonoDaSprint`)
                     sprints_revertidas: sprintsRevPub, ciclo_revertido: cicloRevPub,
+                    git_sem_codigo: ((tgPub && tgPub.avisos) || []).map(a => a.codigo),
                     nascidas_no_backlog: nascidasNoBacklogPub,
                     sustentacao_na_sprint: sustPub,
                     espelhos_descartados: espelhos,
@@ -12546,7 +12589,8 @@ async function rotear(request, env, _histFila) {
       const qaTrocasDev = travaQaManual(todasGit, antesDev, _ident, _papelDev, nomeNaDemanda(_ident) || _papelDev,
                                         await contasQaAtivas(env), _histFila);
       preservaCamposGit(todasGit, antesDev);
-      const gitDev = recusaTravaGit(await travaGit(env, todasGit, antesDev), headers);
+      const tgDev = await travaGit(env, todasGit, antesDev);
+      const gitDev = recusaTravaGit(tgDev, headers);
       if (gitDev) return gitDev;
       // Nada entra em Concluido sem custo registrado. A recusa vem ANTES de
       // registraHistorico: gravar historico de uma publicacao que sera recusada
@@ -12743,6 +12787,7 @@ async function rotear(request, env, _histFila) {
       // silencio, e a pessoa so descobriria no proximo F5.
       return json({ ok: true, datas_revertidas: datasRevertidas,
                     etapas_revertidas: etapasRevertidas,
+                    git_sem_codigo: ((tgDev && tgDev.avisos) || []).map(a => a.codigo),
                     solicitantes_revertidos: solicitantesRevertidos,
                     sprints_revertidas: sprintsRevertidas,
                     nascidas_no_backlog: nascidasNoBacklogDev,
