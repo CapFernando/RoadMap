@@ -100,6 +100,30 @@
     return txt((m || {}).tipo).toLowerCase() === 'sustentacao' ? 'fix' : 'evolucao';
   }
   function qaLigada(c) { return !!(c && c.eu && c.eu.esteira_qa); }
+  /* A ESTEIRA VALE PARA ESTE CARD? Espelho do `esteiraQaVale` do Worker: chave
+     ligada, a partir de ESTEIRA_QA_DESDE, e o card ja carimbado ou que ainda
+     nao passou de Em andamento. */
+  var ESTEIRA_QA_DESDE = '2026-12-21';
+  var QA_ETAPAS_DA_ESTEIRA = ['analise_qa', 'validacao_area', 'validacao', 'release', 'teste_release'];
+  function esteiraVale(m, c) {
+    if (!qaLigada(c) || !m || ehEpico(m)) return false;
+    if (ESTEIRA_QA_DESDE && txt((c || {}).hoje) && txt(c.hoje) < ESTEIRA_QA_DESDE) return false;
+    if (m.esteira_qa_em) return true;
+    var e = etapa(m);
+    return QA_ETAPAS_DA_ESTEIRA.indexOf(e) < 0 && e !== 'concluido' && e !== 'negada';
+  }
+  /** Para onde o dev entrega na esteira — `destinoDaEntregaQa` do Worker:
+   *  evolucao vai a Analise QA; fix a Validacao da area (ou ao PM/PO ja
+   *  homologado); spike ao PM/PO. */
+  function destinoEntregaQa(m, c) {
+    var cam = caminhoQa(m);
+    if (cam === 'spike') return 'validacao';
+    if (cam === 'fix') {
+      var HO = mod(c, 'HOMOLOGACAO');
+      return HO && HO.homologada && HO.homologada(m) ? 'validacao' : 'validacao_area';
+    }
+    return 'analise_qa';
+  }
   /* OS TEMPOS DO QA (AX-2653), em horas corridas, de `qa_testes`:
      na fila = entrada ate o inicio; testando = inicio ate o fim (ou agora);
      total = entrada ate o fim (ou agora). */
@@ -348,7 +372,7 @@
      seguindo); concluir direto carimba se faltar. */
   function carimboDeEntrega(m, destino, agora) {
     var vindoDaArea = etapa(m) === 'validacao_area';
-    if (destino === 'validacao_area') return agora;
+    if (destino === 'validacao_area' || destino === 'analise_qa') return agora;
     if (destino === 'validacao' && (!vindoDaArea || !m.entregue_em)) return agora;
     if (destino === 'concluido' && !m.entregue_em) return agora;
     return m.entregue_em || '';
@@ -624,6 +648,16 @@
   function destinosDeEntrega(m, c) {
     var HO = mod(c, 'HOMOLOGACAO');
     var col = etapa(m);
+    /* NA ESTEIRA DE QA (EP-035) o dev entrega so pelo caminho do tipo, e so de
+       Em andamento: dali em diante quem move e o QA ou o PM/PO. Oferecer a area
+       a uma evolucao fazia o servidor devolver a etapa (AX-1000, 22/12/2026). */
+    if (esteiraVale(m, c)) {
+      if (col !== 'em_andamento') return [];
+      var dq = destinoEntregaQa(m, c);
+      var xq = Object.assign({}, m, { solicitante: m.solicitante || 'x' });
+      // O spike vai ao PM/PO sem validacao (`entrandoSemHomologacao` do Worker, EP-035).
+      return dq === 'analise_qa' || caminhoQa(m) === 'spike' || !(HO && HO.barra(xq, dq, c.hoje)) ? [dq] : [];
+    }
     var opcoes = col === 'em_andamento' ? ['validacao_area', 'validacao'] : col === 'validacao_area' ? ['validacao'] : [];
     return opcoes.filter(function (d) {
       var x = Object.assign({}, m, { solicitante: m.solicitante || 'x' });
@@ -639,24 +673,34 @@
     if (ehEpico(m)) return falha('O épico não é entregue: quem entrega são as subtasks.');
     var col = etapa(m);
     var destino = txt(a.destino);
-    if (['em_andamento', 'validacao_area'].indexOf(col) < 0) return falha('Só se entrega o que está Em Andamento ou na Validação da área.');
-    if (['validacao_area', 'validacao'].indexOf(destino) < 0 || destino === col) return falha('Escolha para onde entregar.', 'destino');
+    var naEsteira = esteiraVale(m, c);
+    if (naEsteira) {
+      if (col !== 'em_andamento') return falha('Na esteira de QA o dev entrega de Em andamento; daqui em diante quem move é o QA ou o PM/PO.');
+      if (destino !== destinoEntregaQa(m, c)) return falha('Na esteira de QA esta demanda segue para ' + rotulo(destinoEntregaQa(m, c)) + '.', 'destino');
+    } else {
+      if (['em_andamento', 'validacao_area'].indexOf(col) < 0) return falha('Só se entrega o que está Em Andamento ou na Validação da área.');
+      if (['validacao_area', 'validacao'].indexOf(destino) < 0 || destino === col) return falha('Escolha para onde entregar.', 'destino');
+    }
     var horas = parseFloat(a.horas);
     if (!horas || horas <= 0) {
-      return falha(destino === 'validacao_area' ? 'Informe as horas trabalhadas para mandar à Validação da área.' : 'Informe as horas de desenvolvimento.', 'horas');
+      return falha(destino === 'validacao_area' ? 'Informe as horas trabalhadas para mandar à Validação da área.' :
+                   destino === 'analise_qa' ? 'Informe as horas trabalhadas para mandar à Análise QA.' : 'Informe as horas de desenvolvimento.', 'horas');
     }
     var impl = txt(a.implementacao);
     if (destino === 'validacao' && !impl) return falha('Descreva o que foi implementado — o PM/PO valida por este texto.', 'implementacao');
     /* E O TEXTO TAMBEM NA AREA (`saveStatus`, 02/11/2026): vencidos os 5 dias
        uteis, a demanda vai sozinha para o PM/PO — o que ele le entra aqui. */
     if (destino === 'validacao_area' && !impl) return falha('Descreva o que foi implementado — a área e o PM/PO validam por este texto.', 'implementacao');
+    // Na Analise QA tambem (`entrandoEmValidacaoSemEntrega` do Worker): o QA testa por este texto.
+    if (destino === 'analise_qa' && !impl) return falha('Descreva o que foi implementado — o QA testa por este texto.', 'implementacao');
     var VI = mod(c, 'VINCULO');
     /* A DEPENDENCIA BARRA O PM/PO, E NAO A AREA (10/12/2026, `checkDepBlock`). */
     if (destino === 'validacao' && VI && VI.abertos(c.lista || [], m.id).length) {
       return falha('Conclua a dependência antes de avançar: "' + (VI.abertos(c.lista || [], m.id)[0].titulo || '') + '".');
     }
     var HO = mod(c, 'HOMOLOGACAO');
-    var hb = HO ? HO.barra(m, destino, c.hoje) : null;
+    var semHomolog = naEsteira && caminhoQa(m) === 'spike';
+    var hb = HO && !semHomolog ? HO.barra(m, destino, c.hoje) : null;
     if (hb) return falha(hb.motivo, hb.campo === 'etapa' ? 'destino' : hb.campo);
     var SP = mod(c, 'SPRINTPO');
     var ta = SP ? SP.travaDeAlocacao(m, col, destino, c.hoje, { produto: !!c.dono }) : null;
@@ -667,7 +711,8 @@
     if (ent) p.entregue_em = ent;
     if (impl) p.implementacao = impl;
     if (txt(a.resumo)) p.resumo_entrega = txt(a.resumo);
-    return { ok: true, patch: p, msg: destino === 'validacao' ? 'Entregue para validação do PM/PO.' : 'Entregue para a Validação da área.' };
+    return { ok: true, patch: p, msg: destino === 'validacao' ? 'Entregue para validação do PM/PO.' :
+             destino === 'analise_qa' ? 'Entregue para a Análise QA.' : 'Entregue para a Validação da área.' };
   }
 
   /* O CASO DE USO DE "EM APROVACAO DE REQUISITOS" — COPIA DE `cuMarcar`
@@ -764,7 +809,7 @@
      select do dev pede ao escolher uma validacao; ou `negar`, com o motivo
      (o `field-negada` do admin). A entrega so sai de Em andamento ou da area,
      que e o que a regra `entregar` aceita. */
-  var ROTULO_DO_DEV = { em_andamento: 'Em Andamento', validacao_area: 'Mandar para a área conferir', validacao: 'Entregar para validação' };
+  var ROTULO_DO_DEV = { em_andamento: 'Em Andamento', analise_qa: 'Entregar para o QA', validacao_area: 'Mandar para a área conferir', validacao: 'Entregar para validação' };
   function etapasDoSeletor(m, c) {
     var papel = txt((c || {}).papel);
     var atual = etapa(m);
@@ -777,7 +822,7 @@
     if (!ehDev(c) || !m || ehEpico(m)) return [];
     if (['validacao', 'release', 'concluido', 'negada'].indexOf(atual) >= 0 || soLeitura(m, c)) return [];
     var entrega = destinosDeEntrega(m, c);
-    return ETAPAS_DO_DEV.filter(function (e) {
+    return ['em_andamento', 'analise_qa', 'validacao_area', 'validacao'].filter(function (e) {
       return e !== atual && (e === 'em_andamento' || entrega.indexOf(e) >= 0);
     }).map(function (e) { return { v: e, r: ROTULO_DO_DEV[e], via: e === 'em_andamento' ? 'mover' : 'entregar' }; });
   }
@@ -1193,7 +1238,8 @@
   function podeSoltar(m, destino, c) {
     if (!ehDev(c)) return true;
     if (salesOpsLivre(m, c)) return destino !== 'negada';
-    return ETAPAS_DO_DEV.indexOf(destino) >= 0 && !travaSprintDoDev(m, destino, c);
+    var qaEntrega = destino === 'analise_qa' && destinosDeEntrega(m, c).indexOf(destino) >= 0;
+    return (ETAPAS_DO_DEV.indexOf(destino) >= 0 || qaEntrega) && !travaSprintDoDev(m, destino, c);
   }
   /** O card arrasta? O admin arrasta todos; o dev, os do painel dele. */
   function arrastavel(m, c) {
@@ -1214,7 +1260,9 @@
       if (destino === 'negada') return falhaVia('Negar é do PM/PO.', '');
       return { via: (destino === 'validacao' || destino === 'validacao_area') ? 'entregar' : 'mover', destino: destino };
     }
-    if (ETAPAS_DO_DEV.indexOf(destino) < 0) {
+    // A Analise QA recebe a entrega do dev na esteira de QA (EP-035).
+    var qaEntregaD = destino === 'analise_qa' && destinosDeEntrega(m, c).indexOf(destino) >= 0;
+    if (ETAPAS_DO_DEV.indexOf(destino) < 0 && !qaEntregaD) {
       return falhaVia(COLUNAS_BLOQUEADAS_MSG[destino] || 'Esta coluna não é movida pelo Painel Dev.', '');
     }
     var ts = travaSprintDoDev(m, destino, c);
@@ -2343,7 +2391,8 @@
         recusa(m, { erro: hb ? hb.motivo : 'Daqui não há para onde entregar.', campo: hb && hb.campo });
         return;
       }
-      var NOTA = { validacao_area: 'A área (quem pediu) confere primeiro. Pede as horas e o que foi implementado.',
+      var NOTA = { analise_qa: 'O QA testa primeiro. Pede as horas e o que foi implementado.',
+                   validacao_area: 'A área (quem pediu) confere primeiro. Pede as horas e o que foi implementado.',
                    validacao: 'Vai direto ao PM/PO. Pede as horas e o que foi implementado.' };
       var campos = [];
       if (ds.length > 1 || H.colunaDe(m) === 'em_andamento') {
