@@ -3458,20 +3458,13 @@ function travaMovimentosQa(recebido, servidor, ident, papelConta, quem, opcoes) 
     const r = validouArea ? { ok: true, tipo: 'passo', quem: 'qa' } : movimentoQa(m, de, para, papeisQa(ident, papelConta, m), motivo);
     if (!r.ok) { recusas.push({ id: m.id, codigo: m.codigo || m.id, de, para, motivo: r.motivo, campo: r.campo || '' }); continue; }
     if (r.tipo === 'antes') continue;
-    /* O PASSO DO QA LEVA O ROTEIRO E A EVIDENCIA (AX-2653): sem eles, recusa. */
-    if (r.tipo === 'passo' && r.quem === 'qa' && !validouArea && (roteiro.length < 10 || !evidencias.length)) {
-      recusas.push({ id: m.id, codigo: m.codigo || m.id, de, para, campo: !evidencias.length ? 'evidencia' : 'roteiro',
-                     motivo: 'Para seguir, informe o roteiro testado (pelo menos 10 caracteres) e anexe ao menos uma evidência (print, vídeo ou log).' });
+    /* O PASSO DO QA LEVA A ANALISE ESCRITA (AX-2653; espaco do QA, 22/12/2026:
+       "texto obrigatorio, anexo opcional"). A validacao da release so tem a obs,
+       opcional, e nao pede mais o checklist (22/12/2026). */
+    if (r.tipo === 'passo' && r.quem === 'qa' && !validouArea && de !== 'teste_release' && roteiro.length < 10) {
+      recusas.push({ id: m.id, codigo: m.codigo || m.id, de, para, campo: 'roteiro',
+                     motivo: 'Para aprovar, escreva a análise do QA: o que foi testado (pelo menos 10 caracteres). O anexo é opcional.' });
       continue;
-    }
-    // CONCLUIR DEPOIS DO TESTE DE RELEASE pede o checklist completo (AX-2654).
-    if (r.tipo === 'passo' && r.quem === 'qa' && de === 'teste_release' && para === 'concluido') {
-      const faltaCk = checklistReleaseFalta(checklist || {});
-      if (faltaCk.length) {
-        recusas.push({ id: m.id, codigo: m.codigo || m.id, de, para, campo: 'checklist',
-                       motivo: 'Checklist do release incompleto: ' + faltaCk.join(', ') + '.' });
-        continue;
-      }
     }
     // O que fecha a passagem aberta: resultado, motivo, roteiro e evidencias.
     const aberta = passagemAberta(m);

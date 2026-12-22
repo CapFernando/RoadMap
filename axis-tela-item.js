@@ -145,6 +145,16 @@
       '.axa .it-ent-t{padding:12px 14px;border-radius:12px;background:var(--sf2);font-size:14px;line-height:22px;color:var(--tx);white-space:pre-wrap;overflow-wrap:anywhere}',
       '.axa .it-ent-t.vz{font-size:13px;color:var(--tx3)}',
       '.axa .it-ent-ac{display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end;padding-top:12px;border-top:1px solid var(--bd)}',
+      // O ESPACO DO QA (22/12/2026): tres colunas, a da etapa atual destacada.
+      '.axa .it-qa-g{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}',
+      '.axa .it-qa-c{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--bd);border-radius:12px;min-width:0}',
+      '.axa .it-qa-c.on{border-color:rgba(var(--ac-rgb),.6);background:rgba(var(--ac-rgb),.06)}',
+      '.axa .it-qa-c.pula{opacity:.6}',
+      '.axa .it-qa-st{font-size:13px;line-height:20px;color:var(--tx2);overflow-wrap:anywhere}',
+      '.axa .it-qa-st b{color:var(--tx)}',
+      '.axa .it-qa-c textarea{min-height:84px}',
+      '.axa .it-qa-ac{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}',
+      '@container app (max-width: 900px){.axa .it-qa-g{grid-template-columns:minmax(0,1fr)}.axa .it-qa-ac > *{flex:1 1 130px;min-height:44px}}',
       // Discovery: rotulo e valor em duas colunas; no celular, um embaixo do outro.
       '.axa .it-disc{display:grid;grid-template-columns:minmax(120px,190px) minmax(0,1fr);gap:8px 14px;font-size:13.5px;line-height:20px}',
       '.axa .it-disc > dt{color:var(--tx3);font-weight:700;font-size:12.5px}',
@@ -1218,8 +1228,10 @@
   var COR_AVISO = { espera: ['wn', 'hourglass'], aprovada: ['ok', 'check'], rejeitada: ['dg', 'undo'], 'no-ar': ['ok', 'rocket'], 'fora-ar': ['', 'info'], nota: ['', 'info'] };
   function entregaSec(m, ctx) {
     var col = H.colunaDe(m);
-    if (['validacao_area', 'validacao', 'release', 'concluido'].indexOf(col) < 0) return '';
+    // Na Analise QA e no Teste de Release o QA le a entrega antes de decidir (espaco do QA, 22/12/2026).
+    if (['analise_qa', 'validacao_area', 'validacao', 'release', 'teste_release', 'concluido'].indexOf(col) < 0) return '';
     var AC = window.AXIS_ACOES;
+    var noEspacoQa = !!(AC && AC.espacoQa && AC.espacoQa(m, AC.contexto()));
     var admin = ctx.papel === 'admin';
     // Quem decide le "aguardando a sua validacao"; os outros, o fato (o `leitura` do admin).
     var decide = col === 'validacao' ? admin : col === 'validacao_area' ? (admin || (ctx.papel === 'dev' && H.minha(m))) : false;
@@ -1240,7 +1252,7 @@
       bt = AC.botao('devolver', m, 'Devolver ao dev', 'btn perigo', { ico: 'undo', titulo: 'Volta para o dev, com o motivo que ele vai ler' }) +
            (semVal ? AC.botao('validar', m, 'Concluir sem produção', 'btnp', { ico: 'check', titulo: 'Sem validação da área: conclui só como homologação, sem Release' })
                    : AC.botao('validar', m, 'Aprovar entrega', 'btnp ok', { ico: 'check', titulo: 'Aprova com o seu nome: o que já está em produção conclui; o resto vai para a Release' }));
-    } else if (AC && col === 'validacao_area' && AC.disponiveis(m).some(function (d) { return d.acao === 'validarArea'; })) {
+    } else if (AC && col === 'validacao_area' && !noEspacoQa && AC.disponiveis(m).some(function (d) { return d.acao === 'validarArea'; })) {
       /* O ESPACO DA VALIDACAO (22/12/2026): texto e evidencias opcionais, e o
          botao Validado (QA ou produto), que ja envia ao PM/PO. */
       vaBloco = '<div class="it-va" data-va-bloco style="display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--bd);border-radius:12px">' +
@@ -1441,22 +1453,113 @@
     });
   }
 
+  /* ═══ O ESPACO DO QA (22/12/2026) ═══════════════════════════════════════
+     "Criar um espaco apenas de QA: um quadro dividido contendo todas as acoes
+     necessarias do QA" — Analise QA (Aprovado avanca; Negado volta ao dev em
+     Em andamento), Validacao da area (Validado, que da a tag, com texto e
+     anexo) e Validacao da release (obs opcional). Quem nao age ve o que ja
+     aconteceu em cada coluna. Os botoes sao gestos de axis-acoes.js. */
+  var QA_ARQ_ACEITA = '.png,.jpg,.jpeg,.gif,.webp,.pdf,.mp4,.webm,.log,.txt';
+  function ultimaPassagem(m, etapa) {
+    var l = Array.isArray(m.qa_testes) ? m.qa_testes : [];
+    for (var i = l.length - 1; i >= 0; i--) if (l[i] && l[i].etapa === etapa) return l[i];
+    return null;
+  }
+  function statusPassagem(p, vazio) {
+    if (!p) return vazio;
+    var quem = p.qa ? H.esc(p.qa) : 'QA';
+    var quando = p.fim_em ? ' em ' + H.esc(H.dma(String(p.fim_em).slice(0, 10))) : '';
+    var nota = p.motivo || p.roteiro ? '<br><span class="dim">' + H.esc(String(p.motivo || p.roteiro).slice(0, 240)) + '</span>' : '';
+    if (p.resultado === 'aprovado') return '<b>Aprovado</b> por ' + quem + quando + nota;
+    if (p.resultado === 'devolvido') return '<b>Negado</b> por ' + quem + quando + ' — voltou ao dev' + nota;
+    if (p.resultado === 'reprovado') return '<b>Reprovado no release</b> por ' + quem + quando + nota;
+    if (p.resultado === 'movido') return '<b>Movido</b>' + quando + nota;
+    return p.inicio_em ? '<b>Testando</b> · ' + quem : '<b>Na fila</b> · ' + quem;
+  }
+  function qaCampos(id, rotulo, dica, obrig) {
+    return '<label class="note" for="' + id + '">' + rotulo + '</label>' +
+      '<textarea class="in" id="' + id + '" data-qa-texto rows="3" maxlength="4000" placeholder="' + H.esc(dica) + '"' + (obrig ? ' aria-required="true"' : '') + '></textarea>' +
+      '<label class="note" for="' + id + '-arq">Anexos (opcional): print, vídeo, PDF ou log</label>' +
+      '<input type="file" id="' + id + '-arq" data-qa-arq multiple accept="' + QA_ARQ_ACEITA + '">';
+  }
+  function qaSec(m, ctx) {
+    var AC = window.AXIS_ACOES;
+    var e = AC && AC.espacoQa ? AC.espacoQa(m, AC.contexto()) : null;
+    if (!e) return '';
+    var col = H.colunaDe(m);
+    var cam = e.caminho;
+    var HO = window.HOMOLOGACAO;
+    var coluna = function (on, pula, titulo, corpo) {
+      return '<div class="it-qa-c' + (on ? ' on' : '') + (pula ? ' pula' : '') + '" data-qa-bloco' + (on ? ' aria-current="step"' : '') + '>' +
+        '<span class="it-ent-l">' + titulo + '</span>' + corpo + '</div>';
+    };
+    // 1 · ANALISE QA
+    var pa = ultimaPassagem(m, 'analise_qa'), c1;
+    if (cam === 'fix') c1 = '<div class="it-qa-st">Sustentação não passa pela Análise QA: vai direto à Validação da área.</div>';
+    else if (e.analise) {
+      var ab = AC.passagemAbertaQa ? AC.passagemAbertaQa(m) : null;
+      c1 = '<div class="it-qa-st">' + statusPassagem(pa, '<b>Na fila</b>') + '</div>' +
+        qaCampos('it-qa-an', 'Análise do QA — obrigatória para aprovar; no Negado é o motivo que o dev lê',
+                 'O que foi testado, em que ambiente, o que passou ou falhou', true) +
+        '<div class="it-qa-ac">' + (ab && !ab.inicio_em ? AC.botao('iniciarTeste', m, 'Iniciar teste', 'btn', { ico: 'clock', titulo: 'Marca o início do teste' }) : '') +
+        AC.botao('qaNegar', m, 'Negado', 'btn perigo', { ico: 'undo', titulo: 'Volta ao dev (Em andamento) com o motivo escrito' }) +
+        AC.botao('qaAprovar', m, 'Aprovado', 'btnp ok', { ico: 'check', titulo: 'Avança para ' + ((H.ETAPA_POR_ID[e.proximo] || {}).rotulo || e.proximo) }) + '</div>';
+    } else c1 = '<div class="it-qa-st">' + statusPassagem(pa, col === 'em_andamento' ? 'Aguardando a entrega do dev.' : col === 'analise_qa' ? '<b>Na fila</b> · ' + H.esc(m.qa || 'sem QA') : '—') + '</div>';
+    // 2 · VALIDACAO DA AREA
+    var c2, vReg = HO && HO.validacaoArea ? HO.validacaoArea(m) : null;
+    var podeArea = col === 'validacao_area' && AC.disponiveis(m).some(function (d) { return d.acao === 'validarArea'; });
+    if (cam === 'spike') c2 = '<div class="it-qa-st">Spike não passa pela Validação da área.</div>';
+    else if (vReg) c2 = '<div class="it-qa-st"><span class="tag ok">Validado na área</span> por <b>' + H.esc(vReg.por) + '</b>' + (vReg.em ? ' em ' + H.esc(H.dma(String(vReg.em).slice(0, 10))) : '') +
+      (vReg.texto ? '<br><span class="dim">' + H.esc(String(vReg.texto).slice(0, 240)) + '</span>' : '') + '</div>';
+    else if (podeArea) c2 = '<div data-va-bloco style="display:flex;flex-direction:column;gap:8px">' +
+      '<label class="note" for="it-va-texto">Observação (opcional)</label>' +
+      '<textarea class="in" id="it-va-texto" data-va-texto rows="3" maxlength="1000" placeholder="Ex.: conferido em homologação com a área em 22/12"></textarea>' +
+      '<label class="note" for="it-va-arq">Anexos (opcional): print, vídeo, PDF ou log</label>' +
+      '<input type="file" id="it-va-arq" data-va-arq multiple accept="' + QA_ARQ_ACEITA + '">' +
+      '<div class="it-qa-ac">' + AC.botao('validarArea', m, 'Validado', 'btnp ok', { ico: 'check', titulo: 'Marca a entrega como validada (tag), com o seu nome, e já envia ao PM/PO' }) + '</div></div>';
+    else c2 = '<div class="it-qa-st">' + (col === 'validacao_area' ? '<b>Aguardando a validação</b> do QA ou do produto.' : '—') + '</div>';
+    // 3 · VALIDACAO DA RELEASE
+    var pr = ultimaPassagem(m, 'teste_release'), c3;
+    if (cam === 'spike') c3 = '<div class="it-qa-st">Spike conclui no PM/PO, sem release.</div>';
+    else if (e.release) c3 = '<div class="it-qa-st">' + statusPassagem(pr, '<b>Na fila</b>') + '</div>' +
+      qaCampos('it-qa-rl', 'Observação (opcional)' + (e.reprova ? ' — para reprovar, o motivo e ao menos um anexo' : e.devolve ? ' — para devolver, o motivo' : ''),
+               'Ex.: conferido em produção após o deploy de 22/12', false) +
+      '<div class="it-qa-ac">' +
+      (e.reprova ? AC.botao('qaReprovar', m, 'Reprovar', 'btn perigo', { ico: 'x', titulo: 'Conclui como reprovado e abre a Sustentação ligada' }) : '') +
+      (e.devolve ? AC.botao('qaNegar', m, 'Devolver ao dev', 'btn perigo', { ico: 'undo', titulo: 'Volta ao dev (Em andamento) com o motivo escrito' }) : '') +
+      AC.botao('qaAprovar', m, 'Validado', 'btnp ok', { ico: 'check', titulo: 'Valida a release e conclui o card' }) + '</div>';
+    else c3 = '<div class="it-qa-st">' + (m.release_resultado ? '<b>' + H.esc(m.release_resultado.resultado || '') + '</b>' + (m.release_resultado.por ? ' por ' + H.esc(m.release_resultado.por) : '')
+      : statusPassagem(pr, col === 'release' ? 'Aguardando o deploy (Release).' : '—')) + '</div>';
+    return '<section class="it-sec" id="it-qa" aria-labelledby="it-qa-t">' +
+      '<h2 class="it-h2" id="it-qa-t">ESPAÇO DO QA' + (m.qa ? ' <span class="note">· ' + H.esc(m.qa) + '</span>' : '') + '</h2>' +
+      '<div class="it-qa-g">' +
+      coluna(col === 'analise_qa', cam === 'fix', '1 · ANÁLISE QA', c1) +
+      coluna(col === 'validacao_area', cam === 'spike', '2 · VALIDAÇÃO DA ÁREA', c2) +
+      coluna(col === 'teste_release', cam === 'spike', '3 · VALIDAÇÃO DA RELEASE', c3) +
+      '</div></section>';
+  }
+
   function principal(m, ctx) {
     var sp = separa(m.descricao);
     /* Na validacao (area ou PM/PO) a entrega vem PRIMEIRO — e o que se le
        antes de decidir, como a aba Entrega do admin, que abre ja nela; depois
        de concluida ela fica abaixo do que foi pedido. */
     var ent = entregaSec(m, ctx);
-    var noTopo = ['validacao', 'validacao_area'].indexOf(H.colunaDe(m)) >= 0;
+    var noTopo = ['validacao', 'validacao_area', 'analise_qa', 'teste_release'].indexOf(H.colunaDe(m)) >= 0;
+    // O ESPACO DO QA vem antes de tudo nas etapas do QA; nas outras, depois da entrega.
+    var qa = qaSec(m, ctx);
+    var qaTopo = ['analise_qa', 'validacao_area', 'teste_release'].indexOf(H.colunaDe(m)) >= 0;
     // O codigo no git sobe para o topo junto com a entrega, e quando ha pendencia para o dev.
     var git = gitSec(m, ctx);
     var gitTopo = noTopo || !!m.git_pendencia;
     var h = (noTopo ? ent : '') + sec('DESCRIÇÃO', sp.desc ? '<p class="it-desc">' + descHTML(sp.desc) + '</p>' : '<span class="note">Sem descrição registrada.</span>');
     if (gitTopo) h = git + h;
+    if (qaTopo) h = qa + h;
     h += casoUso(m, ctx);
     if (sp.crit.length) h += sec('CRITÉRIOS DE ACEITE', sp.crit.map(function (l) { return '<div class="it-crit">' + critHTML(l) + '</div>'; }).join(''));
     h += discoverySec(m);
     if (!noTopo) h += ent;
+    if (!qaTopo) h += qa;
     if (!gitTopo) h += git;
 
     h += grillSec(m);
