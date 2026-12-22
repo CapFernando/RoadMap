@@ -59,7 +59,8 @@
        validacao, e com isso tirava da TV 21 tasks com a flag desta sprint (11
        delas em andamento, de volta da validacao). Entregue = concluida, em
        validacao (area ou PM/PO) ou pausada, a mesma regra do placar. */
-    var ENTREGUE = ['concluido', 'release', 'validacao', 'validacao_area'];
+    // A esteira de QA (22/12/2026): Analise QA e Teste de Release tambem sao entrega.
+    var ENTREGUE = ['concluido', 'release', 'teste_release', 'validacao', 'validacao_area', 'analise_qa'];
     var ehEntregue = function (m) {
       var e = o.etapa(m);
       return ENTREGUE.indexOf(e) >= 0 || (!!iso(m.pausado_em) && e !== 'negada');
