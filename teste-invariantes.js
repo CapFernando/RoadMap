@@ -33091,6 +33091,21 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        'o botao fica na coluna da Analise QA, e o card mostra a tag e as tasks abertas depois');
   }
 
+  /* ═══ APROVADO DA ANALISE QA PARA A AREA (22/12/2026) ═══════════════════
+   * "Quando o QA preenche os campos e clica em Aprovado da erro 'Informe a
+   * etapa de destino'": o mapa etapa -> status do servidor nao tinha a
+   * Validacao da area, e a rota qa-mover recusava o destino. */
+  {
+    sec('qa-mover: toda etapa da esteira de QA e destino valido no servidor');
+    const W = fs.readFileSync(__dirname + '/cloudflare-worker/worker.js', 'utf8');
+    const SPS = new Function(corpo(W, 'const SP_PARA_STATUS = {').replace(/^const /, 'var ') + '; return SP_PARA_STATUS;')();
+    const QAM = new Function(corpo(W, 'const QA_MATRIZ = {').replace(/^const /, 'var ') + '; return QA_MATRIZ;')();
+    const falta = [];
+    Object.keys(QAM).forEach(c => Object.keys(QAM[c]).forEach(de => Object.keys(QAM[c][de]).concat([de]).forEach(e => { if (!SPS[e] && falta.indexOf(e) < 0) falta.push(e); })));
+    ok(!falta.length, 'toda etapa da matriz do QA (origem e destino) esta no SP_PARA_STATUS', falta.join(', '));
+    ok(SPS.validacao_area === 'iniciada', 'a Validacao da area tem o status das telas (iniciada)');
+  }
+
   Promise.all(pendentes).then(() => {
     console.log('\n' + (falhas ? falhas + ' INVARIANTE(S) VIOLADA(S)' : 'todas as invariantes de pe'));
     process.exit(falhas ? 1 : 0);
