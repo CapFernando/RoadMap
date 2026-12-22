@@ -5972,8 +5972,8 @@ ok(/PRAZO\.diasDeAtraso\(maisAntiga, statusKey\(maisAntiga\)/.test(ADMIN),
      'e validacao_area tambem nao — quem deve a resposta ali e a area',
      JSON.stringify(corre));
 })();
-ok(/ETAPAS_APOS_O_DEV = \['validacao', 'release', 'concluido'\]/.test(PRZ),
-   'validacao, release e conclusao medem pela entrega do dev, e nao por hoje');
+ok(/ETAPAS_APOS_O_DEV = \['analise_qa', 'validacao', 'release', 'teste_release', 'concluido'\]/.test(PRZ),
+   'Analise QA, validacao, release, Teste de Release e conclusao medem pela entrega do dev, e nao por hoje');
 
 /* ═══ O CARIMBO DA ENTREGA, EXECUTADO ═══════════════════════════════════════
  *
@@ -6117,8 +6117,8 @@ ok(/sp === 'concluido' && !String\(m\.entregue_em \|\| ''\)\.trim\(\)/.test(WC),
 
 // A API tambem congela o atraso: ela contava contra HOJE e o numero crescia todo
 // dia para quem ja tinha entregado.
-ok(/const ref = \(\(etapa === 'validacao' \|\| etapa === 'release'\) && \/\^\\d\{4\}-\\d\{2\}-\\d\{2\}\$\/\.test\(entregue\)\)/.test(WC),
-   'a API mede o atraso pela entrega quando a demanda esta em validacao');
+ok(/const ref = \(\['analise_qa', 'validacao', 'release', 'teste_release'\]\.includes\(etapa\) && \/\^\\d\{4\}-\\d\{2\}-\\d\{2\}\$\/\.test\(entregue\)\)/.test(WC),
+   'a API mede o atraso pela entrega quando a demanda esta em validacao (e na Analise QA e no Teste de Release)');
 ok(/atrasada: diasDeAtraso\(m, hojeBR\(\)\) > 0/.test(WC),
    'e `atrasada` da API sai da mesma conta');
 
@@ -10782,11 +10782,12 @@ sec('Demanda herdada do mes anterior (16 vivas sumiam do Gantt em 01/08)');
      qualquer outra aberta. Sem a correcao, 15 demandas sumiriam da conta de
      herdadas na virada, em silencio. */
   // E o Release (11/12/2026): aprovada, mas aberta ate o codigo chegar a main.
-  ok(P.ETAPAS_QUE_HERDAM.length === P.ETAPAS_QUE_CORREM.length + 3 &&
+  // E a esteira de QA (22/12/2026): a Analise QA e o Teste de Release tambem atravessam a virada abertos.
+  ok(P.ETAPAS_QUE_HERDAM.length === P.ETAPAS_QUE_CORREM.length + 5 &&
      P.ETAPAS_QUE_CORREM.every((e) => P.ETAPAS_QUE_HERDAM.includes(e)) &&
-     P.ETAPAS_QUE_HERDAM.includes('validacao') &&
+     P.ETAPAS_QUE_HERDAM.includes('validacao') && P.ETAPAS_QUE_HERDAM.includes('analise_qa') && P.ETAPAS_QUE_HERDAM.includes('teste_release') &&
      P.ETAPAS_QUE_HERDAM.includes('validacao_area') && P.ETAPAS_QUE_HERDAM.includes('release'),
-     'a lista da heranca e a do atraso mais as DUAS validacoes e o Release, e nada alem',
+     'a lista da heranca e a do atraso mais as DUAS validacoes, a Analise QA, o Release e o Teste de Release, e nada alem',
      P.ETAPAS_QUE_HERDAM.join(', '));
 
   const ax165 = { entrega: '2026-08-07', status_planejamento: 'validacao',
@@ -32922,6 +32923,39 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        'o clique na trava avisa, a trava velha se solta e a solta por tempo nao apaga a do clique novo');
     ok(/gravouCiclo\(await H\.gravar\(c\.patch, \{ raiz: c\.raiz, ok: false \}\), c\.msg\)/.test(SPT) && /ciclo_revertido/.test(SPT),
        'iniciar so anuncia "em curso" quando o servidor nao reverteu o ciclo');
+  }
+
+  /* ═══ A ESTEIRA DE QA NA SPRINT (22/12/2026) ═════════════════════════════
+   * "Quando o dev movimentar para Analise QA, deve-se considerar demanda
+   * entregue a nao ser que volte. (...) Agora aumenta Analise QA e Validacao
+   * da release no quadro de sprint." */
+  {
+    sec('Sprint: Analise QA conta como entrega (aguardando); Teste de Release como validada');
+    const SP = require('./sprint.js');
+    const r = 'S4-12-2026';
+    const base = { id: 'x', dev: 'Ana', sprint_po: r, sprint_po_historico: [{ sprint: r, em: '2026-12-21' }],
+                   primeira_validacao_em: '2026-12-22', entregue_em: '2026-12-22T12:00:00Z', poker_pontos: 3 };
+    const sit = (e) => SP.situacaoNaSprint(Object.assign({}, base, { status_planejamento: e }), r, e, [], null);
+    ok(sit('analise_qa') === 'aguardando' && sit('validacao_area') === 'aguardando' && sit('validacao') === 'aguardando',
+       'na Analise QA a entrega conta na sprint, aguardando a validacao (como a area e o PM/PO)', sit('analise_qa'));
+    ok(sit('teste_release') === 'entregue' && sit('release') === 'entregue', 'no Teste de Release conta como validada, como a Release');
+    const devolvida = Object.assign({}, base, { status_planejamento: 'em_andamento' });
+    ok(SP.situacaoNaSprint(devolvida, r, 'em_andamento', [], null) === 'em_curso', 'devolvida pelo QA ao dev deixa de contar como entrega (volta a em curso)');
+    const bal = SP.balancoDaSprint({ melhorias: [Object.assign({}, base, { id: 'a', status_planejamento: 'analise_qa' }),
+                                                 Object.assign({}, base, { id: 'b', status_planejamento: 'teste_release' })] }, r);
+    ok(bal.aguardando.length === 1 && bal.entregues.length === 1 && !bal.pendentes.length,
+       'o fechamento nao trata a Analise QA nem o Teste de Release como pendentes', JSON.stringify({ a: bal.aguardando.length, e: bal.entregues.length, p: bal.pendentes.length }));
+    const CAP = require('./capacidade.js');
+    ok(CAP.liberaPontos(Object.assign({}, base, { status_planejamento: 'teste_release' }), 'teste_release') &&
+       !CAP.liberaPontos(Object.assign({}, base, { status_planejamento: 'analise_qa' }), 'analise_qa'),
+       'pontos: o Teste de Release libera (depois do PM/PO); a Analise QA ainda nao');
+    const PZ = fs.readFileSync(__dirname + '/prazo.js', 'utf8');
+    ok(/ETAPAS_APOS_O_DEV = \['analise_qa', 'validacao', 'release', 'teste_release', 'concluido'\]/.test(PZ) &&
+       /\['analise_qa', 'validacao', 'release', 'teste_release'\]\.includes\(etapa\)/.test(W),
+       'o atraso congela na entrega tambem na Analise QA e no Teste de Release (tela e servidor)');
+    const SPT = fs.readFileSync(__dirname + '/axis-tela-sprints.js', 'utf8'), TVJ = fs.readFileSync(__dirname + '/axis-tela-tv.js', 'utf8');
+    ok(/'teste_release', 'validacao', 'validacao_area', 'analise_qa'\]\.indexOf\(etapa\)/.test(SPT) && /'teste_release', 'validacao', 'validacao_area', 'analise_qa'\]/.test(TVJ),
+       'o burndown da sprint e a TV contam a Analise QA e o Teste de Release como entrega');
   }
 
   Promise.all(pendentes).then(() => {

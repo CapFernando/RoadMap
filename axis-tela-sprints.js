@@ -514,7 +514,8 @@
     var lin = itens.map(function (m) {
       var x = entradaNa(D, m, r);
       var etapa = H.colunaDe(m);
-      var entregue = x.aqui && (etapa === 'concluido' || etapa === 'release' || etapa === 'validacao' || etapa === 'validacao_area');
+      // A esteira de QA (22/12/2026): a Analise QA e o Teste de Release tambem sao entrega.
+      var entregue = x.aqui && ['concluido', 'release', 'teste_release', 'validacao', 'validacao_area', 'analise_qa'].indexOf(etapa) >= 0;
       return { pts: H.pontosDe(m), de: x.em || f.de, sai: x.aqui ? '' : (x.saiuEm || ''),
                ent: entregue ? (C ? C.diaDaEntrega(m) : iso(m.entregue_em || m.concluido_em)) : '' };
     });
@@ -1052,7 +1053,7 @@
 
   function corBarra(m) {
     var e = H.etapaDe(m);
-    var c = (e === 'concluido' || e === 'release') ? 'ok' : (e === 'validacao' || e === 'validacao_area') ? 'wn' : e === 'atrasado' ? 'dg'
+    var c = (e === 'concluido' || e === 'release' || e === 'teste_release') ? 'ok' : (e === 'validacao' || e === 'validacao_area' || e === 'analise_qa') ? 'wn' : e === 'atrasado' ? 'dg'
           : e === 'em_andamento' ? 'ac' : e === 'planejado' ? 'in' : 'pu';
     return 'background:rgba(var(--' + c + '-rgb),.16);border-color:rgba(var(--' + c + '-rgb),.45)';
   }

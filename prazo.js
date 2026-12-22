@@ -57,7 +57,8 @@
 
   // Etapas em que o dev JA SAIU DE CENA. O atraso delas e medido pela entrega,
   // e nao pelo dia de hoje nem pela data da validacao.
-  var ETAPAS_APOS_O_DEV = ['validacao', 'release', 'concluido'];
+  // A esteira de QA (22/12/2026): na Analise QA o dev ja entregou; o Teste de Release vem depois do PM/PO.
+  var ETAPAS_APOS_O_DEV = ['analise_qa', 'validacao', 'release', 'teste_release', 'concluido'];
 
   /* AS ETAPAS QUE ATRAVESSAM A VIRADA DO MES — e uma pergunta DIFERENTE da do
      atraso, e por isso uma lista propria.
@@ -77,7 +78,7 @@
      area nao atrasa (o dev ja fez a parte dele), mas ATRAVESSA a virada do mes
      exatamente como qualquer outra aberta. Sem esta linha, 15 demandas sumiriam
      da conta de herdadas na virada. */
-  var ETAPAS_QUE_HERDAM = ETAPAS_QUE_CORREM.concat(['validacao_area', 'validacao', 'release']);
+  var ETAPAS_QUE_HERDAM = ETAPAS_QUE_CORREM.concat(['analise_qa', 'validacao_area', 'validacao', 'release', 'teste_release']);
 
   /** O RELOGIO PARA NESTA ETAPA? — a pergunta que as telas faziam por conta.
    *

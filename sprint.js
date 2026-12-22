@@ -704,7 +704,7 @@
   /** Onde o time de produto chega sem sprint (ver `travaDeAlocacao`).
    *  Planejado entrou em 24/11/2026: "às vezes vou precisar deixar algo sem
    *  sprint para o dev lançar as horas, pois atuou em task fora da sprint". */
-  var ETAPAS_DE_ENTREGA = ['planejado', 'validacao_area', 'validacao', 'release', 'concluido'];
+  var ETAPAS_DE_ENTREGA = ['planejado', 'analise_qa', 'validacao_area', 'validacao', 'release', 'teste_release', 'concluido'];
 
   function posPlanning(etapa) { return ETAPAS_POS_PLANNING.indexOf(txt(etapa)) >= 0; }
 
@@ -1079,7 +1079,7 @@
     var f = reabertaDe(m);
     return !!f && txt(f.sprint) !== txt(rotulo);
   }
-  var ETAPAS_REENTREGUE = ['validacao_area', 'validacao', 'release', 'concluido'];
+  var ETAPAS_REENTREGUE = ['analise_qa', 'validacao_area', 'validacao', 'release', 'teste_release', 'concluido'];
   function placarForaDoPrazo(dados, rotulo, etapaDe, trilha) {
     var r = txt(rotulo), fech = fechamentoEm(dados), foto = fotoDe(fech, r);
     var q = { rotulo: r, nome: rotuloCurto(r) + ' fora do prazo', total: 0, reentregues: 0, pendentes: 0, concluidas: 0,
@@ -1096,7 +1096,7 @@
       if (e === 'negada') return;
       q.total += 1;
       (reab ? q.itens.reabertas : q.itens.entradas).push(m);
-      if (ETAPAS_REENTREGUE.indexOf(e) >= 0) { q.reentregues += 1; q.itens.reentregues.push(m); if (e === 'concluido' || e === 'release') q.concluidas += 1; }
+      if (ETAPAS_REENTREGUE.indexOf(e) >= 0) { q.reentregues += 1; q.itens.reentregues.push(m); if (validadaPeloPO(e)) q.concluidas += 1; }
       else { q.pendentes += 1; q.itens.pendentes.push(m); }
     });
     q.pct = q.total ? Math.round(q.reentregues / q.total * 100) : null;
@@ -1177,7 +1177,7 @@
    * foram tiradas da S1-12 em 04/12 e voltaram sozinhas no início da S2-12.
    * A mesma porta valia para as vencidas (AX-701 e AX-736 entraram assim na
    * S1-12), e fechou junto.                                                 */
-  var ETAPAS_ENTREGUES = ['concluido', 'negada', 'validacao', 'validacao_area', 'release'];
+  var ETAPAS_ENTREGUES = ['concluido', 'negada', 'analise_qa', 'validacao', 'validacao_area', 'release', 'teste_release'];
 
   function pausadasParaTransbordar(dados, rotulo, opts) {
     var r = txt(rotulo);
@@ -1694,8 +1694,8 @@
       if (!naSprint(m, rotulo) || !contaNaSprint(m, rotulo)) return;
       var e = etapaDe ? etapaDe(m) : txt(m.status_planejamento);
       if (naArea(e)) return;                 // na área: fora do fechamento
-      if (e === 'concluido' || e === 'release') saida.entregues.push(m);   // Release: o PM/PO ja aprovou
-      else if (e === 'validacao') saida.aguardando.push(m);
+      if (validadaPeloPO(e)) saida.entregues.push(m);   // Release: o PM/PO ja aprovou
+      else if (e === 'validacao' || e === 'analise_qa') saida.aguardando.push(m);
       else if (e !== 'negada') saida.pendentes.push(m);
     });
     return saida;
@@ -1909,6 +1909,18 @@
    * `capacidade.js` (REGRA_PONTOS_DESDE). */
   var REGRA_ENTREGA_DESDE = '2026-11-01';
 
+  /* A ESTEIRA DE QA NA SPRINT (22/12/2026): "quando o dev movimentar para
+   * Analise QA, deve-se considerar demanda entregue a nao ser que volte. A
+   * regra da entrega esta em Validacao da area, Validacao PM/PO e Release;
+   * agora aumenta Analise QA e Validacao da release." A Analise QA conta como
+   * entrega aguardando validacao, como a area e o PM/PO (pontos so depois do
+   * PM/PO); o Teste de Release vem depois do PM/PO, como a Release. Devolvida
+   * ao dev, volta a Em andamento e deixa de contar — a regra de sempre. */
+  var ETAPAS_AGUARDANDO = ['analise_qa', 'validacao_area', 'validacao'];
+  var ETAPAS_VALIDADAS = ['release', 'teste_release', 'concluido'];
+  function aguardaValidacao(e) { return ETAPAS_AGUARDANDO.indexOf(txt(e)) >= 0; }
+  function validadaPeloPO(e) { return ETAPAS_VALIDADAS.indexOf(txt(e)) >= 0; }
+
   function primeiraIdaValidacao(m) {
     var pv = iso((m || {}).primeira_validacao_em);
     if (pv) return pv;
@@ -1985,7 +1997,7 @@
       var k = foto[m.id];
       if (!k) return null;
       if (k === 'v') return 'entregue';
-      if (k === 'a') return ((e === 'concluido' || e === 'release') && !concluidaForaDoPrazo(m, r)) ? 'entregue' : 'aguardando';
+      if (k === 'a') return (validadaPeloPO(e) && !concluidaForaDoPrazo(m, r)) ? 'entregue' : 'aguardando';
       if (k === 'p' || k === 'c') return 'em_curso';
       return 'saiu';   // 's' transbordou, 'r' replanejada (fora do total, pelo `carry`)
     }
@@ -1999,8 +2011,8 @@
     var lf = m.lancado_fora_do_prazo;
     if (lf && typeof lf === 'object' && txt(lf.sprint)) {
       if (txt(lf.sprint) !== r) return null;
-      return (e === 'concluido' || e === 'release') ? 'entregue'
-           : (e === 'validacao' || e === 'validacao_area') ? 'aguardando' : 'em_curso';
+      return validadaPeloPO(e) ? 'entregue'
+           : aguardaValidacao(e) ? 'aguardando' : 'em_curso';
     }
     var ida = sprintDaIdaValidacao(m, feriados, fech);
     if (ida === r) {
@@ -2012,10 +2024,10 @@
          estava no fechamento — entregue para validacao —, e a conclusao depois
          dele nao soma fechada nem pontos na sprint fechada. */
       if (e === 'concluido' && concluidaForaDoPrazo(m, r)) return 'aguardando';
-      if (e === 'concluido' || e === 'release') return 'entregue';
+      if (validadaPeloPO(e)) return 'entregue';
       /* Devolvida para ajuste já não está em validação: volta a ser item em
          aberto da sprint (regra de 06/11 — "em validação conta como entrega"). */
-      return (e === 'validacao' || e === 'validacao_area') ? 'aguardando' : 'em_curso';
+      return aguardaValidacao(e) ? 'aguardando' : 'em_curso';
     }
     if (!esteveNaSprint(m, r)) return null;
     /* DEVOLVIDA E LEVADA PARA ESTA SPRINT (10/12/2026): "conta como item em
@@ -2031,9 +2043,9 @@
     }
     if (ida) return 'saiu';
     if (doPO(m) !== r) return 'saiu';
-    if (e === 'concluido' || e === 'release') return 'entregue';   // concluída direto, sem passar por validação
+    if (validadaPeloPO(e)) return 'entregue';   // concluída direto, sem passar por validação
     // Na validação sem data nenhuma (dado antigo, de antes dos carimbos): já saiu da mão do dev.
-    if (e === 'validacao' || e === 'validacao_area') return 'aguardando';
+    if (aguardaValidacao(e)) return 'aguardando';
     return 'em_curso';
   }
 
@@ -2043,7 +2055,7 @@
     return !!f && typeof f === 'object' && txt(f.sprint) === txt(r);
   }
   function situacaoPelaEtapa(e) {
-    return (e === 'concluido' || e === 'release') ? 'entregue' : (e === 'validacao' || e === 'validacao_area') ? 'aguardando' : 'em_curso';
+    return validadaPeloPO(e) ? 'entregue' : aguardaValidacao(e) ? 'aguardando' : 'em_curso';
   }
   /** Entrou na sprint `r` depois do dia da primeira ida para validacao? */
   function entrouDepoisDaEntrega(m, r) {
@@ -2062,7 +2074,7 @@
    *  mostra numa sprint e a conta a poe em outra. */
   function sprintDaEntregaFeita(m, feriados) {
     var e = txt((m || {}).status_planejamento);
-    if (e !== 'validacao_area' && e !== 'validacao' && e !== 'release' && e !== 'concluido') return '';
+    if (!aguardaValidacao(e) && !validadaPeloPO(e)) return '';
     var lf = (m || {}).lancado_fora_do_prazo;
     if (lf && typeof lf === 'object' && txt(lf.sprint)) return '';
     return sprintDaIdaValidacao(m, feriados, null);
@@ -2203,9 +2215,9 @@
       p.pontosTotal += pts;
       if (!pts) p.semPontuacao += 1;
       var aqui = doPO(m) === r;
-      if (aqui && (e === 'concluido' || e === 'release')) {
+      if (aqui && validadaPeloPO(e)) {
         p.validados += 1; p.pontosValidados += pts; p.itens.validados.push(m);
-      } else if (aqui && e === 'validacao') {
+      } else if (aqui && (e === 'validacao' || e === 'analise_qa')) {
         p.aguardando += 1; p.pontosAguardando += pts; p.itens.aguardando.push(m);
       } else if (aqui) {
         p.emCurso += 1; p.itens.emCurso.push(m);
@@ -2287,8 +2299,8 @@
         var a = pega(nome);
         a.total += 1;                      // item inteiro — ver o cabeçalho
         a.pontosTotal += pts / q;          // ponto repartido
-        if (aqui && (e === 'concluido' || e === 'release')) { a.validados += 1; a.pontos += pts / q; }
-        else if (aqui && e === 'validacao') a.aguardando += 1;
+        if (aqui && validadaPeloPO(e)) { a.validados += 1; a.pontos += pts / q; }
+        else if (aqui && (e === 'validacao' || e === 'analise_qa')) a.aguardando += 1;
         else if (aqui) a.emCurso += 1;
         else a.saiu += 1;
         if (q > 1) a.dupla = true;         // a tela avisa por que a coluna não soma
@@ -2372,8 +2384,8 @@
       var aqui = doPO(m) === r;
       var situacao = (aqui && naArea(e)) || (!aqui && saiuPelaArea(m, r)) ? 'na_area'
         : !aqui ? 'saiu'
-        : (e === 'concluido' || e === 'release') ? 'validado'
-        : e === 'validacao' ? 'aguardando'
+        : validadaPeloPO(e) ? 'validado'
+        : (e === 'validacao' || e === 'analise_qa') ? 'aguardando'
         : e === 'negada' ? 'negada' : 'em_curso';
       /* QUEM JÁ ENTREGOU NÃO TEM RISCO DE NÃO ENTREGAR. Acender "prazo
          vencido" num card concluído é ruído sobre fato consumado — e ruído

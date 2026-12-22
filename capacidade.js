@@ -59,8 +59,8 @@
    *  ponto conta como planejado. Backlog e Planning não: ali ainda se discute se
    *  a demanda entra, e contar como plano infla o compromisso com o que pode nem
    *  ser feito. */
-  var ETAPAS_ALOCADA = ['planejado', 'em_andamento', 'validacao_area',
-                        'validacao', 'release', 'concluido'];
+  var ETAPAS_ALOCADA = ['planejado', 'em_andamento', 'analise_qa', 'validacao_area',
+                        'validacao', 'release', 'teste_release', 'concluido'];
 
   /** E aqui o dev já tirou a demanda da mão dele. `validacao` entra porque o
    *  trabalho terminou — a espera do PM/PO não é do dev, a mesma regra do prazo
@@ -72,7 +72,7 @@
    *  em que o card foi para a área — e uma demanda que a área devolvesse teria
    *  contado como entrega que nunca houve. É o mesmo cuidado de
    *  `ETAPAS_ALOCADA` acima: alocado e entregue são perguntas diferentes. */
-  var ETAPAS_ENTREGUE = ['validacao', 'release', 'concluido'];
+  var ETAPAS_ENTREGUE = ['validacao', 'release', 'teste_release', 'concluido'];
 
   /* ═══ A REGRA DE NOVEMBRO — o ponto só entra DEPOIS do PM/PO ════════════════
    *
@@ -182,7 +182,8 @@
   /** O PONTO JÁ PODE SER CONTADO? */
   function liberaPontos(m, etapa) {
     // Release (11/12/2026): o PM/PO ja aprovou — o ponto e liberado como no Concluido.
-    if (regraNova(m)) return etapa === 'concluido' || etapa === 'release';
+    // Teste de Release (esteira de QA, 22/12/2026): vem depois do PM/PO, como a Release.
+    if (regraNova(m)) return etapa === 'concluido' || etapa === 'release' || etapa === 'teste_release';
     return ETAPAS_ENTREGUE.includes(etapa);
   }
 

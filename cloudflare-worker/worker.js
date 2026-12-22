@@ -3185,7 +3185,8 @@ function diasDeAtraso(m, hoje) {
   // Depois de entregue, a referencia e a data da ENTREGA, e nao o dia de hoje:
   // e o que faz o atraso de quem entregou tarde congelar em vez de crescer.
   const entregue = String((m && m.entregue_em) || '').slice(0, 10);
-  const ref = ((etapa === 'validacao' || etapa === 'release') && /^\d{4}-\d{2}-\d{2}$/.test(entregue))
+  // A esteira de QA (22/12/2026): a Analise QA e o Teste de Release tambem sao depois da entrega.
+  const ref = (['analise_qa', 'validacao', 'release', 'teste_release'].includes(etapa) && /^\d{4}-\d{2}-\d{2}$/.test(entregue))
     ? entregue : hoje;
   // O prazo EFETIVO: o combinado mais os dias parados ate `ref`.
   const entrega = prazoEfetivo(m, ref);
