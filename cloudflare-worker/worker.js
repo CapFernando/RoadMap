@@ -1570,9 +1570,12 @@ async function exigePapel(env, body, papeis, headers) {
 // as portas de gravacao. O campo continua existindo porque 5 telas o leem; remover
 // exigiria varrer todas, e nao se troca um problema de dado por um de tela no mesmo
 // passo. Mas ele nao pode mais contradizer a etapa: quem grava nao escolhe o valor.
+/* VALIDACAO DA AREA NO MAPA (22/12/2026): faltava, e a rota `qa-mover` recusava
+   o Aprovado da Analise QA para a area com "Informe a etapa de destino" — a
+   etapa existia em toda tela (`STATUS_DEV`, dev.html), menos aqui. */
 const SP_PARA_STATUS = {
   backlog: 'recebida', levantar_req: 'recebida', planning: 'estimada',
-  planejado: 'estimada', em_andamento: 'iniciada', analise_qa: 'iniciada', validacao: 'iniciada',
+  planejado: 'estimada', em_andamento: 'iniciada', analise_qa: 'iniciada', validacao_area: 'iniciada', validacao: 'iniciada',
   release: 'iniciada', teste_release: 'iniciada', concluido: 'concluida', negada: 'negada',
 };
 
