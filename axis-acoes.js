@@ -2021,8 +2021,28 @@
     };
   }
 
-  /** O passo do espaco do QA: `aprovar` (Aprovado / Validado), `negar` (volta
-   *  ao dev, com o motivo) ou `reprovar` (fix no Teste de Release). */
+  /* A APROVACAO PARCIAL (22/12/2026): o QA aprova o que passou e abre as
+     tasks do que ficou de fora; elas caem em Planejado na proxima sprint, com
+     o mesmo dev e a mencao a este card. Ate 3 por vez nesta caixa. */
+  var PARCIAL_SLOTS = 3;
+  function tasksDaCaixaParcial(v) {
+    var l = [];
+    for (var i = 1; i <= PARCIAL_SLOTS; i++) {
+      var t = txt(v && v['titulo' + i]), f = txt(v && v['falta' + i]);
+      if (t || f) l.push({ titulo: t, falta: f });
+    }
+    return l;
+  }
+  function validaTasksParcial(v) {
+    var l = tasksDaCaixaParcial(v);
+    if (!l.length) return 'Abra ao menos uma task com o que ficou de fora.';
+    if (l.some(function (t) { return t.titulo.length < 5 || t.falta.length < 10; })) return 'Cada task precisa de título (pelo menos 5 caracteres) e do que falta fazer (pelo menos 10).';
+    return '';
+  }
+
+  /** O passo do espaco do QA: `aprovar` (Aprovado / Validado), `parcial`
+   *  (aprovado parcialmente, com tasks novas), `negar` (volta ao dev, com o
+   *  motivo) ou `reprovar` (fix no Teste de Release). */
   async function passoDoEspacoQa(m, el, tipo) {
     var e = espacoQa(m, contexto());
     if (!e || !(e.analise || e.release)) { H.toast('Pela esteira de QA, este card não anda por você agora.', 'erro'); return; }
@@ -2032,13 +2052,29 @@
     var arquivos = fi && fi.files ? Array.prototype.slice.call(fi.files) : [];
     var foco = function (msg) { H.toast(msg, 'erro'); if (ta && ta.focus) ta.focus(); };
     if (tipo === 'aprovar' && e.analise && texto.length < 10) return foco('Para aprovar, escreva a análise do QA: o que foi testado (pelo menos 10 caracteres). O anexo é opcional.');
+    if (tipo === 'parcial' && !e.analise) { H.toast('A aprovação parcial é da Análise QA.', 'erro'); return; }
+    if (tipo === 'parcial' && texto.length < 10) return foco('Para aprovar parcialmente, escreva a análise do QA: o que passou e o que ficou de fora (pelo menos 10 caracteres).');
     if (tipo === 'negar' && texto.length < 10) return foco('Para negar, escreva o motivo (pelo menos 10 caracteres): é o que o dev lê.');
     if (tipo === 'reprovar' && (texto.length < 10 || !arquivos.length)) return foco('Para reprovar no release, escreva o motivo (pelo menos 10 caracteres) e anexe ao menos uma evidência.');
-    if (tipo === 'aprovar' && !e.proximo) { H.toast('Não há passo do QA a partir desta etapa.', 'erro'); return; }
+    if ((tipo === 'aprovar' || tipo === 'parcial') && !e.proximo) { H.toast('Não há passo do QA a partir desta etapa.', 'erro'); return; }
+    var tasks = null;
+    if (tipo === 'parcial') {
+      var campos = [];
+      for (var k = 1; k <= PARCIAL_SLOTS; k++) {
+        campos.push({ nome: 'titulo' + k, rotulo: 'Task ' + k + ' · título' + (k === 1 ? '' : ' (opcional)'), tipo: 'texto', max: 200, obrig: k === 1 });
+        campos.push({ nome: 'falta' + k, rotulo: 'Task ' + k + ' · o que falta fazer', tipo: 'area', linhas: 2, max: 3000, obrig: k === 1 });
+      }
+      var vp = await caixa({ titulo: 'Aprovado parcial · ' + cod(m),
+        texto: cod(m) + ' segue para ' + rotEtapa(e.proximo) + ' com a tag "Aprovado parcial". As tasks abaixo nascem em Planejado na próxima sprint, com o mesmo dev e a menção a ' + cod(m) + '.',
+        campos: campos, ok: 'Aprovar parcialmente', valida: validaTasksParcial });
+      if (!vp) return;
+      tasks = tasksDaCaixaParcial(vp);
+    }
     if (tipo === 'negar' && !(e.analise || e.devolve)) { H.toast('Daqui o card não volta ao dev.', 'erro'); return; }
     if (tipo === 'reprovar' && !e.reprova) { H.toast('Reprovar no release é do fix (Sustentação).', 'erro'); return; }
     var corpo = { id: m.id, codigo: m.codigo || '' };
     if (tipo === 'aprovar') { corpo.etapa = e.proximo; corpo.roteiro = texto; corpo.motivo = ''; }
+    else if (tipo === 'parcial') { corpo.etapa = e.proximo; corpo.roteiro = texto; corpo.motivo = ''; corpo.parcial = true; corpo.tasks = tasks; }
     else if (tipo === 'negar') { corpo.etapa = 'em_andamento'; corpo.motivo = texto; corpo.roteiro = ''; }
     else { corpo.etapa = ''; corpo.reprovar = true; corpo.motivo = texto; corpo.roteiro = ''; }
     if (arquivos.length) {
@@ -2052,7 +2088,10 @@
       var rq = await H.api('qa-mover', corpo);
       if (rq && rq.release) H.toast('Release ' + (rq.release.versao || rq.release.id) + ': relatório com ' + rq.release.cards + ' card(s); GitHub ' + rq.release.git + '.',
                                     /^publicado/.test(rq.release.git) ? '' : 'erro');
-      H.toast(cod(m) + ': ' + (tipo === 'reprovar' ? 'reprovado no release; aberta a Sustentação ' + ((rq && rq.sustentacao && rq.sustentacao.codigo) || '') + '.'
+      var pz = rq && rq.parcial;
+      if (tipo === 'parcial') H.toast(cod(m) + ': aprovado parcialmente — agora em ' + rotEtapa(e.proximo) + '. ' +
+        (pz ? 'Aberta(s) na ' + pz.sprint + ': ' + pz.tasks.map(function (t) { return t.codigo || t.titulo; }).join(', ') + '.' : ''));
+      else H.toast(cod(m) + ': ' + (tipo === 'reprovar' ? 'reprovado no release; aberta a Sustentação ' + ((rq && rq.sustentacao && rq.sustentacao.codigo) || '') + '.'
         : tipo === 'negar' ? 'negado — voltou ao dev (Em andamento).' : 'aprovado — agora em ' + rotEtapa(e.proximo) + '.'));
       try { await H.recarregar(); } catch (_) { AX.desenhar(true); }
     } catch (ex) { H.toast(ex.message || 'Não foi possível gravar.', 'erro'); }
@@ -2155,6 +2194,7 @@
     /* O ESPACO DO QA (22/12/2026): os botoes do quadro do QA no card leem o
        texto e os anexos do proprio bloco e gravam pela rota `qa-mover`. */
     qaAprovar: function (m, el) { return passoDoEspacoQa(m, el, 'aprovar'); },
+    qaParcial: function (m, el) { return passoDoEspacoQa(m, el, 'parcial'); },
     qaNegar: function (m, el) { return passoDoEspacoQa(m, el, 'negar'); },
     qaReprovar: function (m, el) { return passoDoEspacoQa(m, el, 'reprovar'); },
 
