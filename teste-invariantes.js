@@ -24379,6 +24379,25 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(SP.doPO(d2.melhorias[2]) === 'S3-11-2026' && SP.pulos(d2.melhorias[2]) === 2,
        'o carry-over entra na proxima sprint E conta o pulo',
        'passa por `repassar`, e nao escrevendo os campos a mao');
+    /* SO O FECHAMENTO CONTA PULO (22/12/2026): programar a sprint (ir e voltar)
+       nao e rolar; o fechamento marca a entrada que grava. */
+    {
+      const prog = { sprint_po: 'S4-12-2026', sprint_po_historico: [
+        { sprint: 'S4-12-2026', em: '2026-12-16', por: 'F' }, { sprint: 'S5-12-2026', em: '2026-12-22', por: 'F' },
+        { sprint: 'S4-12-2026', em: '2026-12-22', por: 'F' }] };
+      ok(SP.pulos(prog) === 0 && !SP.tagPulo(prog, []), 'programar a sprint (S4 > S5 > S4 na mao) nao conta pulo nem mostra a tag');
+      const fech = { sprint_po: 'S1-01-2027', sprint_po_historico: [
+        { sprint: 'S4-12-2026', em: '2026-12-16', por: 'F' }, { sprint: 'S1-01-2027', em: '2026-12-27', por: 'F', motivo: 'faltou tempo', fechamento: 'S4-12-2026' }] };
+      ok(SP.pulos(fech) === 1, 'o repasse do fechamento conta o pulo');
+      ok(d2.melhorias[2].sprint_po_historico.slice(-1)[0].fechamento === 'S2-11-2026', 'o fechamento marca a entrada que grava (fechamento: a sprint fechada)');
+      const d3 = fdados();
+      const fezD = SP.fechar(d3, 'S2-11-2026', 'Fernando', '2026-11-16',
+        { '3': { destino: 'S3-11-2026', motivo: 'aguardando retorno do banco', dev: 'Outra Pessoa' },
+          '4': { destino: '', motivo: 'despriorizada no comite' } }, etG);
+      const carry3 = (d3.sprints.filter(x => x.rotulo === 'S2-11-2026')[0] || {}).carry || [];
+      ok(fezD.ok && d3.melhorias[2].dev === 'Outra Pessoa' && carry3.some(c => c.dev === 'Outra Pessoa'),
+         'o fechamento troca o dev quando o PM/PO escolhe, e o registro da sprint diz a troca');
+    }
     ok(SP.historico(d2.melhorias[2]).slice(-1)[0].motivo === 'aguardando retorno do banco',
        'e o motivo fica no mesmo passo do historico que o pulo que ele explica');
     /* VOLTAR AO BACKLOG TAMBEM DEIXA RASTRO, e NAO conta como pulo: sair nao e
@@ -28487,8 +28506,14 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       const r = 'S1-11-2026';
       const decA = fechAdm(base(), {}).abrir(r);
       const decB = APP.cicloDecisoesIniciais(SP, base(), r, statusKey, pausada);
-      ok(Object.keys(decA).length > 0 && JSON.stringify(decA) === JSON.stringify(decB),
-         'o fechamento abre com as mesmas decisoes do sprintFecharAbrir: a pausada ja vai para a sprint seguinte, com a pausa como motivo', JSON.stringify(decA) + ' // ' + JSON.stringify(decB));
+      /* O PADRAO E MANTER NA SPRINT (22/12/2026), de proposito diferente do admin
+         antigo: toda pendente ja vem na sprint seguinte (a pausada com a pausa como
+         motivo, como la), e o dev fica o mesmo ate o PM/PO trocar. */
+      const pendA = SP.balancoDaSprint(base(), r, statusKey).pendentes;
+      const segA = Object.values(decA)[0] && Object.values(decA)[0].destino;
+      ok(Object.keys(decA).length > 0 && Object.keys(decA).every(k => decB[k] && decB[k].destino === decA[k].destino && decB[k].motivo === decA[k].motivo) &&
+         pendA.every(m => decB[m.id] && decB[m.id].destino === segA && decB[m.id].dev === ''),
+         'o fechamento abre com toda pendente mantida na sprint seguinte (a pausada com a pausa como motivo, como no sprintFecharAbrir)', JSON.stringify(decA) + ' // ' + JSON.stringify(decB));
       const pend = SP.balancoDaSprint(base(), r, statusKey).pendentes;
       const todas = (destino, motivo) => { const d = {}; pend.forEach((m, i) => { d[m.id] = { destino: typeof destino === 'function' ? destino(i) : destino, motivo: typeof motivo === 'function' ? motivo(i) : motivo }; }); return d; };
       const decs = [decB, todas('', 'Faltou tempo na semana'), todas(i => (i % 2 ? 'S2-11-2026' : ''), i => (i % 3 ? 'Dependia do banco' : 'curto')),

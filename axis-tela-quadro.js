@@ -322,7 +322,9 @@
       '.axa .qd-spb.atr,.axa .qd-mini.atr{border:1px solid var(--dg-t);color:var(--dg-t);font-weight:700}',
       '.axa .qd-mini.atr{padding:1px 5px;border-radius:7px}',
       '.axa .qd-spb.veio,.axa .qd-mini.veio{background:#B42318;border-color:#F97066;color:#fff}',
-      '.axa .chip.c-pulo{font-weight:700;border:1px solid rgba(var(--dg-rgb),.55)}',
+      // A tag do pulo e longa ("veio da S3-12 (desde S1-12) · pulou 2 sprints"): quebra linha
+      // dentro do card em vez de passar da borda (22/12/2026).
+      '.axa .chip.c-pulo{font-weight:700;border:1px solid rgba(var(--dg-rgb),.55);max-width:100%;min-width:0;height:auto;min-height:22px;padding:3px 8px;white-space:normal;line-height:1.3;flex-shrink:1;overflow-wrap:anywhere}',
       '.axa .chip.c-pulo.veio{background:#B42318;border-color:#F97066;color:#fff}',
       '.axa .chip.c-pulo b{font-weight:800}',
       '.axa .qd-proj{cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}',

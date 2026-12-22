@@ -1245,9 +1245,11 @@
          esta fechando: o modulo recusa "empurrar para a propria sprint". */
       var dec = fechDecisoes(D, r);
       var destinos = SP().proximasSprints(H.hoje(), 5, F, SP().rotulosFechados(D)).filter(function (o) { return o.rotulo !== r; });
+      // Os devs para trocar no fechamento: os mesmos do "Direcionar para…" do backlog da sprint.
+      var devsFech = dono ? devsParaDirecionar(D, inativosDevs()) : [];
       var colNao = '<section class="pn"><h2 class="h2">O que não saiu · escolha o destino</h2>' +
         (bal.pendentes.length ? bal.pendentes.map(function (m) {
-          var d = dec[m.id] || { destino: '', motivo: '' };
+          var d = dec[m.id] || { destino: '', motivo: '', dev: '' };
           var rs = SP().riscosDaDemanda(m, r, H.hoje(), raiz.PRAZO).filter(function (x) { return x.chave !== 'sem_pontos'; });
           var n = SP().pulos(m);
           var cab = '<a class="sp-li sp-fd-cab" href="' + H.hrefItem(m) + '"' + (rs.length ? ' title="' + esc(rs.map(function (x) { return x.texto; }).join(' · ')) + '"' : '') + '>' +
@@ -1261,12 +1263,19 @@
           var idDest = 'fd-' + r + '-' + m.id;
           return '<div class="sp-fd">' + cab + '<div class="sp-fd-ed">' +
             '<select class="in" id="' + esc(idDest) + '" data-fech-r="' + esc(r) + '" data-fech-id="' + esc(m.id) + '" data-fech-campo="destino" aria-label="Destino de ' + esc(m.codigo || m.titulo || '') + '">' +
-            '<option value="">Voltar ao backlog</option>' + destinos.map(function (o) {
-              return '<option value="' + esc(o.rotulo) + '"' + (d.destino === o.rotulo ? ' selected' : '') + '>' + esc(curto(o.rotulo) + ' · ' + H.dm(o.de) + '–' + H.dm(o.ate) + (o.agora ? ' · agora' : '')) + '</option>';
+            // O destino ja escolhido que nao esta entre as proximas (fechamento atrasado) entra na lista.
+            (d.destino && !destinos.some(function (o) { return o.rotulo === d.destino; }) ? '<option value="' + esc(d.destino) + '" selected>Manter na ' + esc(curto(d.destino)) + '</option>' : '') +
+            destinos.map(function (o) {
+              return '<option value="' + esc(o.rotulo) + '"' + (d.destino === o.rotulo ? ' selected' : '') + '>' + esc('Manter na ' + curto(o.rotulo) + ' · ' + H.dm(o.de) + '–' + H.dm(o.ate) + (o.agora ? ' · agora' : '')) + '</option>';
+            }).join('') + '<option value=""' + (d.destino ? '' : ' selected') + '>Voltar ao backlog</option></select>' +
+            '<select class="in" data-fech-r="' + esc(r) + '" data-fech-id="' + esc(m.id) + '" data-fech-campo="dev" aria-label="Dev de ' + esc(m.codigo || m.titulo || '') + '">' +
+            '<option value="">' + esc(m.dev ? 'Manter ' + m.dev : 'Sem dev') + '</option>' +
+            devsFech.filter(function (n) { return n !== m.dev; }).map(function (n) {
+              return '<option value="' + esc(n) + '"' + (d.dev === n ? ' selected' : '') + '>Trocar para ' + esc(n) + '</option>';
             }).join('') + '</select>' +
             '<input class="in" type="text" maxlength="300" autocomplete="off" placeholder="Por que não entregou?" value="' + esc(d.motivo) + '"' +
             ' data-fech-r="' + esc(r) + '" data-fech-id="' + esc(m.id) + '" data-fech-campo="motivo" aria-label="Motivo de ' + esc(m.codigo || m.titulo || '') + '"></div></div>';
-        }).join('') + '<span class="note" style="font-size:11.5px">Pausada já vem com destino na ' + esc(curto(seg)) + ' e a pausa como motivo; o PM/PO pode trocar. As outras vão para uma sprint aberta ou voltam ao backlog, cada uma com o motivo (ao menos ' + SP().MIN_MOTIVO_CARRY + ' caracteres).</span>'
+        }).join('') + '<span class="note" style="font-size:11.5px">Cada uma já vem mantida na ' + esc(curto(seg)) + ' com o mesmo dev (a pausada traz a pausa como motivo); troque a sprint, o dev ou mande de volta ao backlog. Toda uma pede o motivo (ao menos ' + SP().MIN_MOTIVO_CARRY + ' caracteres).</span>'
         : H.vazio('check', 'Nada a decidir', 'Tudo entregou ou está em validação. Fechar só carimba a sprint.')) + '</section>';
       var colVai = '<section class="pn"><h2 class="h2">O que fica na sprint</h2>' +
         (bal.entregues.length || bal.aguardando.length
@@ -2035,11 +2044,15 @@
   }
   /** As decisoes com que o fechamento abre (`sprintFecharAbrir`): a PAUSADA
    *  ja vem com destino na sprint seguinte e a pausa como motivo. */
+  /* O PADRAO E MANTER NA SPRINT (22/12/2026): "hoje default aparece voltar ao
+     backlog, e deveria ser manter na sprint". Toda pendente ja vem com destino
+     na sprint seguinte; a pausada traz tambem a pausa como motivo. Voltar ao
+     backlog continua possivel, escolhido de proposito. */
   function cicloDecisoesIniciais(SPm, D, r, etapaDe, pausada) {
     var seg = SPm.sprintSeguinte(r, (D || {}).feriados || []);
     var dec = {};
-    SPm.balancoDaSprint(D, r, etapaDe).pendentes.filter(pausada).forEach(function (m) {
-      dec[m.id] = { destino: seg, motivo: window.PAUSA.motivoTransbordo(m) };
+    SPm.balancoDaSprint(D, r, etapaDe).pendentes.forEach(function (m) {
+      dec[m.id] = { destino: seg, motivo: pausada(m) ? window.PAUSA.motivoTransbordo(m) : '', dev: '' };
     });
     return dec;
   }
@@ -2164,13 +2177,14 @@
     var bal = SP().balancoDaSprint(D, r, H.colunaDe);
     var pts = function (l) { return l.reduce(function (t, m) { return t + (Number(m.poker_pontos) || 0); }, 0); };
     var nVolta = bal.pendentes.filter(function (m) { return !(dec[m.id] || {}).destino; }).length;
+    var nDev = bal.pendentes.filter(function (m) { var d = (dec[m.id] || {}).dev; return d && d !== m.dev; }).length;
     var ok = await caixa({
       titulo: 'Fechar ' + curto(r) + '?', ok: 'Fechar sprint', perigo: true,
       texto: 'Fechada, a sprint não aceita mais entrada nem saída — e não há como reabrir.\n\n' +
         plural(bal.entregues.length, 'entregue', 'entregues') + ' · ' + pts(bal.entregues) + ' pts' +
         (bal.aguardando.length ? '\n' + bal.aguardando.length + ' aguardando você · ' + pts(bal.aguardando) + ' pts (contam nesta sprint ao validar)' : '') +
         (bal.pendentes.length ? '\n' + plural(bal.pendentes.length, 'não entregue', 'não entregues') + ' · ' + pts(bal.pendentes) + ' pts: ' +
-          (bal.pendentes.length - nVolta) + ' para outra sprint, ' + nVolta + ' de volta ao backlog' : '')
+          (bal.pendentes.length - nVolta) + ' para outra sprint, ' + nVolta + ' de volta ao backlog' + (nDev ? ', ' + nDev + ' com dev trocado' : '') : '')
     });
     if (!ok) return;
     var base = await baseFresca();
@@ -2396,7 +2410,7 @@
         var t = e.target, r = t.getAttribute && t.getAttribute('data-fech-r');
         if (!r) return;
         var dec = fechDecisoes(AX.APP.D, r), id = t.getAttribute('data-fech-id');
-        if (!dec[id]) dec[id] = { destino: '', motivo: '' };
+        if (!dec[id]) dec[id] = { destino: '', motivo: '', dev: '' };
         dec[id][t.getAttribute('data-fech-campo')] = t.value;
         fechAtualizaBotao(el, r);
       };
