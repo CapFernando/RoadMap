@@ -244,7 +244,8 @@
 
   // ── Leituras comuns ───────────────────────────────────────────────────
   var ABERTAS_DO_DEV = ['planejado', 'em_andamento'];
-  var EM_VALIDACAO = ['validacao_area', 'validacao'];
+  // `analise_qa` (EP-035): saiu da mao do dev e espera o QA, como as validacoes.
+  var EM_VALIDACAO = ['analise_qa', 'validacao_area', 'validacao'];
 
   function feriados(ctx) { return (ctx.D || {}).feriados || []; }
   function primeiroNome(ctx) {
@@ -421,7 +422,7 @@
         return c === 'em_andamento' || (papel === 'admin' && c === 'validacao');
       });
     }
-    var PESO = { em_andamento: 0, planejado: 1, validacao_area: 2, validacao: 3, planning: 4, levantar_req: 5, backlog: 6, concluido: 9 };
+    var PESO = { em_andamento: 0, planejado: 1, analise_qa: 2, validacao_area: 2, validacao: 3, planning: 4, levantar_req: 5, backlog: 6, concluido: 9 };
     lista.sort(function (a, b) {
       var pa = PESO[H.colunaDe(a)], pb = PESO[H.colunaDe(b)];
       var aa = atrasada(a) || venceHoje(a), ab = atrasada(b) || venceHoje(b);
@@ -683,11 +684,13 @@
   /* AS COLUNAS DO PAINEL DO DEV (`COLUMNS`, dev.html), com a ordem do quadro
      (`ORDEMKB`, a mesma das tres telas): Backlog, Planning, Planejado (com Em
      aprovacao de requisitos), Em andamento, Validacao da area, Validacao PM/PO
-     e Concluido (o do mes). */
+     e Concluido (o do mes). Com a esteira de QA ligada, tambem Analise QA e
+     Teste de Release (`colunasDev`). */
+  function colunasDev(Q) { return !Q ? [] : Q.colunasDev ? Q.colunasDev() : Q.COLUNAS_DEV; }
   function colunasDoPainel(noQuadro, noMes) {
     var Q = window.AXIS_QUADRO;
     var ord = function (l) { return window.ORDEMKB ? ORDEMKB.ordena(l, window.ENTREGAUSU && ENTREGAUSU.data) : l.sort(ordemDeAtencao); };
-    return (Q ? Q.COLUNAS_DEV : []).map(function (c) {
+    return colunasDev(Q).map(function (c) {
       var itens = noQuadro.filter(function (m) { var k = H.colunaDe(m); return c.junto.indexOf(k) >= 0 && (k !== 'concluido' || noMes(m)); });
       return { k: c.k, junto: c.junto, rotulo: c.k === 'concluido' ? 'Concluído no mês' : '', itens: ord(itens) };
     });
@@ -907,7 +910,7 @@
       EST.etapa = (porCol.em_andamento || []).length ? 'em_andamento' : comCard.length ? comCard[0].k : '';
     }
     var andamento = porCol.em_andamento || [];
-    var validacao = (porCol.validacao_area || []).concat(porCol.validacao || []);
+    var validacao = (porCol.analise_qa || []).concat(porCol.validacao_area || [], porCol.validacao || []);
 
     // Pontos entregues no mes: capacidade.porDev, a mesma conta da faixa de
     // produtividade do dev.html (`prodAgrega`).
@@ -1334,7 +1337,7 @@
     if (!m || !Q) return;
     var achar = function () { return el.querySelector('.qd-card[data-qd-id="' + String(m.id).replace(/"/g, '') + '"]'); };
     if (!achar()) { EST.sprint = ''; EST.mostrar = ''; MEU.tipo = MEU.tema = MEU.ano = MEU.mes = MEU.sol = MEU.busca = ''; if (window.AXIS_ACOES && AXIS_ACOES.times) AXIS_ACOES.times(''); }
-    var col = Q.COLUNAS_DEV.find(function (c) { return c.junto.indexOf(H.colunaDe(m)) >= 0; });
+    var col = colunasDev(Q).find(function (c) { return c.junto.indexOf(H.colunaDe(m)) >= 0; });
     if (col) { EST.etapa = col.k; EST.mais[col.k] = true; }
     redesenha(el, ctx);
     var card = achar();
