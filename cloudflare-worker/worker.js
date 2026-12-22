@@ -3344,6 +3344,11 @@ function movimentoQa(m, de, para, papeis, motivo) {
   let passo = ((QA_MATRIZ[caminhoQa(m)] || {})[de] || {})[para];
   // O fix vai ao PM/PO direto so com a homologacao ja registrada (regra de antes da esteira).
   if (!passo && caminhoQa(m) === 'fix' && de === 'em_andamento' && para === 'validacao' && homologada(m)) passo = 'dev';
+  /* JA EM PRODUCAO NAO PASSA PELA RELEASE (22/12/2026): "apos validacao PM/PO
+     precisa ir para Release apenas o que nao estiver em producao". O card com a
+     main comprovada (ou marca de producao), Dados/BI, epico ou justificativa
+     aprovada conclui direto do PM/PO — o mesmo `vaiDiretoAoConcluido` da tela. */
+  if (!passo && de === 'validacao' && para === 'concluido' && naoEsperaRelease(m)) passo = 'pmpo';
   if (passo && (tem(passo) || (passo === 'pmpo' && tem('admin')))) {
     return { ok: true, tipo: 'passo', quem: passo };
   }
@@ -4238,8 +4243,11 @@ const TRAVA_GIT_DEVELOP = ['develop'];
 const TRAVA_RELEASE_DESDE = '2026-12-11';
 /* "aprovar PMPO manda pra concluido, ainda nao manda pra release" (11/12/2026):
  * desligada, sair do PM/PO para o Concluido nao pede a main. O Release que
- * existir continua concluindo sozinho quando o codigo chega a main. */
-const TRAVA_RELEASE_LIGADA = false;
+ * existir continua concluindo sozinho quando o codigo chega a main.
+ * LIGADA EM 22/12/2026: "apos validacao PM/PO precisa ir para Release apenas o
+ * que nao estiver em producao". Concluir direto do PM/PO pede a main comprovada
+ * (ou Dados/BI, epico, justificativa aprovada); o resto vai para a Release. */
+const TRAVA_RELEASE_LIGADA = true;
 const TRAVA_GIT_NOME = { analise_qa: 'Análise QA', validacao_area: 'Validação da área', validacao: 'Validação PM/PO', release: 'Release', teste_release: 'Teste de Release', concluido: 'Concluído' };
 // So o servidor escreve estes campos: as telas mandam o que leram, e o publish devolve o do servidor.
 const TRAVA_GIT_CAMPOS = ['git_prova', 'git_pendencia', 'git_justificativa'];
@@ -4261,6 +4269,10 @@ function justificativaAprovada(m) {
   return !!(m && m.git_justificativa && m.git_justificativa.status === 'aprovada');
 }
 /** Dados/BI nao passa pela trava (entrega de dados nao vive no git). */
+/** Ja em producao (ou sem o que esperar da main): conclui sem passar pela Release. */
+function naoEsperaRelease(m) {
+  return mainComprovada(m) || isentaTravaGit(m) || justificativaAprovada(m);
+}
 function isentaTravaGit(m) {
   // O epico nao tem codigo proprio: o codigo e das subtasks (08/12/2026).
   return !!(m && (m.dados_bi === true || m.epico === true));

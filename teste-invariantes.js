@@ -25731,9 +25731,10 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     // Validar e devolver: os campos do `valDecidir`.
     const val = { id: 'v', codigo: 'AX-1', status_planejamento: 'validacao', dev: 'Ana', horas_realizadas: 8, tipo: 'evolucao' };
     const rv = R_.validar(val, {}, ctx('admin'));
-    ok(rv.ok && rv.patch.status_planejamento === 'concluido' && rv.patch.status === 'concluida' && rv.patch.validado_por === 'Paula PO' &&
-       rv.patch.validado_em === AGORA && rv.patch.concluido_em === AGORA.slice(0, 10) && rv.patch.validacao_obs === '',
-       'validar grava o selo de quem validou e, por enquanto (RELEASE_NO_APROVAR desligado), conclui direto', JSON.stringify(rv.patch));
+    // 22/12/2026: "apos validacao PM/PO precisa ir para Release apenas o que nao estiver em producao".
+    ok(rv.ok && rv.patch.status_planejamento === 'release' && rv.patch.status === 'iniciada' && rv.patch.validado_por === 'Paula PO' &&
+       rv.patch.validado_em === AGORA && !rv.patch.concluido_em && rv.patch.validacao_obs === '',
+       'validar grava o selo de quem validou e, fora de producao, leva ao Release (RELEASE_NO_APROVAR ligado)', JSON.stringify(rv.patch));
     const rvMain = R_.validar(Object.assign({}, val, { git_prova: { main_em: '2026-11-04' } }), {}, ctx('admin'));
     const rvBi = R_.validar(Object.assign({}, val, { dados_bi: true }), {}, ctx('admin'));
     ok(rvMain.ok && rvMain.patch.status_planejamento === 'concluido' && rvMain.patch.concluido_em === '2026-11-05' &&
@@ -32019,10 +32020,11 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       { id: 'p', codigo: 'AX-10', status_planejamento: 'release', primeira_validacao_em: '2026-12-14' } ] };
     const exT = G.travaGitExigencias({ melhorias: servT.melhorias.map(m => Object.assign({}, m, { status_planejamento: 'concluido' })) }, servT)
       .map(x => x.codigo + ':' + x.precisa).join();
-    ok(exT === 'AX-10:main', 'entrega com git: por enquanto (TRAVA_RELEASE_LIGADA desligada) o Aprovar do PM/PO conclui sem a main; o Release que existir conclui com ela', exT);
-    ok(/const TRAVA_RELEASE_LIGADA = false;/.test(W) && /var RELEASE_NO_APROVAR = false;/.test(fs.readFileSync(__dirname + '/axis-acoes.js', 'utf8')) &&
-       /const _direto = true \|\|/.test(fs.readFileSync(__dirname + '/admin.html', 'utf8')),
-       'aprovar conclui (11/12/2026): o Worker, o app e o admin.html desligados juntos');
+    // TRAVA_RELEASE_LIGADA (22/12/2026): concluir direto do PM/PO pede a main; quem entrou no PM/PO antes do Release (AX-9) conclui como antes.
+    ok(exT === 'AX-8:main,AX-10:main', 'entrega com git: o Aprovar do PM/PO so conclui com a main (o resto vai ao Release); quem entrou no PM/PO antes de 11/12 conclui como antes', exT);
+    ok(/const TRAVA_RELEASE_LIGADA = true;/.test(W) && /var RELEASE_NO_APROVAR = true;/.test(fs.readFileSync(__dirname + '/axis-acoes.js', 'utf8')) &&
+       !/const _direto = true \|\|/.test(fs.readFileSync(__dirname + '/admin.html', 'utf8')),
+       'release so para o que nao esta em producao (22/12/2026): o Worker, o app e o admin.html ligados juntos');
 
     // As telas nao forjam prova, pendencia nem justificativa.
     const forja = mov({ a: { git_justificativa: { status: 'aprovada', texto: 'inventada' }, git_prova: { main_em: '2026-12-01' } } });

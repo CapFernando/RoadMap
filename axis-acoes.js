@@ -207,6 +207,10 @@
         out.push({ v: para, r: rotulo(para), devolve: false, doQa: quemMove === 'qa' });
       }
     });
+    // Ja em producao conclui direto do PM/PO, sem Release (22/12/2026; `naoEsperaRelease` do Worker).
+    if (de === 'validacao' && caminhoQa(m) !== 'spike' && vaiDiretoAoConcluido(m) && (papeis.indexOf('pmpo') >= 0 || papeis.indexOf('admin') >= 0)) {
+      out.push({ v: 'concluido', r: 'Concluído (já em produção)', devolve: false, doQa: false });
+    }
     var dv = QA_QUEM_DEVOLVE[de];
     // O fix no Teste de Release nao volta ao dev: reprova no release (AX-2654).
     if (caminhoQa(m) === 'fix' && de === 'teste_release') dv = '';
@@ -461,8 +465,10 @@
   /* POR ENQUANTO (11/12/2026): "aprovar PMPO manda pra concluido, ainda nao
      manda pra release". A etapa fica no quadro, mas o Aprovar conclui; para
      voltar a mandar ao Release, ligue aqui e no Worker (`TRAVA_RELEASE_LIGADA`)
-     e no admin.html. */
-  var RELEASE_NO_APROVAR = false;
+     e no admin.html.
+     LIGADO EM 22/12/2026: "apos validacao PM/PO precisa ir para Release apenas o
+     que nao estiver em producao" (e `TRAVA_RELEASE_LIGADA` no Worker). */
+  var RELEASE_NO_APROVAR = true;
   function vaiDiretoAoConcluido(m) {
     if (!RELEASE_NO_APROVAR) return true;
     var pr = (m && m.git_prova) || {};
