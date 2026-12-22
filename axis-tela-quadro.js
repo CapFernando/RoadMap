@@ -112,6 +112,22 @@
     { k: 'release', junto: ['release'] },
     { k: 'concluido', junto: ['concluido'] }
   ];
+  /* AS COLUNAS DO MEU TRABALHO COM A ESTEIRA DE QA (EP-035, 22/12/2026):
+     `COLUNAS_DEV` fica igual ao `COLUMNS` do dev.html (o invariante compara
+     os dois); com a chave ligada, a Analise QA entra depois de Em andamento e
+     o Teste de Release depois da Release, como em `colunasDoQuadro`. Sem isto
+     o card nessas etapas sumia do Meu trabalho: nenhuma coluna o recebia. */
+  function colunasDev() {
+    if (!(H.esteiraQa && H.esteiraQa())) return COLUNAS_DEV;
+    var c = COLUNAS_DEV.slice();
+    var depois = function (k, nova) {
+      var i = c.findIndex(function (x) { return x.k === k; });
+      c.splice(i + 1, 0, { k: nova, junto: [nova] });
+    };
+    depois('em_andamento', 'analise_qa');
+    depois('release', 'teste_release');
+    return c;
+  }
   // A base real tem centenas de demandas no Backlog: a coluna pagina.
   var POR_PAGINA = 20;
   var SALES_OPS = 'Sales Ops';
@@ -1601,7 +1617,7 @@
   /* Para o Meu trabalho (axis-tela-inicio.js) e para a suite: o mesmo card, a
      mesma coluna, as abas das etapas, os gestos e a gaveta do Item. */
   window.AXIS_QUADRO = {
-    css: css, card: card, coluna: coluna, abasEtapas: abasEtapas, COLUNAS_DEV: COLUNAS_DEV,
+    css: css, card: card, coluna: coluna, abasEtapas: abasEtapas, COLUNAS_DEV: COLUNAS_DEV, colunasDev: colunasDev,
     ligarQuadro: ligarQuadro, sincEtapa: sincEtapa, abrirItem: abrirItem, pintaItem: pintaItem,
     casaBusca: casaBusca, casaSolicitante: casaSolicitante, solicitantesDe: solicitantesDe, opcoesSolicitante: opcoesSolicitante, casaPrazo: casaPrazo, dataNoCard: dataNoCard, faixaDevolucao: faixaDevolucao,
     casaProducao: casaProducao, casaDados: casaDados, vinculosDe: vinculosDe, htmlVinculos: htmlVinculos, grillPendente: grillPendente
