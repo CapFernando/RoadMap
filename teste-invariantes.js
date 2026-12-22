@@ -26943,9 +26943,10 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
             ok(pode(fx, 'em_andamento', 'validacao_area', ['dev']) && !pode(fx, 'em_andamento', 'analise_qa', ['dev']) &&
                !pode(fx, 'em_andamento', 'validacao', ['dev']) && pode(Object.assign({ homologacao: { ok: true } }, fx), 'em_andamento', 'validacao', ['dev']),
                'QA: fix — sem Analise QA, para a area (ou ao PM/PO com a homologacao registrada)');
-            ok(pode(sp, 'em_andamento', 'validacao', ['dev']) && !pode(sp, 'em_andamento', 'analise_qa', ['dev']) &&
+            ok(pode(sp, 'em_andamento', 'analise_qa', ['dev']) && !pode(sp, 'em_andamento', 'validacao', ['dev']) &&
+               pode(sp, 'analise_qa', 'validacao', ['qa']) && !pode(sp, 'analise_qa', 'validacao_area', ['qa']) &&
                pode(sp, 'validacao', 'concluido', ['admin', 'pmpo']) && !pode(sp, 'validacao', 'release', ['qa']),
-               'QA: spike ou estudo — direto ao PM/PO, que conclui');
+               'QA: spike ou estudo — pela Analise QA (o QA decide a justificativa) ao PM/PO, que conclui (22/12/2026)');
             ok(pode(ev, 'analise_qa', 'validacao_area', ['qa']) && !pode(ev, 'analise_qa', 'validacao_area', ['dev']) &&
                pode(ev, 'validacao_area', 'validacao', ['qa']) && !pode(ev, 'validacao_area', 'validacao', ['dev']),
                'QA: Analise QA e Validacao da area sao do QA, e nao do dev');
@@ -26967,7 +26968,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
             ok(!Q.papeisQa(marina, 'admin', { dev: 'Marina' }).includes('qa') && Q.papeisQa(marina, 'admin', { dev: 'Jose Caio' }).includes('qa') &&
                Q.papeisQa(marina, 'consulta', { dev: 'Jose Caio' }).join() === 'qa',
                'QA: segregacao — o dev do card nao age como QA dele');
-            ok(Q.destinoDaEntregaQa(ev) === 'analise_qa' && Q.destinoDaEntregaQa(fx) === 'validacao_area' && Q.destinoDaEntregaQa(sp) === 'validacao',
+            ok(Q.destinoDaEntregaQa(ev) === 'analise_qa' && Q.destinoDaEntregaQa(fx) === 'validacao_area' && Q.destinoDaEntregaQa(sp) === 'analise_qa',
                'QA: a entrega pela API cai no destino do tipo');
             const srv = { melhorias: [
               { id: 'a', tipo: 'evolucao', status_planejamento: 'analise_qa', esteira_qa_em: '2026-12-22', qa_devolucoes: 1 },
@@ -32316,10 +32317,10 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     }
 
     // Ligacoes.
-    ok(/preservaCamposGit\(data, antesPub\);\s*const gitPub = recusaTravaGit\(await travaGit\(env, data, antesPub\), headers\);\s*if \(gitPub\) return gitPub;/.test(W) &&
+    ok(/preservaCamposGit\(data, antesPub\);\s*const tgPub = await travaGit\(env, data, antesPub\);\s*const gitPub = recusaTravaGit\(tgPub, headers\);\s*if \(gitPub\) return gitPub;/.test(W) &&
        W.indexOf('const gitPub') < W.indexOf("registraHistorico(data, antesPub"),
        'entrega com git: o publish do Admin (PM/PO) confere antes de registrar o historico');
-    ok(/const todasGit = \{ melhorias: _todasDev \};[\s\S]{0,700}?preservaCamposGit\(todasGit, antesDev\);\s*const gitDev = recusaTravaGit\(await travaGit\(env, todasGit, antesDev\), headers\);\s*if \(gitDev\) return gitDev;/.test(W),
+    ok(/const todasGit = \{ melhorias: _todasDev \};[\s\S]{0,700}?preservaCamposGit\(todasGit, antesDev\);\s*const tgDev = await travaGit\(env, todasGit, antesDev\);\s*const gitDev = recusaTravaGit\(tgDev, headers\);\s*if \(gitDev\) return gitDev;/.test(W),
        'entrega com git: o painel do dev confere a lista INTEIRA — o Kanban livre (Sales Ops) nao dispensa a PR');
     {
       const IT = fs.readFileSync('axis-tela-item.js', 'utf8');
@@ -32831,7 +32832,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(!AC.REGRAS.entregar(evo, { destino: 'validacao_area', horas: 3, implementacao: 'feito' }, c).ok, 'a evolucao nao vai direto a area');
     ok(!AC.REGRAS.entregar(evo, { destino: 'analise_qa', horas: 3, implementacao: '' }, c).ok, 'a Analise QA pede o texto do que foi feito');
     ok(JSON.stringify(AC.destinosDeEntrega(Object.assign({}, evo, { tipo: 'sustentacao' }), c)) === '["validacao_area"]', 'o fix entrega na area');
-    ok(JSON.stringify(AC.destinosDeEntrega(Object.assign({}, evo, { spike: true }), c)) === '["validacao"]', 'o spike entrega ao PM/PO');
+    ok(JSON.stringify(AC.destinosDeEntrega(Object.assign({}, evo, { spike: true }), c)) === '["analise_qa"]', 'o spike entrega na Analise QA (o QA decide a justificativa)');
     ok(AC.destinosDeEntrega(Object.assign({}, evo, { status_planejamento: 'validacao_area', esteira_qa_em: '2026-12-22' }), c).length === 0,
        'na esteira, da area em diante o dev nao entrega');
     ok(AC.destinosDeEntrega(evo, Object.assign({}, c, { eu: {} })).indexOf('analise_qa') < 0, 'com a chave desligada, nada de Analise QA');
@@ -32840,12 +32841,58 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(fl[fl.indexOf('em_andamento') + 1] === 'analise_qa' && fl.indexOf('teste_release') > 0, 'evolucao: Em andamento > Analise QA no caminho do card');
     const flFix = AC.fluxoDe(Object.assign({}, evo, { tipo: 'sustentacao' }), c);
     ok(flFix[flFix.indexOf('em_andamento') + 1] === 'validacao_area' && flFix.indexOf('analise_qa') < 0, 'fix: Em andamento > Validacao da area, sem Analise QA');
-    ok(AC.fluxoDe(Object.assign({}, evo, { spike: true }), c).slice(4).join('>') === 'em_andamento>validacao>concluido', 'spike: Em andamento > PM/PO > Concluido');
+    ok(AC.fluxoDe(Object.assign({}, evo, { spike: true }), c).slice(4).join('>') === 'em_andamento>analise_qa>validacao>concluido', 'spike: Em andamento > Analise QA > PM/PO > Concluido');
     ok(AC.fluxoDe(evo, Object.assign({}, c, { eu: {} })).indexOf('analise_qa') < 0, 'com a chave desligada, o fluxo de sempre');
     const ITEM = fs.readFileSync(__dirname + '/axis-tela-item.js', 'utf8');
     ok(/proxima\(col, m\)/.test(ITEM) && /var FL = fluxoDo\(m\)/.test(ITEM), 'o Item tira a proxima etapa e a barra do caminho do card');
     const fW = corpo(W, 'function destinoDaEntregaQa(');
     ok(!!fW && /return ETAPA_QA/.test(fW), 'o Worker manda a evolucao para a Analise QA, como a tela');
+  }
+
+  /* ═══ A TRAVA DO GIT E DO QA, NAO DO DEV (22/12/2026) ═══════════════════
+   * "A trava deve ser no QA para ele aprovar a justificativa e nao no dev, so
+   * um alerta devera aparecer quando for movimentar sem subir nada no git. Na
+   * etapa de QA, o QA devera aprovar ou rejeitar a justificativa." Recusada,
+   * volta ao dev; o spike passa pela Analise QA. */
+  {
+    sec('Git: o dev entrega com alerta; o QA decide a justificativa');
+    const nomes = ['function justificativaAprovada(', 'function isentaTravaGit(', 'function mainComprovada(', 'function homologComprovada(',
+                   'function aceiteRegistrado(', 'function travaGitExigencias(', 'function semValidacaoDaArea(', 'function areaValidada(',
+                   'function regraValidacaoArea(', 'function esteiraQaVale(', 'function caminhoQa(', 'function hojeBR('];
+    const fns = nomes.map(n => corpo(W, n)).filter(Boolean);
+    ok(fns.length === nomes.length, 'as funcoes da trava do git existem no Worker', nomes.filter(n => !corpo(W, n)).join(', '));
+    const consts = ['TRAVA_RELEASE_LIGADA', 'TRAVA_RELEASE_DESDE', 'VALIDACAO_AREA_DESDE', 'ESTEIRA_QA_LIGADA', 'ESTEIRA_QA_DESDE', 'QA_ETAPAS_DA_ESTEIRA']
+      .map(k => (W.match(new RegExp('const ' + k + ' = [^\\n]+')) || [''])[0]).join('\n');
+    let G = null;
+    try { G = new Function(consts + '\n' + fns.join('\n') + '\nreturn { travaGitExigencias };')(); } catch (e) { ok(false, 'monta a trava do git', e.message); }
+    if (G) {
+      const ex = (velha, para, extra) => G.travaGitExigencias({ melhorias: [Object.assign({}, velha, { status_planejamento: para }, extra || {})] }, { melhorias: [velha] })[0];
+      const evo = { id: 'a', codigo: 'AX-1', tipo: 'evolucao', status_planejamento: 'em_andamento' };
+      const e1 = ex(evo, 'analise_qa');
+      ok(e1 && e1.precisa === 'homolog' && e1.soAviso === true, 'evolucao: a entrega do dev na Analise QA confere o git so para avisar');
+      const fx = { id: 'b', codigo: 'AX-2', tipo: 'sustentacao', status_planejamento: 'em_andamento' };
+      const e2 = ex(fx, 'validacao_area');
+      ok(e2 && e2.soAviso === true, 'fix: a entrega do dev na area tambem so avisa');
+      const qa = { id: 'c', codigo: 'AX-3', tipo: 'evolucao', status_planejamento: 'analise_qa', esteira_qa_em: '2026-12-22' };
+      const e3 = ex(qa, 'validacao_area');
+      ok(e3 && e3.precisa === 'homolog' && !e3.soAviso, 'o QA sai da Analise QA so com o codigo na homolog (ou a justificativa aprovada)');
+      const sp = { id: 'd', codigo: 'AX-4', tipo: 'evolucao', spike: true, status_planejamento: 'analise_qa', esteira_qa_em: '2026-12-22' };
+      const e4 = ex(sp, 'validacao');
+      ok(e4 && !e4.aceite && !e4.soAviso, 'spike: da Analise QA ao PM/PO sem o aceite do solicitante, mas com o git (ou a justificativa)');
+      const velhoNaArea = { id: 'e', codigo: 'AX-5', tipo: 'evolucao', status_planejamento: 'validacao_area' };
+      const e5 = ex(velhoNaArea, 'validacao');
+      ok(e5 && e5.aceite && !e5.soAviso, 'card de antes da esteira: nada muda (aceite e git na ida ao PM/PO)');
+    }
+    const fTG = corpo(W, 'async function travaGit(') || '';
+    ok(/if \(x\.soAviso\) avisos\.push/.test(fTG) && /return \{ presos, avisos \}/.test(fTG), 'travaGit: o que e so aviso nao prende, vai em avisos');
+    ok(/git_sem_codigo: \(\(tgDev && tgDev\.avisos\) \|\| \[\]\)/.test(W) && /git_sem_codigo: \(\(tgPub && tgPub\.avisos\) \|\| \[\]\)/.test(W),
+       'dev-publish e publish dizem o que foi entregue sem codigo no git');
+    ok(/jAtual\.status === 'recusada' && esteiraQaVale\(alvoJ\) && QA_ETAPAS_DEVOLVE_JUSTIFICATIVA\.includes/.test(W) &&
+       /alvoJ\.status_planejamento = 'em_andamento'[\s\S]{0,300}travaMovimentosQa\(\{ melhorias: \[alvoJ\] \}, baseJ/.test(W),
+       'justificativa recusada na etapa do QA: o card volta ao dev como devolucao');
+    const ACx = fs.readFileSync(__dirname + '/axis-acoes.js', 'utf8');
+    ok(/function semCodigoNoGit\(/.test(ACx) && /Justificativa sem código no git \(opcional agora\)/.test(ACx) && /rs\.git_sem_codigo/.test(ACx),
+       'a tela do dev mostra o alerta na entrega, aceita a justificativa junto e avisa depois de gravar');
   }
 
   /* ═══ INICIAR SPRINT NAO FICA MUDO (22/12/2026) ═══════════════════════════
