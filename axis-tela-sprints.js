@@ -2102,6 +2102,7 @@
   }
   /** A base FRESCA do servidor, para o ato rodar sobre ela. */
   async function baseFresca() {
+    H.toast('Lendo a base do servidor…');
     try { return await H.api('dados'); }
     catch (e) { H.toast(e.status === 401 ? 'Sessão expirada — saia e entre de novo.' : 'Sem conexão com o servidor: ' + (e.message || e), 'erro'); return null; }
   }
@@ -2110,6 +2111,21 @@
     return Promise.resolve(raiz.confirm && raiz.confirm(o.titulo + '\n\n' + (o.texto || '')) ? {} : null);
   }
   function avisa(r) { if (r && r.ok && raiz.AXIS_ACOES && raiz.AXIS_ACOES.avisaRevertidos) raiz.AXIS_ACOES.avisaRevertidos(r); }
+  /* O CICLO SO VALE SE O SERVIDOR O GRAVOU: quem nao e dono da sprint tem o
+     inicio/fechamento revertido (`ciclo_revertido`), e a tela dizia "em curso".
+     Devolve true quando o ciclo entrou. */
+  function gravouCiclo(r, msg) {
+    if (!r || !r.ok) return false;
+    var rev = ((r.resp || {}).ciclo_revertido) || [];
+    if (rev.length) {
+      H.toast('Não gravado: iniciar e fechar sprint é da área de produto (' + rev.join(', ') + '). Peça a marca de produto na sua conta.', 'erro');
+      try { if (H.recarregar) H.recarregar(); } catch (_) {}
+      return false;
+    }
+    H.toast(msg);
+    avisa(r);
+    return true;
+  }
 
   /* INICIAR (`sprintIniciar`): CONFIRMA ANTES, dizendo quantas vao e quantas
      estao sem dono — e o momento em que o PO descobre que esqueceu de alocar. */
@@ -2121,7 +2137,7 @@
     if (!base) return;
     var c = cicloIniciar(SP(), base, r, quemGrava(), H.hoje(), optsIniciar());
     if (!c.ok) { H.toast(c.erro, 'erro'); return; }
-    avisa(await H.gravar(c.patch, { raiz: c.raiz, ok: c.msg }));
+    gravouCiclo(await H.gravar(c.patch, { raiz: c.raiz, ok: false }), c.msg);
   }
 
   /* FECHAR. As decisoes vivem aqui enquanto a aba Encerrar esta aberta (o
@@ -2161,9 +2177,8 @@
     if (!base) return;
     var c = cicloFechar(SP(), base, r, quemGrava(), H.hoje(), dec, H.colunaDe);
     if (!c.ok) { H.toast(c.erro, 'erro'); return; }
-    var out = await H.gravar(c.patch, { raiz: c.raiz, ok: c.msg });
-    if (out && out.ok) delete _fech[r];
-    avisa(out);
+    var out = await H.gravar(c.patch, { raiz: c.raiz, ok: false });
+    if (gravouCiclo(out, c.msg)) delete _fech[r];
   }
 
   /* REPASSAR EM LOTE (`sprintLoteAbrir`). A SELECAO SOBREVIVE AO FILTRO:
@@ -2272,15 +2287,28 @@
     setTimeout(function () { q('#sp-lt-sprint').focus(); }, 0);
   }
 
-  var _ocupado = false;
+  /* A TRAVA DO CICLO (22/12/2026: "cliquei para iniciar sprint e nao iniciou"):
+     ela evita dois cliques ao mesmo tempo, mas ficava presa quando a acao de
+     antes nao terminava (a caixa sumia sem responder, ou a leitura da base
+     ficava minutos repetindo a rede) e todo clique seguinte era ignorado CALADO.
+     Agora o clique na trava avisa, e a trava com mais de TRAVA_MAX_MS se solta. */
+  var _ocupado = 0;
+  var TRAVA_MAX_MS = 90000;
   function ciclo(acao, r, b) {
-    if (_ocupado) return;
-    _ocupado = true;
+    if (_ocupado) {
+      var ha = Date.now() - _ocupado;
+      if (ha < TRAVA_MAX_MS) { H.toast('Aguarde: o pedido anterior ainda está em andamento (há ' + Math.round(ha / 1000) + ' s).', 'erro'); return; }
+      console.warn('ciclo da sprint: trava de ' + Math.round(ha / 1000) + ' s solta');
+    }
+    var minha = _ocupado = Date.now();
     if (b) b.disabled = true;
     var f = acao === 'iniciar' ? iniciarSprint : acao === 'fechar' ? fecharSprint : null;
     Promise.resolve().then(function () { return f ? f(r) : abrirLote(r); })
       .catch(function (ex) { console.error(ex); H.toast('Não foi possível: ' + (ex.message || ex), 'erro'); })
-      .then(function () { _ocupado = false; if (b && b.isConnected && acao !== 'fechar') b.disabled = false; if (acao === 'fechar' && b && b.isConnected) fechAtualizaBotao(document, r); });
+      .then(function () {
+        if (_ocupado === minha) _ocupado = 0;   // uma trava solta por tempo nao apaga a do clique novo
+        if (b && b.isConnected && acao !== 'fechar') b.disabled = false; if (acao === 'fechar' && b && b.isConnected) fechAtualizaBotao(document, r);
+      });
   }
 
   // ── Registro ──────────────────────────────────────────────────────────

@@ -28566,7 +28566,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     // ── O que nao manda mais para as telas antigas ─────────────────────
     const SPC = semComentario(SPT);
     ok(!/admin\.html/.test(SPC) && !/data-sp-admin-aba|linkAntigo/.test(SPC), 'Sprints nao manda mais para o admin: iniciar, repassar e fechar gravam do app');
-    ok(/H\.gravar\(c\.patch, \{ raiz: c\.raiz, ok: c\.msg \}\)/.test(SPC) && (SPC.match(/var base = await baseFresca\(\);/g) || []).length === 3 && /await baseFresca\(\);[\s\S]{0,200}cicloRepassar\(SP\(\), base,/.test(SPC),
+    // 22/12/2026: a mensagem sai por `gravouCiclo` (so quando o servidor nao reverteu o ciclo), por isso `ok: false`.
+    ok((SPC.match(/H\.gravar\(c\.patch, \{ raiz: c\.raiz, ok: false \}\)/g) || []).length === 2 && (SPC.match(/var base = await baseFresca\(\);/g) || []).length === 3 && /await baseFresca\(\);[\s\S]{0,200}cicloRepassar\(SP\(\), base,/.test(SPC),
        'iniciar, fechar e repassar rodam sobre a base FRESCA do servidor, e iniciar e fechar levam a lista `sprints` na raiz');
     ok(/H\.donoDaSprint\(\)\) \{ H\.toast\('Só a área de produto inicia a sprint\.'/.test(SPC) && /H\.donoDaSprint\(\)\) \{ H\.toast\('Só a área de produto fecha a sprint\.'/.test(SPC) &&
        /H\.donoDaSprint\(\)\) \{ H\.toast\('Só a área de produto repassa demandas para a sprint\.'/.test(SPC),
@@ -32784,6 +32785,35 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
          'fechar sem foto (tela desatualizada) e recusado; com foto, ou ja fechada, passa');
     }
     ok(/error: 'fechamento_sem_foto'/.test(WC), 'e a recusa responde com o motivo');
+  }
+
+  /* ═══ INICIAR SPRINT NAO FICA MUDO (22/12/2026) ═══════════════════════════
+   * "Cliquei para iniciar sprint e nao iniciou": a trava do ciclo ficava presa
+   * e o clique seguinte era ignorado calado; e o servidor revertia o inicio de
+   * quem nao e dono sem dizer, com a tela anunciando "em curso". */
+  {
+    sec('Iniciar sprint: a trava avisa e se solta, e o servidor diz o que reverteu');
+    const fW = corpo(W, 'function cicloDeSprintTentado(');
+    ok(!!fW, 'o Worker tem cicloDeSprintTentado');
+    if (fW) {
+      const tent = new Function(fW + '\nreturn cicloDeSprintTentado;')();
+      const srv = { sprints: [{ rotulo: 'S3-12-2026', iniciada_em: '2026-12-13', em: '2026-12-20' }] };
+      ok(tent({ sprints: srv.sprints.concat([{ rotulo: 'S4-12-2026', iniciada_em: '2026-12-22' }]) }, srv).join() === 'S4-12-2026 (início)',
+         'iniciar sem ser dono: o servidor diz que o inicio voltou');
+      ok(tent({ sprints: [{ rotulo: 'S3-12-2026', iniciada_em: '2026-12-13', em: '2026-12-20' }, { rotulo: 'S4-12-2026', iniciada_em: '2026-12-22', em: '2026-12-27' }] },
+              { sprints: srv.sprints.concat([{ rotulo: 'S4-12-2026', iniciada_em: '2026-12-22' }]) }).join() === 'S4-12-2026 (fechamento)',
+         'fechar sem ser dono: o servidor diz que o fechamento voltou');
+      ok(!tent({ sprints: [] }, srv).length && !tent({ sprints: srv.sprints }, srv).length && !tent({}, srv).length,
+         'a aba antiga que so omite ou repete o registro do servidor nao tentou nada');
+    }
+    ok(/const cicloRevPub = _donoPub \? \[\] : cicloDeSprintTentado\(data, antesPub\);\s*if \(!_donoPub\) data\.sprints =/.test(WC) &&
+       /ciclo_revertido: cicloRevPub/.test(WC), 'a publicacao calcula o que voltou ANTES de reverter e o devolve na resposta');
+    const SPT = fs.readFileSync(__dirname + '/axis-tela-sprints.js', 'utf8');
+    const fCiclo = corpo(SPT, 'function ciclo(acao, r, b) {');
+    ok(!!fCiclo && /H\.toast\('Aguarde: o pedido anterior/.test(fCiclo) && /ha < TRAVA_MAX_MS/.test(fCiclo) && /if \(_ocupado === minha\) _ocupado = 0/.test(fCiclo),
+       'o clique na trava avisa, a trava velha se solta e a solta por tempo nao apaga a do clique novo');
+    ok(/gravouCiclo\(await H\.gravar\(c\.patch, \{ raiz: c\.raiz, ok: false \}\), c\.msg\)/.test(SPT) && /ciclo_revertido/.test(SPT),
+       'iniciar so anuncia "em curso" quando o servidor nao reverteu o ciclo');
   }
 
   Promise.all(pendentes).then(() => {
