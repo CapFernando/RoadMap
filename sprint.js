@@ -392,10 +392,28 @@
   }
 
   /** QUANTAS VEZES A DEMANDA FOI REPASSADA DEPOIS DA PRIMEIRA. Zero para quem
-   *  está na sprint em que entrou. */
+   *  está na sprint em que entrou.
+   *
+   *  SO O FECHAMENTO CONTA PULO (22/12/2026): "eu mesmo editei a sprint e
+   *  apareceu o salto, nao deveria quando eu programo, apenas no fechamento da
+   *  sprint". Programar (trocar a sprint na mao, ir e voltar) nao e rolar. O
+   *  fechamento marca a entrada que grava (`fechamento`: a sprint fechada); de
+   *  PULO_SO_NO_FECHAMENTO_DESDE em diante, so essa conta. O que entrou antes
+   *  segue contando como sempre: apagar repasses que ja aconteceram seria mentir
+   *  para tras. */
+  var PULO_SO_NO_FECHAMENTO_DESDE = '2026-12-22';
+  function contaComoPulo(e) {
+    if (!e) return false;
+    if (txt(e.fechamento)) return true;
+    // Sem data e registro antigo (de antes do carimbo): conta, como sempre contou.
+    var dia = iso(e.em);
+    return !dia || dia < PULO_SO_NO_FECHAMENTO_DESDE;
+  }
   function pulos(m) {
-    var n = entradas(m).length;
-    return n > 1 ? n - 1 : 0;
+    var e = entradas(m);
+    var n = 0;
+    for (var i = 1; i < e.length; i++) if (contaComoPulo(e[i])) n++;
+    return n;
   }
 
   /** ENTROU ATRASADA: já esteve em outra sprint antes desta.
@@ -1754,16 +1772,21 @@
         m.sprint_po_em = iso(hoje);
         m.sprint_po_por = txt(quem);
         m.sprint_po_historico = historico(m).concat(
-          [{ sprint: '', de: r, em: iso(hoje), por: txt(quem), motivo: motivo }]);
+          [{ sprint: '', de: r, em: iso(hoje), por: txt(quem), motivo: motivo, fechamento: r }]);
       }
       /* O MOTIVO ENTRA NO ÚLTIMO PASSO DO HISTÓRICO — junto do pulo que ele
          explica. Guardado só à parte, "por que rolou" e "quando rolou" seriam
          duas listas para casar na mão. */
       var h = historico(m);
-      if (destino && h.length) h[h.length - 1].motivo = motivo;
-      carry.push({ id: m.id, codigo: m.codigo || m.id,
-                   destino: destino, motivo: motivo,
-                   pulos: pulos(m) });
+      // A marca do fechamento e o que faz a entrada contar como pulo (`pulos`).
+      if (destino && h.length) { h[h.length - 1].motivo = motivo; h[h.length - 1].fechamento = r; }
+      /* TROCAR O DEV NO FECHAMENTO (22/12/2026): "me dar opcao de trocar o dev".
+         Vale para a que segue de sprint e para a que volta ao backlog. */
+      var novoDev = txt(d.dev), devAntes = txt(m.dev);
+      if (novoDev && novoDev !== devAntes) m.dev = novoDev;
+      var item = { id: m.id, codigo: m.codigo || m.id, destino: destino, motivo: motivo, pulos: pulos(m) };
+      if (novoDev && novoDev !== devAntes) { item.dev_de = devAntes; item.dev = novoDev; }
+      carry.push(item);
     });
 
     /* A REABERTA DE OUTRA SPRINT SEGUE NO QUADRO (14/12/2026). Ela está no quadro
@@ -2494,11 +2517,11 @@
     m.sprint_po_em = iso(hoje);
     m.sprint_po_por = txt(quem);
     m.sprint_po_historico = h;
-    if (s !== pedida) return { ok: true, ancorada: true, pedida: pedida, entrouAtrasada: false, pulos: h.length - 1 };
+    if (s !== pedida) return { ok: true, ancorada: true, pedida: pedida, entrouAtrasada: false, pulos: pulos(m) };
     // A entrega ao usuário vai para a segunda depois da sprint — ver `entregaDaSprint`.
     var entU = entregaDaSprint(s, feriadosDe(opts));
     if (entU) m.entrega_usuario = entU;
-    return { ok: true, entrouAtrasada: h.length > 1, pulos: h.length - 1, entrega: entU };
+    return { ok: true, entrouAtrasada: pulos(m) > 0, pulos: pulos(m), entrega: entU };
   }
 
   /** O PM/PO TIRA a demanda da sprint — ela volta para o backlog.
