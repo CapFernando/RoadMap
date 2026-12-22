@@ -1140,7 +1140,7 @@
      a trilha que ele ja comprovou (`git_prova`, com o PR de cada nivel), o que
      falta quando a area venceu sem homolog (`git_pendencia`) e a justificativa
      do dev, que a area de produto aprova ou recusa (`git_justificativa`). */
-  var GIT_COLS = ['em_andamento', 'validacao_area', 'validacao', 'release'];
+  var GIT_COLS = ['em_andamento', 'analise_qa', 'validacao_area', 'validacao', 'release', 'teste_release'];
   function trilhaGit(m) {
     var pr = (m && m.git_prova) || {};
     var main = !!(pr.main_em || (m && m.em_producao));
@@ -1185,7 +1185,7 @@
       h += '<div class="it-ent-av x-ok" data-git="release">' + H.ico('check') + '<span><b>Concluída sozinha em ' + H.esc(H.dma(m.release_concluido.em)) + '</b> — ' + H.esc(m.release_concluido.motivo || 'código na main') + '.</span></div>';
     }
     if (j) {
-      var st = { pendente: ['wn', 'Justificativa esperando a área de produto ou o QA'], aprovada: ['ok', 'Justificativa aprovada pela área de produto'], recusada: ['dg', 'Justificativa recusada'] }[j.status] || ['', 'Justificativa'];
+      var st = { pendente: ['wn', 'Justificativa esperando o QA (ou a área de produto)'], aprovada: ['ok', 'Justificativa aprovada'], recusada: ['dg', 'Justificativa recusada'] }[j.status] || ['', 'Justificativa'];
       h += '<div class="it-ent-av x-' + st[0] + '" data-git="justificativa">' + H.ico(j.status === 'aprovada' ? 'check' : j.status === 'recusada' ? 'undo' : 'hourglass') +
         '<span><b>' + st[1] + '.</b> "' + H.esc(j.texto || '') + '" — ' + H.esc(j.por || '') + (j.em ? ', ' + H.esc(j.em) : '') +
         (j.decidido_por ? '<br>Decisão de ' + H.esc(j.decidido_por) + (j.decidido_em ? ' em ' + H.esc(j.decidido_em) : '') + (j.motivo ? ': "' + H.esc(j.motivo) + '"' : '') : '') + '</span></div>';
@@ -1205,12 +1205,12 @@
         bt += AC.botao('gitRecusar', m, 'Recusar justificativa', 'btn perigo', { ico: 'undo' }) +
               AC.botao('gitAprovar', m, 'Aprovar justificativa', 'btnp ok', { ico: 'check', titulo: 'A entrega anda sem código no git' });
       } else if ((!j || j.status === 'recusada') && !t.main && ['dev', 'admin', 'analista'].indexOf(ctx.papel) >= 0) {
-        bt += AC.botao('gitJustificar', m, 'Justificar entrega sem código', 'btn', { ico: 'info', titulo: 'Para entrega sem código no git: a área de produto aprova ou recusa' });
+        bt += AC.botao('gitJustificar', m, 'Justificar entrega sem código', 'btn', { ico: 'info', titulo: 'Para entrega sem código no git: o QA (ou a área de produto) aprova ou recusa' });
       }
     }
     return '<section class="it-sec" id="it-git" aria-labelledby="it-git-t">' +
       '<h2 class="it-h2" id="it-git-t">CÓDIGO NO GIT</h2>' +
-      '<span class="note">O código com AX-NNN no nome da branch ou no título do PR. A Validação da área pede o merge na homolog; ' +
+      '<span class="note">O código com AX-NNN no nome da branch ou no título do PR. O dev entrega mesmo sem ele (só o alerta); o QA só avança com o merge na homolog ou com a justificativa aprovada. ' +
       'o PM/PO pede também o aceite do solicitante; o Release conclui sozinho quando o código chega à main.</span>' +
       h + (bt ? '<div class="it-ent-ac">' + bt + '</div>' : '') + '</section>';
   }
