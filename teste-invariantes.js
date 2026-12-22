@@ -32787,6 +32787,33 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(/error: 'fechamento_sem_foto'/.test(WC), 'e a recusa responde com o motivo');
   }
 
+  /* ═══ O DEV ENTREGA PELA ESTEIRA DE QA (22/12/2026) ═════════════════════
+   * "O dev nao consegue avancar com a task": a tela oferecia Validacao da area
+   * a uma evolucao (AX-1000), e o servidor devolvia a etapa. Na esteira, a
+   * entrega do dev e o destino do tipo — o mesmo `destinoDaEntregaQa` do Worker. */
+  {
+    sec('Esteira de QA: o dev entrega a evolucao na Analise QA');
+    const AC = require('./axis-acoes.js');
+    const R = { PAUSA: require('./pausa.js'), HOMOLOGACAO: require('./homologacao.js'), SPRINTPO: require('./sprint.js'),
+                DEVOLUCAO: require('./devolucao.js'), PREVOO: require('./prevoo.js'), VINCULO: require('./vinculo.js') };
+    const c = { papel: 'dev', quem: 'Ana Dev', nomes: ['Ana Dev'], hoje: '2026-12-22', agora: '2026-12-22T16:00:00Z', lista: [], R,
+                eu: { esteira_qa: true, nome: 'Ana Dev' } };
+    const evo = { id: 'e1', codigo: 'AX-1', tipo: 'evolucao', dev: 'Ana Dev', status_planejamento: 'em_andamento', solicitante: 'Bia' };
+    ok(JSON.stringify(AC.destinosDeEntrega(evo, c)) === '["analise_qa"]', 'evolucao em andamento: o dev entrega so na Analise QA');
+    ok(AC.etapasDoSeletor(evo, c).some(o => o.v === 'analise_qa' && o.via === 'entregar'), 'o seletor do dev oferece "Entregar para o QA"');
+    const r = AC.REGRAS.entregar(evo, { destino: 'analise_qa', horas: 3, implementacao: 'feito' }, c);
+    ok(r.ok && r.patch.status_planejamento === 'analise_qa' && !!r.patch.entregue_em, 'entregar na Analise QA grava a etapa e carimba a entrega');
+    ok(!AC.REGRAS.entregar(evo, { destino: 'validacao_area', horas: 3, implementacao: 'feito' }, c).ok, 'a evolucao nao vai direto a area');
+    ok(!AC.REGRAS.entregar(evo, { destino: 'analise_qa', horas: 3, implementacao: '' }, c).ok, 'a Analise QA pede o texto do que foi feito');
+    ok(JSON.stringify(AC.destinosDeEntrega(Object.assign({}, evo, { tipo: 'sustentacao' }), c)) === '["validacao_area"]', 'o fix entrega na area');
+    ok(JSON.stringify(AC.destinosDeEntrega(Object.assign({}, evo, { spike: true }), c)) === '["validacao"]', 'o spike entrega ao PM/PO');
+    ok(AC.destinosDeEntrega(Object.assign({}, evo, { status_planejamento: 'validacao_area', esteira_qa_em: '2026-12-22' }), c).length === 0,
+       'na esteira, da area em diante o dev nao entrega');
+    ok(AC.destinosDeEntrega(evo, Object.assign({}, c, { eu: {} })).indexOf('analise_qa') < 0, 'com a chave desligada, nada de Analise QA');
+    const fW = corpo(W, 'function destinoDaEntregaQa(');
+    ok(!!fW && /return ETAPA_QA/.test(fW), 'o Worker manda a evolucao para a Analise QA, como a tela');
+  }
+
   /* ═══ INICIAR SPRINT NAO FICA MUDO (22/12/2026) ═══════════════════════════
    * "Cliquei para iniciar sprint e nao iniciou": a trava do ciclo ficava presa
    * e o clique seguinte era ignorado calado; e o servidor revertia o inicio de
