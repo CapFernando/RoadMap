@@ -1482,6 +1482,18 @@
       '<label class="note" for="' + id + '-arq">Anexos (opcional): print, vídeo, PDF ou log</label>' +
       '<input type="file" id="' + id + '-arq" data-qa-arq multiple accept="' + QA_ARQ_ACEITA + '">';
   }
+  /* A APROVACAO PARCIAL registrada: a tag, quem, quando e as tasks abertas. */
+  function parcialHTML(ap) {
+    var ts = (ap.tasks || []).map(function (t) {
+      var alvo = (lista().find(function (x) { return x && x.id === t.id; })) || null;
+      var c = (alvo && alvo.codigo) || t.codigo || '';
+      return '<li>' + (c ? '<b>' + H.esc(c) + '</b> · ' : '') + H.esc(t.titulo || '') + '</li>';
+    }).join('');
+    return '<div class="it-qa-st"><span class="tag wn">Aprovado parcial</span> por <b>' + H.esc(ap.por || '') + '</b>' +
+      (ap.em ? ' em ' + H.esc(H.dma(String(ap.em).slice(0, 10))) : '') +
+      (ap.analise ? '<br><span class="dim">' + H.esc(String(ap.analise).slice(0, 240)) + '</span>' : '') +
+      (ts ? '<br><span class="note">Tasks abertas' + (ap.sprint ? ' na ' + H.esc(ap.sprint) : '') + ':</span><ul style="margin:4px 0 0 16px;padding:0">' + ts + '</ul>' : '') + '</div>';
+  }
   function qaSec(m, ctx) {
     var AC = window.AXIS_ACOES;
     var e = AC && AC.espacoQa ? AC.espacoQa(m, AC.contexto()) : null;
@@ -1503,8 +1515,10 @@
                  'O que foi testado, em que ambiente, o que passou ou falhou', true) +
         '<div class="it-qa-ac">' + (ab && !ab.inicio_em ? AC.botao('iniciarTeste', m, 'Iniciar teste', 'btn', { ico: 'clock', titulo: 'Marca o início do teste' }) : '') +
         AC.botao('qaNegar', m, 'Negado', 'btn perigo', { ico: 'undo', titulo: 'Volta ao dev (Em andamento) com o motivo escrito' }) +
+        AC.botao('qaParcial', m, 'Aprovado parcial', 'btn', { ico: 'check', titulo: 'Avança e abre tasks do que ficou de fora na próxima sprint, com menção a este card' }) +
         AC.botao('qaAprovar', m, 'Aprovado', 'btnp ok', { ico: 'check', titulo: 'Avança para ' + ((H.ETAPA_POR_ID[e.proximo] || {}).rotulo || e.proximo) }) + '</div>';
-    } else c1 = '<div class="it-qa-st">' + statusPassagem(pa, col === 'em_andamento' ? 'Aguardando a entrega do dev.' : col === 'analise_qa' ? '<b>Na fila</b> · ' + H.esc(m.qa || 'sem QA') : '—') + '</div>';
+    } else if (m.aprovacao_parcial) c1 = parcialHTML(m.aprovacao_parcial);
+    else c1 = '<div class="it-qa-st">' + statusPassagem(pa, col === 'em_andamento' ? 'Aguardando a entrega do dev.' : col === 'analise_qa' ? '<b>Na fila</b> · ' + H.esc(m.qa || 'sem QA') : '—') + '</div>';
     // 2 · VALIDACAO DA AREA
     var c2, vReg = HO && HO.validacaoArea ? HO.validacaoArea(m) : null;
     var podeArea = col === 'validacao_area' && AC.disponiveis(m).some(function (d) { return d.acao === 'validarArea'; });

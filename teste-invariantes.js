@@ -27206,7 +27206,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
                porCard.length === 1 && porCard[0].id === 'r2' && porPer.length === 1 && porRepo.length === 1,
                'QA release: a busca de releases por versao, repositorio, card e periodo');
             ok(/regRelQ = await registraReleaseQa\(env, atualQ, alvoQ, ckRelQ\)/.test(WK) && WK.indexOf('publicaReleaseGit(env, regRelQ)') > WK.indexOf("const putQ = await gh('contents/'") &&
-               /'release_resultado', 'release_qa'\]/.test(WK) && /id: 'releases', rotulo: 'Releases'/.test(lerTela('axis-tela-paineis.js')) && /m\.release_qa && m\.release_qa\.id/.test(lerTela('axis-tela-item.js')),
+               /'release_resultado', 'release_qa'(, 'aprovacao_parcial')?\]/.test(WK) && /id: 'releases', rotulo: 'Releases'/.test(lerTela('axis-tela-paineis.js')) && /m\.release_qa && m\.release_qa\.id/.test(lerTela('axis-tela-item.js')),
                'QA release: o qa-mover registra antes de gravar e publica no git depois; o registro e do servidor; tela de busca e link no card');
           }
           ok(/decidirJ \? \(ESTEIRA_QA_LIGADA \? \['consulta', 'dev', 'analista', 'admin'\] : \['admin'\]\)/.test(WK) &&
@@ -33040,6 +33040,55 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(/location\.reload\(\)/.test(corpo(APPJ, 'function avisarVersaoNova(') || ''), 'a faixa recarrega so no clique (nao perde formulario)');
     ok(/a etapa voltou \(' \+ rs\.etapas_revertidas\.join\(', '\) \+ '\) — recarregue a tela \(Ctrl\+F5\)/.test(fs.readFileSync(__dirname + '/axis-acoes.js', 'utf8')),
        'a etapa devolvida pelo servidor diz para recarregar a tela');
+  }
+
+  /* ═══ APROVACAO PARCIAL NA ANALISE QA (22/12/2026) ═══════════════════════
+   * "Adicione no campo de QA um novo botao de aprovacao parcial (aqui o QA
+   * devera abrir novas tasks e ja cair para proxima sprint e ter mencao da
+   * task que foi aprovado parcialmente)". So na Analise QA; o card avanca
+   * como aprovado, com a tag; as tasks nascem com o mesmo dev. */
+  {
+    sec('Aprovacao parcial: o card avanca com a tag e as tasks novas caem na proxima sprint');
+    const W = fs.readFileSync(__dirname + '/cloudflare-worker/worker.js', 'utf8');
+    const SPP = require('./sprint.js');
+    const fnP = new Function(['limpaTexto', 'uid', 'segundaDaSemana', 'feriadosSetW', 'sprintsDoMesW', 'sprintDaDataW', 'fimDaSprintW',
+                              'sprintSeguinteW', 'tasksDaAprovacaoParcial', 'cardDaAprovacaoParcial']
+      .map(n => corpo(W, 'function ' + n + '(')).join('\n') + '\nconst PARCIAL_MAX_TASKS = 10;' +
+      '; return { feriadosSetW, sprintSeguinteW, sprintDaDataW, tasksDaAprovacaoParcial, cardDaAprovacaoParcial };')();
+    const ferP = ['2026-12-25', '2027-01-01'];
+    const fsP = fnP.feriadosSetW({ feriados: ferP });
+    let difP = '';
+    ['2026-12-22', '2026-12-28', '2026-12-31', '2027-01-04', '2027-02-26'].forEach(d => {
+      const w = fnP.sprintSeguinteW(d, fsP), sj = SPP.sprintSeguinte(SPP.rotuloDeData(d, ferP), ferP);
+      if (w !== sj || !w) difP += d + ': ' + w + ' x ' + sj + '; ';
+    });
+    ok(!difP, 'a proxima sprint do servidor e a mesma do calendario da tela (sprint.js)', difP);
+    ok(!!fnP.tasksDaAprovacaoParcial([]).erro && !!fnP.tasksDaAprovacaoParcial([{ titulo: 'Exportar', falta: 'curto' }]).erro &&
+       fnP.tasksDaAprovacaoParcial([{ titulo: 'Exportar em CSV', falta: 'Falta exportar a lista em CSV' }, { titulo: '', falta: '' }]).tasks.length === 1,
+       'sem task, ou task sem titulo/o que falta, e recusada; linha vazia e ignorada');
+    ok(!!fnP.tasksDaAprovacaoParcial(Array.from({ length: 11 }, () => ({ titulo: 'Tarefa x', falta: 'o que falta fazer aqui' }))).erro, 'no maximo 10 tasks');
+    const origP = { id: 'o1', codigo: 'AX-77', titulo: 'Tela de limites', tipo: 'evolucao', tema_id: 't1', dev: 'Jose Caio', solicitante: 'Bia', projeto_id: 'p1' };
+    const nP = fnP.cardDaAprovacaoParcial(origP, { titulo: 'Exportar em CSV', falta: 'Falta exportar a lista em CSV' }, 'Marina', '2026-12-22', 'S5-12-2026');
+    ok(nP.status_planejamento === 'planejado' && nP.sprint_po === 'S5-12-2026' && nP.dev === 'Jose Caio' && nP.tema_id === 't1' &&
+       nP.projeto_id === 'p1' && nP.aprovacao_parcial_de === 'o1' && /Aprovação parcial de AX-77/.test(nP.descricao) && !nP.pontos,
+       'a task nova: Planejado na proxima sprint, mesmo dev/tema/projeto, sem pontos e com a mencao ao card de origem', JSON.stringify(nP));
+    const rota = W.slice(W.indexOf("if (body.action === 'qa-mover')"), W.indexOf("if (body.action === 'git-sincronizar')"));
+    ok(/const parcialQ = body\.parcial === true/.test(rota) && /deQ !== 'analise_qa'/.test(rota) && /QA_MATRIZ\[caminhoQa\(alvoQ\)\]/.test(rota) &&
+       /ehQaDoCard\(identQ, alvoQ\)/.test(rota) && /sprintSeguinteW\(hojeBR\(\), feriadosSetW\(atualQ\)\)/.test(rota),
+       'servidor: so da Analise QA para a etapa seguinte da esteira, pelo QA do card (ou PM/PO), na sprint seguinte a corrente');
+    ok(rota.indexOf('recusaMovimentosQa(travaMovimentosQa(') < rota.indexOf('parciaisQ = parcialTasksQ.map(') &&
+       /psP\.resultado = 'aprovado parcial'/.test(rota) && /tipo: 'aprovado_parcial'/.test(rota) && /parcial: parciaisQ\.length \?/.test(rota),
+       'as tasks so nascem depois das travas do passo; a passagem e a trilha registram a aprovacao parcial');
+    ok(/'release_resultado', 'release_qa', 'aprovacao_parcial'\]/.test(W), 'o registro da aprovacao parcial e do servidor: o corpo nao o reescreve');
+    const ACJ = fs.readFileSync(__dirname + '/axis-acoes.js', 'utf8'), AC = require('./axis-acoes.js');
+    const fPasso = corpo(ACJ, 'async function passoDoEspacoQa(');
+    ok(/qaParcial: function \(m, el\) \{ return passoDoEspacoQa\(m, el, 'parcial'\); \}/.test(ACJ) &&
+       /tipo === 'parcial' && !e\.analise/.test(fPasso) && /tipo === 'parcial' && texto\.length < 10/.test(fPasso) &&
+       /corpo\.parcial = true; corpo\.tasks = tasks/.test(fPasso) && /valida: validaTasksParcial/.test(fPasso),
+       'tela: so na Analise QA, com a analise escrita e as tasks conferidas antes de gravar');
+    const IT = fs.readFileSync(__dirname + '/axis-tela-item.js', 'utf8');
+    ok(/AC\.botao\('qaParcial', m, 'Aprovado parcial'/.test(corpo(IT, 'function qaSec(m, ctx) {')) && /Aprovado parcial<\/span>/.test(corpo(IT, 'function parcialHTML(ap) {')),
+       'o botao fica na coluna da Analise QA, e o card mostra a tag e as tasks abertas depois');
   }
 
   Promise.all(pendentes).then(() => {

@@ -3447,7 +3447,7 @@ function travaMovimentosQa(recebido, servidor, ident, papelConta, quem, opcoes) 
     const checklist = m.qa_checklist ? checklistRelease(m.qa_checklist) : null;
     delete m.qa_motivo; delete m.qa_roteiro; delete m.qa_evidencias; delete m.qa_checklist;
     // Os campos da esteira sao do servidor: o corpo nao os reescreve.
-    for (const k of ['esteira_qa_em', 'qa_devolucoes', 'qa_trilha', 'qa_testes', 'release_resultado', 'release_qa']) {
+    for (const k of ['esteira_qa_em', 'qa_devolucoes', 'qa_trilha', 'qa_testes', 'release_resultado', 'release_qa', 'aprovacao_parcial']) {
       if (velha[k] === undefined) delete m[k]; else m[k] = JSON.parse(JSON.stringify(velha[k]));
     }
     // A reprovacao do fix no release ja foi conferida pela rota qa-mover (AX-2654).
@@ -3644,6 +3644,47 @@ function cardDoFixReprovado(orig, motivo, quem, hoje) {
     origem: 'reprovado no release', status_planejamento: 'backlog', status: 'recebida',
     data_solicitacao: hoje, criado_em: new Date().toISOString(), projeto_id: orig.projeto_id || '',
     reprovado_de: orig.id, links: [], anexos: [],
+  };
+}
+/* A APROVACAO PARCIAL (22/12/2026): "o QA devera abrir novas tasks e ja cair
+   para a proxima sprint e ter mencao da task que foi aprovada parcialmente".
+   Cada task nasce em Planejado na sprint seguinte a corrente, com o mesmo dev,
+   tema, tipo, projeto e solicitante, sem pontos (saem do poker), e leva na
+   descricao e em `aprovacao_parcial_de` o card de origem. */
+const PARCIAL_MAX_TASKS = 10;
+function sprintSeguinteW(dia, fer) {
+  const atual = sprintDaDataW(dia, fer), fim = fimDaSprintW(atual, fer);
+  if (!fim) return '';
+  // Dia a dia, como `SPRINTPO.sprintSeguinte`: o sabado depois da ultima do mes
+  // ainda cai no mes velho (sprintDaDataW devolve a ultima dele).
+  const d = new Date(fim + 'T12:00:00Z');
+  for (let i = 0; i < 10; i++) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    const s = sprintDaDataW(d.toISOString().slice(0, 10), fer);
+    if (s && s !== atual) return s;
+  }
+  return '';
+}
+function tasksDaAprovacaoParcial(lista) {
+  const l = (Array.isArray(lista) ? lista : []).map(t => ({ titulo: limpaTexto(t && t.titulo, 200) || '', falta: limpaTexto(t && t.falta, 3000) || '' }))
+    .filter(t => t.titulo || t.falta);
+  if (!l.length) return { erro: 'Para aprovar parcialmente, abra ao menos uma task com o que ficou de fora.' };
+  if (l.length > PARCIAL_MAX_TASKS) return { erro: 'No máximo ' + PARCIAL_MAX_TASKS + ' tasks por aprovação parcial.' };
+  const ruim = l.find(t => t.titulo.length < 5 || t.falta.length < 10);
+  if (ruim) return { erro: 'Cada task nova precisa de título (pelo menos 5 caracteres) e do que falta fazer (pelo menos 10).' };
+  return { tasks: l };
+}
+function cardDaAprovacaoParcial(orig, t, quem, hoje, sprint) {
+  return {
+    id: uid(),
+    titulo: t.titulo,
+    descricao: 'OBJETIVO\n' + t.falta + '\n\nORIGEM\nAprovação parcial de ' + (orig.codigo || orig.id) + ' (' +
+               String(orig.titulo || '').slice(0, 200) + '), pelo QA ' + quem + ' em ' + hoje + '.',
+    tipo: orig.tipo || 'evolucao', tema_id: orig.tema_id || '', dev: orig.dev || '', solicitante: orig.solicitante || '',
+    origem: 'aprovação parcial', status_planejamento: 'planejado', status: 'estimada',
+    sprint_po: sprint, sprint_po_em: hoje, sprint_po_por: quem,
+    data_solicitacao: hoje, criado_em: new Date().toISOString(), projeto_id: orig.projeto_id || '',
+    aprovacao_parcial_de: orig.id, links: [], anexos: [],
   };
 }
 function passagemAberta(m) {
@@ -9921,6 +9962,8 @@ async function rotear(request, env, _histFila) {
       const iniciaQ = body.iniciar === true;
       // `reprovar` (AX-2654): fix reprovado no Teste de Release.
       const reprovaQ = body.reprovar === true;
+      // `parcial` (22/12/2026): aprovado parcialmente na Analise QA, com as tasks novas.
+      const parcialQ = body.parcial === true;
       if (paraQ ? !SP_PARA_STATUS[paraQ] : !(trocaQ || iniciaQ || reprovaQ)) {
         return json({ error: 'etapa', detail: 'Informe a etapa de destino.' }, 400, headers);
       }
@@ -9937,6 +9980,21 @@ async function rotear(request, env, _histFila) {
         const alvoQ = (atualQ.melhorias || []).find(x => x && !x.mesclado_em && ((body.id && x.id === body.id) ||
                                                                (codQ && String(x.codigo || '').toUpperCase() === codQ)));
         if (!alvoQ) return json({ error: 'nao_encontrada' }, 404, headers);
+        const deQ = String(alvoQ.status_planejamento || '');
+        let parcialTasksQ = null, parcialSprintQ = '';
+        if (parcialQ) {
+          if (deQ !== 'analise_qa' || paraQ !== Object.keys((QA_MATRIZ[caminhoQa(alvoQ)] || {}).analise_qa || {})[0]) {
+            return json({ error: 'parcial', detail: 'A aprovação parcial é da Análise QA, e o card segue para a etapa seguinte da esteira.' }, 409, headers);
+          }
+          if (!ehQaDoCard(identQ, alvoQ) && identQ.papel !== 'admin') {
+            return json({ error: 'nao_seu_teste', detail: 'Este teste está com ' + (alvoQ.qa || 'outro QA') + '.' }, 403, headers);
+          }
+          const tkQ = tasksDaAprovacaoParcial(body.tasks);
+          if (tkQ.erro) return json({ error: 'parcial', campo: 'tasks', detail: tkQ.erro }, 400, headers);
+          parcialSprintQ = sprintSeguinteW(hojeBR(), feriadosSetW(atualQ));
+          if (!parcialSprintQ) return json({ error: 'parcial', detail: 'Não foi possível achar a próxima sprint no calendário.' }, 409, headers);
+          parcialTasksQ = tkQ.tasks;
+        }
         if (!esteiraQaVale(alvoQ)) {
           return json({ error: 'fora_da_esteira', detail: 'Este card passou de Em andamento antes da esteira de QA e segue as regras de antes.' }, 409, headers);
         }
@@ -9995,6 +10053,21 @@ async function rotear(request, env, _histFila) {
         if (travaQaManual(atualQ, baseQ, identQ, identQ.papel, quemQ, contasQ, _histFila).length) {
           return json({ error: 'qa', detail: 'O QA escolhido precisa ser um QA ativo e não pode ser o dev do card.' }, 400, headers);
         }
+        /* A APROVACAO PARCIAL: depois das travas do passo (o card ja vale como
+           Aprovado), abre as tasks na proxima sprint e marca a origem. */
+        let parciaisQ = [];
+        if (parcialTasksQ) {
+          const hojeP = hojeBR();
+          parciaisQ = parcialTasksQ.map(t => cardDaAprovacaoParcial(alvoQ, t, quemQ, hojeP, parcialSprintQ));
+          parciaisQ.forEach(n => atualQ.melhorias.push(n));
+          alvoQ.aprovacao_parcial = { por: quemQ, em: hojeP, sprint: parcialSprintQ, analise: alvoQ.qa_roteiro,
+                                      tasks: parciaisQ.map(n => ({ id: n.id, titulo: n.titulo })) };
+          passagensQa(atualQ);
+          const psP = (alvoQ.qa_testes || []).filter(x => x && x.etapa === 'analise_qa').pop();
+          if (psP && psP.fim_em) psP.resultado = 'aprovado parcial';
+          trilhaQa(alvoQ, { tipo: 'aprovado_parcial', de: 'analise_qa', para: paraQ, por: quemQ, em: new Date().toISOString(),
+                            motivo: parciaisQ.length + ' task(s) na ' + parcialSprintQ });
+        }
         if (iniciaQ) {
           passagensQa(atualQ);   // a passagem da etapa atual existe antes de marcar o inicio
           const abQ = passagemAberta(alvoQ);
@@ -10042,7 +10115,10 @@ async function rotear(request, env, _histFila) {
         tiraInicioDoBacklog(atualQ);
         marcaDadosBiPorTema(atualQ);
         atualQ.atualizado_em = new Date().toISOString();
-        const msgQ = 'chore: ' + (alvoQ.codigo || alvoQ.id) + ' ' + (paraQ ? (TRAVA_GIT_NOME[paraQ] || paraQ) : reprovaQ ? 'reprovado no release' : iniciaQ ? 'teste iniciado' : 'QA ' + (alvoQ.qa || '-')) + ' por ' + quemQ + ' (QA)';
+        if (parciaisQ.length && alvoQ.aprovacao_parcial) {
+          alvoQ.aprovacao_parcial.tasks = parciaisQ.map(n => ({ id: n.id, codigo: n.codigo || '', titulo: n.titulo }));
+        }
+        const msgQ = 'chore: ' + (alvoQ.codigo || alvoQ.id) + ' ' + (parcialQ ? 'aprovado parcialmente (' + parciaisQ.map(n => n.codigo || n.id).join(', ') + ') e ' : '') + (paraQ ? (TRAVA_GIT_NOME[paraQ] || paraQ) : reprovaQ ? 'reprovado no release' : iniciaQ ? 'teste iniciado' : 'QA ' + (alvoQ.qa || '-')) + ' por ' + quemQ + ' (QA)';
         const putQ = await gh('contents/' + FILE_PATH, {
           method: 'PUT',
           body: JSON.stringify({ message: msgQ, content: toB64(textoDaBase(atualQ)), sha: fileQ.sha }),
@@ -10058,7 +10134,8 @@ async function rotear(request, env, _histFila) {
                                            git: gitRelQ && gitRelQ.ok ? 'publicado' : 'não publicado: ' + ((gitRelQ && (gitRelQ.erros || []).join(', ')) || (gitRelQ && gitRelQ.erro) || '') } : null,
                       qa_testes: alvoQ.qa_testes || [],
                       qa_devolucoes: alvoQ.qa_devolucoes || 0,
-                      sustentacao: novoQ ? { id: novoQ.id, codigo: novoQ.codigo || '' } : null }, 200, headers);
+                      sustentacao: novoQ ? { id: novoQ.id, codigo: novoQ.codigo || '' } : null,
+                      parcial: parciaisQ.length ? { sprint: parcialSprintQ, tasks: parciaisQ.map(n => ({ id: n.id, codigo: n.codigo || '', titulo: n.titulo })) } : null }, 200, headers);
       }
     }
 
