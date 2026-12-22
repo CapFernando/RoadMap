@@ -76,6 +76,36 @@
     return !!(r && r.ok);
   }
 
+  /* ── A VALIDAÇÃO DA ÁREA PELO QA OU PELO PRODUTO (22/12/2026) ──────────────
+     Espelho do Worker (`areaValidada`, `semValidacaoDaArea`, `saiDaAreaValidada`).
+     "Validado" é de quem tem a marca QA ou área de produto, e já envia ao PM/PO.
+     Quem entrou na área a partir de VALIDACAO_AREA_DESDE e subiu sem validação
+     (os 5 dias úteis) fica só em homologação: o PM/PO conclui sem produção. */
+  var VALIDACAO_AREA_DESDE = '2026-12-22';
+  function validacaoArea(m) {
+    var v = (m || {}).area_validada;
+    if (!v || typeof v !== 'object' || !txt(v.por)) return null;
+    return { por: txt(v.por), papel: txt(v.papel), em: txt(v.em), texto: txt(v.texto),
+             evidencias: Array.isArray(v.evidencias) ? v.evidencias : [], anexo: txt(v.anexo) };
+  }
+  function areaValidada(m) { return !!validacaoArea(m); }
+  function regraValidacaoArea(m) {
+    var d = txt((m || {}).validacao_area_em).slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= VALIDACAO_AREA_DESDE;
+  }
+  function semValidacaoDaArea(m) {
+    return !!m && m.epico !== true && regraValidacaoArea(m) && !areaValidada(m);
+  }
+  function saiDaAreaValidada(m) {
+    if (areaValidada(m)) return true;
+    var r = registro(m);
+    return !!(r && r.ok && r.em.slice(0, 10) < VALIDACAO_AREA_DESDE);
+  }
+  /** Quem pode marcar Validado: QA ou área de produto, e nunca o dev do card. */
+  function podeValidarArea(eu, ehDevDoCard) {
+    return !!(eu && (eu.qa || eu.area_produto)) && !ehDevDoCard;
+  }
+
   /* ── O CONTADOR ─────────────────────────────────────────────────────────
      Delega para `prazo.js`, que já contava os dias na área para o cartão. Duas
      contagens do mesmo número divergiriam no primeiro ajuste.
@@ -136,8 +166,8 @@
       if (de === AREA) {
         /* "Aqui só perante o aceite e registro." Sair da área para o PM/PO sem
            o registro produziria um "homologado" que ninguém assinou. */
-        if (!homologada(m)) {
-          return { motivo: 'Registre o aceite do solicitante antes de enviar ao PM/PO.',
+        if (!saiDaAreaValidada(m)) {
+          return { motivo: 'Falta a validação da área: o QA ou o produto marca Validado no card.',
                    campo: 'homologacao' };
         }
         return null;
@@ -161,6 +191,9 @@
        E o PM/PO aprovando: so se chega a ele vindo da Validacao PM/PO, e com
        o aceite do solicitante (o servidor confere o mesmo, e a homolog). */
     if (para === RELEASE) {
+      if (semValidacaoDaArea(m)) {
+        return { motivo: 'Sem validação da área (QA ou produto): fica só em homologação e não vai para produção. Conclua sem produção.', campo: 'validacao_area' };
+      }
       if (de !== PMPO) {
         return { motivo: 'O Release vem da Validação PM/PO: é o PM/PO aprovando a entrega.', campo: 'etapa', sugereEtapa: PMPO };
       }
@@ -188,6 +221,9 @@
     DIAS_ATE_COBRAR: DIAS_ATE_COBRAR, AREA: AREA, PMPO: PMPO, ANDAMENTO: ANDAMENTO, RELEASE: RELEASE,
     ehEvolucao: ehEvolucao, solicitante: solicitante, registro: registro,
     homologada: homologada, diasNaArea: diasNaArea,
+    VALIDACAO_AREA_DESDE: VALIDACAO_AREA_DESDE, validacaoArea: validacaoArea, areaValidada: areaValidada,
+    regraValidacaoArea: regraValidacaoArea, semValidacaoDaArea: semValidacaoDaArea,
+    saiDaAreaValidada: saiDaAreaValidada, podeValidarArea: podeValidarArea,
     cobraHomologacao: cobraHomologacao, barra: barra, podeIr: podeIr,
   };
 

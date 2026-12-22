@@ -203,6 +203,8 @@
     var passos = (QA_MATRIZ[caminhoQa(m)] || {})[de] || {};
     Object.keys(passos).forEach(function (para) {
       var quemMove = passos[para];
+      // Da area ao PM/PO e o botao Validado (22/12/2026), nao a esteira.
+      if (de === 'validacao_area' && para === 'validacao') return;
       if (quemMove !== 'dev' && (papeis.indexOf(quemMove) >= 0 || (quemMove === 'pmpo' && papeis.indexOf('admin') >= 0))) {
         out.push({ v: para, r: rotulo(para), devolve: false, doQa: quemMove === 'qa' });
       }
@@ -450,6 +452,13 @@
       return falha('Esta entrega está sem responsável. Escolha o desenvolvedor antes de aprovar — sem ele a entrega não entra em nenhum relatório por pessoa.', 'dev');
     }
     var selo = { validado_em: c.agora, validado_por: txt(c.quem) || 'admin', validacao_obs: '', concluido_sem_sprint: semSprint };
+    /* SEM VALIDACAO DA AREA (22/12/2026): so homologacao — conclui sem producao,
+       sem Release. O servidor recusa a Release para este card. */
+    var HOv = mod(c, 'HOMOLOGACAO');
+    if (HOv && HOv.semValidacaoDaArea && HOv.semValidacaoDaArea(m)) {
+      return { ok: true, msg: 'Concluída sem produção: subiu sem a validação da área.', patch: Object.assign({
+        status_planejamento: 'concluido', status: 'concluida', concluido_em: String(c.agora).slice(0, 10) }, selo) };
+    }
     if (vaiDiretoAoConcluido(m)) {
       return { ok: true, msg: 'Entrega aprovada — demanda concluída.', patch: Object.assign({
         status_planejamento: 'concluido', status: 'concluida', concluido_em: String(c.agora).slice(0, 10) }, selo) };
@@ -1855,7 +1864,6 @@
     var aberta = ['concluido', 'negada'].indexOf(col) < 0;
     if (papel === 'admin') {
       poe('editar', 'Editar', 'edit');
-      if (col === 'validacao_area' && !(HO && HO.registro(m))) poe('homologar', 'Registrar aceite do solicitante', 'check');
       if (sit === 'aguardando') { poe('aprovarPausa', 'Aprovar pausa', 'check'); poe('recusarPausa', 'Recusar pausa', 'x'); }
       else if (sit === 'pausada') poe('retomar', 'Retomar', 'refresh');
       else if (aberta) poe('pausar', 'Pausar', 'pause');
@@ -1870,7 +1878,6 @@
       if (col !== 'concluido') poe('editar', 'Editar', 'edit');
       // Com o PM/PO, o dev ainda corrige o proprio texto (`btn-save-entrega`, dev.html).
       if (col === 'validacao') poe('salvarEntrega', 'Corrigir entrega', 'edit', 'btn', 'Horas, o que foi implementado e o resumo — sem mexer na etapa');
-      if (col === 'validacao_area' && !(HO && HO.registro(m))) poe('homologar', 'Registrar aceite do solicitante', 'check');
       if (sit === 'aguardando') { var ped = P.pedido(m); if (ped && H.meusNomes().concat([quem()]).indexOf(ped.por) >= 0) poe('desistirPausa', 'Cancelar pedido de pausa', 'x'); }
       else if (sit === 'pausada') poe('retomar', 'Retomar', 'refresh');
       // Pedir pausa em qualquer etapa aberta (`devPausaRender`, dev.html).
@@ -1880,6 +1887,11 @@
     }
     /* A ESTEIRA DE QA (EP-035): o QA (inclusive o isolado, sem papel de
        trabalho) e o PM/PO andam o card por aqui, pela rota `qa-mover`. */
+    /* VALIDADO NA VALIDACAO DA AREA (22/12/2026): so o QA ou o produto, e nunca o
+       dev do card. No lugar do "Registrar aceite do solicitante". */
+    if (col === 'validacao_area' && HO && HO.podeValidarArea && !HO.areaValidada(m) && HO.podeValidarArea(AX.APP.eu, minha(m))) {
+      poe('validarArea', 'Validado', 'check', 'btnp', 'Marca a entrega como validada (texto e evidências opcionais) e já envia ao PM/PO');
+    }
     if (destinosQa(m, contexto()).length) poe('andarQa', 'Esteira de QA…', 'check', 'btn', 'Passo do QA ou do PM/PO, ou devolver ao dev com o motivo');
     var abQa = passagemAbertaQa(m);
     if (abQa && !abQa.inicio_em && destinosQa(m, contexto()).some(function (o) { return o.doQa; })) poe('iniciarTeste', 'Iniciar teste', 'clock', 'btnp', 'Marca o início do teste: conta o tempo na fila e o tempo testando');
@@ -1949,8 +1961,6 @@
     andarQa: async function (m) {
       var ops = destinosQa(m, contexto());
       if (!ops.length) { H.toast('Pela esteira de QA, este card não anda por você.', 'erro'); return; }
-      var HO = raiz.HOMOLOGACAO;
-      var pedeAceite = etapa(m) === 'validacao_area' && !(HO && HO.registro(m));
       /* O TESTE DE RELEASE (AX-2654): concluir pede o checklist; o fix reprovado
          nao volta, conclui e abre um card de Sustentacao ligado. */
       var noRelease = etapa(m) === 'teste_release' && ops.some(function (o) { return o.doQa; });
@@ -1978,10 +1988,6 @@
         campos.push({ nome: 'ck_variaveis', rotulo: 'Checklist · variáveis de ambiente e chaves', tipo: 'lista', valor: '',
                       opcoes: [{ v: '', r: '—' }, { v: 'iguais', r: 'Iguais entre homolog e produção' }, { v: 'diferentes', r: 'Diferentes (não aprova)' }] });
         campos.push({ nome: 'ck_smoke', rotulo: 'Checklist · smoke test em produção (o que foi conferido)', tipo: 'area', valor: '' });
-      }
-      if (pedeAceite) {
-        campos.push({ nome: 'aceite_quem', rotulo: 'Quem aceitou na área (para seguir ao PM/PO)', valor: txt(m.solicitante) });
-        campos.push({ nome: 'aceite_obs', rotulo: 'Como aceitou (e-mail, conversa, reunião)', tipo: 'area', valor: '' });
       }
       var v = await caixa({ titulo: 'Esteira de QA · ' + cod(m), texto: 'Hoje em ' + rotEtapa(etapa(m)) + '. O servidor confere o caminho do tipo do card antes de gravar.',
         campos: campos, ok: 'Gravar',
@@ -2017,9 +2023,6 @@
           try { H.toast('Enviando "' + v.evidencias[iE].name + '"…'); corpo.evidencias.push(await subirAnexo(v.evidencias[iE])); }
           catch (exE) { H.toast((exE && exE.message) || 'Não foi possível enviar a evidência.', 'erro'); return; }
         }
-      }
-      if (pedeAceite && v.destino === 'validacao' && txt(v.aceite_quem)) {
-        corpo.homologacao = { quem: txt(v.aceite_quem), em: H.hoje(), ok: true, obs: txt(v.aceite_obs) };
       }
       try {
         var rq = await H.api('qa-mover', corpo);
@@ -2102,9 +2105,12 @@
       var SP = raiz.SPRINTPO;
       if (SP && !SP.doPO(m)) aviso += '\n\nSem sprint: a demanda fica marcada como concluída fora do planejamento.';
       var direto = vaiDiretoAoConcluido(m);
-      var v = await caixa({ titulo: 'Aprovar ' + cod(m), texto: '"' + (m.titulo || '') + '" passa para ' +
+      var HOg = raiz.HOMOLOGACAO, semVal = !!(HOg && HOg.semValidacaoDaArea && HOg.semValidacaoDaArea(m));
+      var v = await caixa({ titulo: (semVal ? 'Concluir sem produção ' : 'Aprovar ') + cod(m), texto: semVal
+        ? '"' + (m.titulo || '') + '" subiu ao PM/PO sem a validação da área (QA ou produto): fica só em homologação e não vai para produção. Passa para Concluído, marcada como sem produção, com o seu nome.' + aviso
+        : '"' + (m.titulo || '') + '" passa para ' +
         (direto ? 'Concluído' : 'Release (conclui sozinha quando o código chegar à main)') + ', com o seu nome como quem validou.' + aviso,
-        ok: 'Aprovar', verde: true, valida: validaCom('validar', m) });
+        ok: semVal ? 'Concluir sem produção' : 'Aprovar', verde: !semVal, valida: validaCom('validar', m) });
       if (v) return aplicar('validar', m, {});
     },
 
@@ -2114,6 +2120,38 @@
         campos: [{ nome: 'obs', rotulo: 'Motivo da devolução', tipo: 'area', dica: 'Ex.: o cálculo do saldo não considera estorno; refazer com o caso do print', obrig: true }],
         ok: 'Devolver', perigo: true, valida: validaCom('devolver', m) });
       if (v) return aplicar('devolver', m, v);
+    },
+
+    /* VALIDADO (22/12/2026): no card (`entregaSec`) o texto e os arquivos vem do
+       proprio bloco; de outro lugar, uma caixa. A rota `validar-area` confere
+       quem valida (QA ou produto), grava e envia ao PM/PO. */
+    validarArea: async function (m, el) {
+      var bloco = el && el.closest ? el.closest('[data-va-bloco]') : null;
+      var texto = '', arquivos = [];
+      if (bloco) {
+        var ta = bloco.querySelector('[data-va-texto]'), fi = bloco.querySelector('[data-va-arq]');
+        texto = txt(ta && ta.value);
+        arquivos = fi && fi.files ? Array.prototype.slice.call(fi.files) : [];
+      } else {
+        var v = await caixa({ titulo: 'Validar ' + cod(m) + ' na área',
+          texto: 'Marca a entrega como validada, com o seu nome, e já envia ao PM/PO. Com a validação, pode subir para produção.',
+          campos: [{ nome: 'texto', rotulo: 'Observação (opcional)', tipo: 'area', valor: '' },
+                   { nome: 'evidencias', rotulo: 'Evidências (opcional): print, vídeo, PDF ou log', tipo: 'arquivos',
+                     aceita: '.png,.jpg,.jpeg,.gif,.webp,.pdf,.mp4,.webm,.log,.txt' }],
+          ok: 'Validado', verde: true });
+        if (!v) return;
+        texto = txt(v.texto); arquivos = v.evidencias || [];
+      }
+      var corpo = { id: m.id, codigo: m.codigo || '', texto: texto, evidencias: [] };
+      for (var i = 0; i < arquivos.length; i++) {
+        try { H.toast('Enviando "' + arquivos[i].name + '"…'); corpo.evidencias.push(await subirAnexo(arquivos[i])); }
+        catch (exA) { H.toast((exA && exA.message) || 'Não foi possível enviar a evidência.', 'erro'); return; }
+      }
+      try {
+        await H.api('validar-area', corpo);
+        H.toast(cod(m) + ': validado — agora em ' + rotEtapa('validacao') + '.');
+        try { await H.recarregar(); } catch (_) { AX.desenhar(true); }
+      } catch (e) { H.toast(e.message || 'Não foi possível validar.', 'erro'); }
     },
 
     homologar: async function (m) {

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="d39b21e0f7">
+<html lang="pt-BR" data-build="383f276403">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -1686,7 +1686,7 @@
 <script src="rede-repete.js?v=0548b95c36"></script>
 <script src="pausa.js?v=c70d0a1967"></script>
 <script src="nao-publicada.js?v=0086fe18be"></script>
-<script src="homologacao.js?v=f192d1d075"></script>
+<script src="homologacao.js?v=f56dff2657"></script>
 <script src="colaboradores.js?v=d81a8b5511"></script>
 <script src="senha.js?v=ae10842c4b"></script>
 <script src="catalogo.js?v=05a8c1ce93"></script>
@@ -17034,6 +17034,15 @@ function homologHTML(m, leitura) {
   const dias = HOMOLOGACAO.diasNaArea(m, hoje);
   const cobra = HOMOLOGACAO.cobraHomologacao(m, hoje);
   const quem = HOMOLOGACAO.solicitante(m);
+
+  /* VALIDACAO PELO QA OU PRODUTO (22/12/2026), o mesmo aviso do Item do AXIS
+     (`avisosEntrega`): o aceite registrado aqui deixou de valer para a saida da
+     area; quem valida e o QA ou o produto, no botao Validado do AXIS. */
+  if (HOMOLOGACAO.saiDaAreaValidada && !HOMOLOGACAO.saiDaAreaValidada(m)) {
+    return '<div class="ent-aviso espera">⏳ <strong>Aguardando a validação do QA ou do produto</strong>' +
+      (dias != null ? ' (' + dias + ' dia(s) na área)' : '') + '. Validado, segue ao PM/PO e pode subir para produção. ' +
+      'Sem validação em ' + HOMOLOGACAO.DIAS_ATE_COBRAR + ' dias úteis, vai ao PM/PO <strong>só como homologação</strong>, sem produção.</div>';
+  }
 
   if (reg) {
     return '<div class="ent-aviso aprovada">✅ <strong>' + (reg.tacito ? 'Aceite tácito' : 'Aceite de ' + esc(reg.quem)) +

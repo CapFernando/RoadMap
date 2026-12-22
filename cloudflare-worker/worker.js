@@ -2362,7 +2362,9 @@ function promoveAreaVencida(data, hoje) {
        assim — quem le o card sabe que ninguem assinou. */
     if (!m.homologacao || !String(m.homologacao.quem || '').trim()) {
       m.homologacao = { quem: String(m.solicitante || '').trim() || 'Área solicitante', em: ref, ok: true, tacito: true,
-                        por: 'Roadmap (automático)', obs: 'Aceite tácito: ' + DIAS_UTEIS_NA_AREA + ' dias úteis na Validação da área sem resposta.' };
+                        por: 'Roadmap (automático)', obs: regraValidacaoArea(m)
+                          ? 'Sem validação da área (QA ou produto) em ' + DIAS_UTEIS_NA_AREA + ' dias úteis: só homologação, não vai para produção.'
+                          : 'Aceite tácito: ' + DIAS_UTEIS_NA_AREA + ' dias úteis na Validação da área sem resposta.' };
     }
     movidas.push({ id: m.id, codigo: m.codigo || m.id, dias_uteis: n, desde: de });
   }
@@ -3349,6 +3351,8 @@ function movimentoQa(m, de, para, papeis, motivo) {
      main comprovada (ou marca de producao), Dados/BI, epico ou justificativa
      aprovada conclui direto do PM/PO — o mesmo `vaiDiretoAoConcluido` da tela. */
   if (!passo && de === 'validacao' && para === 'concluido' && naoEsperaRelease(m)) passo = 'pmpo';
+  // Sem validacao da area: o PM/PO conclui sem producao (22/12/2026).
+  if (!passo && de === 'validacao' && para === 'concluido' && semValidacaoDaArea(m)) passo = 'pmpo';
   if (passo && (tem(passo) || (passo === 'pmpo' && tem('admin')))) {
     return { ok: true, tipo: 'passo', quem: passo };
   }
@@ -3431,11 +3435,14 @@ function travaMovimentosQa(recebido, servidor, ident, papelConta, quem, opcoes) 
     // A reprovacao do fix no release ja foi conferida pela rota qa-mover (AX-2654).
     if (opcoes && opcoes.reprovado && opcoes.reprovado === m.id) continue;
     if (de === para || !esteiraQaVale(velha, hoje) || m.epico === true) continue;
-    const r = movimentoQa(m, de, para, papeisQa(ident, papelConta, m), motivo);
+    /* A VALIDACAO DA AREA (22/12/2026) ja foi conferida pela rota `validar-area`
+       (QA ou produto, nunca o dev do card): passo do QA, texto e evidencia opcionais. */
+    const validouArea = !!(opcoes && opcoes.validadoArea === m.id && de === 'validacao_area' && para === 'validacao');
+    const r = validouArea ? { ok: true, tipo: 'passo', quem: 'qa' } : movimentoQa(m, de, para, papeisQa(ident, papelConta, m), motivo);
     if (!r.ok) { recusas.push({ id: m.id, codigo: m.codigo || m.id, de, para, motivo: r.motivo, campo: r.campo || '' }); continue; }
     if (r.tipo === 'antes') continue;
     /* O PASSO DO QA LEVA O ROTEIRO E A EVIDENCIA (AX-2653): sem eles, recusa. */
-    if (r.tipo === 'passo' && r.quem === 'qa' && (roteiro.length < 10 || !evidencias.length)) {
+    if (r.tipo === 'passo' && r.quem === 'qa' && !validouArea && (roteiro.length < 10 || !evidencias.length)) {
       recusas.push({ id: m.id, codigo: m.codigo || m.id, de, para, campo: !evidencias.length ? 'evidencia' : 'roteiro',
                      motivo: 'Para seguir, informe o roteiro testado (pelo menos 10 caracteres) e anexe ao menos uma evidência (print, vídeo ou log).' });
       continue;
@@ -4331,6 +4338,8 @@ function travaGitExigencias(recebido, servidor) {
       precisa = (orig === 'validacao' && (!TRAVA_RELEASE_LIGADA || (entrouNoPO && entrouNoPO < TRAVA_RELEASE_DESDE))) ? '' : 'main';
     }
     if (isentaTravaGit(m) || isentaTravaGit(velha)) precisa = '';   // Dados/BI: sem git
+    // Concluir sem producao (sem validacao da area, 22/12/2026) nao espera a main.
+    if (nova === 'concluido' && orig === 'validacao' && semValidacaoDaArea(velha)) precisa = '';
     const aceite = (nova === 'validacao' || nova === 'release') && m.epico !== true && velha.epico !== true;
     if (!precisa && !aceite) continue;
     const codigo = String(m.codigo || velha.codigo || '').trim().toUpperCase();
@@ -5044,6 +5053,58 @@ function homologEhEvolucao(m) {
   return String((m || {}).tipo || '').trim().toLowerCase() !== 'sustentacao';
 }
 
+/* ═══ A VALIDACAO DA AREA PELO QA OU PELO PRODUTO (22/12/2026) ══════════════
+ *
+ * "Novo espaco no card com botao de validado, espaco para texto caso necessario
+ *  e campo para anexo das evidencias. Uma vez validado, recebe a TAG validado
+ *  pelo usuario: podera subir para producao; sem a tag, fica so em homologacao.
+ *  Caso passe os 5 dias, a task movimenta para PM/PO; essas, sem validacao, nao
+ *  irao para producao. A partir de agora validacao da area so marca como
+ *  validado o QA, ou produto."
+ *
+ * `area_validada` = { por, login, papel ('qa' | 'produto'), em, texto,
+ * evidencias } e gravado SO pela rota `validar-area` (marca QA ou area de
+ * produto na conta, nunca o dev do card) e pela `demanda-homologar` da conta do
+ * product-gate. As publicacoes devolvem o valor do servidor
+ * (`preservaValidacaoArea`). Validar ja envia ao PM/PO.
+ *
+ * SEM VALIDACAO NAO VAI PARA PRODUCAO: o card que subiu ao PM/PO pelos 5 dias
+ * uteis nao vai a Release; o PM/PO o conclui "sem producao" (nao se valida
+ * depois). DAQUI PARA FRENTE: so para quem ENTROU na area a partir de
+ * VALIDACAO_AREA_DESDE (`validacao_area_em`). Sair da area para o PM/PO a mao
+ * pede a validacao, ou o aceite registrado antes da virada (regra de antes). */
+const VALIDACAO_AREA_DESDE = '2026-12-22';
+function areaValidada(m) {
+  const v = m && m.area_validada;
+  return !!(v && typeof v === 'object' && String(v.por || '').trim());
+}
+function regraValidacaoArea(m) {
+  const d = String((m && m.validacao_area_em) || '').slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= VALIDACAO_AREA_DESDE;
+}
+/** Passou pela area na regra nova e NAO foi validado: so homologacao, sem producao. */
+function semValidacaoDaArea(m) {
+  return !!m && m.epico !== true && regraValidacaoArea(m) && !areaValidada(m);
+}
+/** Pode sair da area para o PM/PO: validado, ou aceite registrado antes da virada. */
+function saiDaAreaValidada(m) {
+  if (areaValidada(m)) return true;
+  const h = homologRegistro(m);
+  return !!(h && h.ok && String(h.em || '').slice(0, 10) < VALIDACAO_AREA_DESDE);
+}
+/** As telas nao escrevem `area_validada`: o corpo recebe o valor do servidor. */
+function preservaValidacaoArea(recebido, servidor) {
+  if (!recebido || !Array.isArray(recebido.melhorias)) return;
+  const antes = new Map();
+  for (const v of (servidor && servidor.melhorias) || []) if (v && v.id) antes.set(v.id, v);
+  for (const m of recebido.melhorias) {
+    if (!m) continue;
+    const v = antes.get(m.id);
+    if (v && v.area_validada !== undefined) m.area_validada = JSON.parse(JSON.stringify(v.area_validada));
+    else delete m.area_validada;
+  }
+}
+
 /** Quem esta ENTRANDO numa etapa sem cumprir a regra da homologacao.
  *  Devolve `[{ id, codigo, motivo, campo }]` — o `id` e o que leva a tela ate
  *  a demanda, como nas outras guardas desta rota. */
@@ -5069,9 +5130,11 @@ function entrandoSemHomologacao(recebido, servidor) {
     }
     if (para === HOMOLOG_PMPO) {
       if (de === HOMOLOG_AREA) {
-        if (!homologada(m)) {
+        /* 22/12/2026: so o QA ou o produto valida (`area_validada`); o aceite
+           registrado antes da virada ainda vale (`saiDaAreaValidada`). */
+        if (!saiDaAreaValidada(m)) {
           presos.push({ id: m.id, codigo: m.codigo || m.id, campo: 'homologacao',
-                        motivo: 'Registre quem homologou na area antes de enviar ao PM/PO.' });
+                        motivo: 'Falta a validacao da area: o QA ou o produto marca Validado no card.' });
         }
         continue;
       }
@@ -5084,6 +5147,13 @@ function entrandoSemHomologacao(recebido, servidor) {
         presos.push({ id: m.id, codigo: m.codigo || m.id, campo: 'homologacao',
                       motivo: 'Sustentacao pode ir direto ao PM/PO, mas registre quem validou a entrega.' });
       }
+      continue;
+    }
+    /* SEM VALIDACAO DA AREA NAO VAI PARA PRODUCAO (22/12/2026): nada de Release;
+       o PM/PO conclui sem producao. */
+    if (para === 'release' && semValidacaoDaArea(m)) {
+      presos.push({ id: m.id, codigo: m.codigo || m.id, campo: 'validacao_area',
+                    motivo: 'Sem validacao da area (QA ou produto): fica so em homologacao e nao vai para producao. Conclua sem producao.' });
       continue;
     }
     /* SAIR DA AREA so para Em andamento ou PM/PO. Qualquer outro destino sai
@@ -9480,6 +9550,13 @@ async function rotear(request, env, _histFila) {
         m.homologacao = { quem: quemH, em: new Date().toISOString(), ok: true,
                           obs: limpaTexto(hb.obs, 300), evidencia: evH, por: eu || 'product-gate' };
         mudou.push('homologacao');
+        /* A conta do product-gate e a automacao do PRODUTO: na area, o registro
+           dela e a validacao (22/12/2026). No PM/PO nao — la ja nao se valida. */
+        if (etapaAtual === HOMOLOG_AREA && !areaValidada(m)) {
+          m.area_validada = { por: eu || 'Product Gate', login: '', papel: 'produto', em: new Date().toISOString(),
+                              texto: limpaTexto(hb.obs, 1000) || '', evidencias: [], anexo: evH.anexo };
+          mudou.push('area_validada');
+        }
         let avancou = false, motivoAv = '';
         if (body.avancar === true && etapaAtual === HOMOLOG_AREA) {
           const abertasH = vinAbertos(atual.melhorias, m.id);
@@ -9687,6 +9764,92 @@ async function rotear(request, env, _histFila) {
        das outras portas (caminho do tipo, segregacao, homologacao, git, horas,
        assinaturas do spike). Tambem e por aqui que ele registra o aceite do
        solicitante na Validacao da area (`homologacao`). Quem move vem da SESSAO. */
+    /* ─── VALIDAR NA VALIDACAO DA AREA (22/12/2026) ─────────────────────────
+       "A partir de agora validacao da area so marca como validado o QA, ou
+       produto." Um clique: grava `area_validada` (quem clicou, texto e
+       evidencias, os dois opcionais), o aceite (`homologacao`, que as travas de
+       sempre leem) e envia ao PM/PO. Quem valida vem da SESSAO; o dev do card
+       nao valida a propria entrega. Validado, o card pode ir para producao. */
+    if (body.action === 'validar-area') {
+      const permV = await exigePapel(env, body, ['consulta', 'dev', 'analista', 'admin'], headers);
+      if (permV.recusa) return permV.recusa;
+      const identV = permV.ident;
+      const uV = identV.usuario || {};
+      if (!uV.qa && !uV.area_produto) {
+        return json({ error: 'sem_permissao', detail: 'Validar na Validação da área é do QA ou do time de produto (marca na conta).' }, 403, headers);
+      }
+      const quemV = nomeNaDemanda(identV) || String(uV.nome || uV.login || '').trim();
+      if (!quemV) return json({ error: 'sem_permissao', detail: 'Sua conta precisa de nome para assinar a validação.' }, 403, headers);
+      const textoV = limpaTexto(body.texto, 1000) || '';
+      const evidV = evidenciasValidas(body.evidencias);
+      for (let tentV = 0; ; tentV++) {
+        const metaV = await gh('contents/' + FILE_PATH + '?t=' + Date.now());
+        if (!metaV.ok) return json({ error: 'Falha ao ler dados' }, 502, headers);
+        const fileV = await metaV.json();
+        const rawV = await gh('contents/' + FILE_PATH + '?raw=' + Date.now(),
+          { headers: { Accept: 'application/vnd.github.raw' } });
+        if (!rawV.ok) return json({ error: 'Falha ao ler dados' }, 502, headers);
+        const atualV = JSON.parse(await rawV.text());
+        const baseV = JSON.parse(JSON.stringify(atualV));
+        const codV = String(body.codigo || '').trim().toUpperCase();
+        const alvoV = (atualV.melhorias || []).find(x => x && !x.mesclado_em && ((body.id && x.id === body.id) ||
+                                                               (codV && String(x.codigo || '').toUpperCase() === codV)));
+        if (!alvoV) return json({ error: 'nao_encontrada' }, 404, headers);
+        if (String(alvoV.status_planejamento || '') !== HOMOLOG_AREA) {
+          return json({ error: 'etapa', detail: 'Só se valida o card que está na Validação da área.' }, 409, headers);
+        }
+        if (areaValidada(alvoV)) {
+          return json({ error: 'ja_validado', detail: 'Já validado por ' + alvoV.area_validada.por + '.' }, 409, headers);
+        }
+        if (ehDevDoCard(identV, alvoV)) {
+          return json({ error: 'segregacao', detail: 'Você é o dev deste card: a validação dele é de outra pessoa (QA ou produto).' }, 403, headers);
+        }
+        const agoraV = new Date().toISOString();
+        alvoV.area_validada = { por: quemV.slice(0, 120), login: String(uV.login || '').slice(0, 60),
+                                papel: uV.qa ? 'qa' : 'produto', em: agoraV, texto: textoV, evidencias: evidV };
+        alvoV.homologacao = { quem: quemV.slice(0, 120), em: agoraV, ok: true, obs: textoV.slice(0, 300), por: quemV.slice(0, 120) };
+        alvoV.status_planejamento = 'validacao';
+        alvoV.status = SP_PARA_STATUS.validacao;
+        // A esteira registra o passo (trilha e passagem) com o texto e as evidencias.
+        alvoV.qa_motivo = ''; alvoV.qa_roteiro = textoV; alvoV.qa_evidencias = evidV;
+        const recV = recusaMovimentosQa(travaMovimentosQa(atualV, baseV, identV, identV.papel, quemV, { validadoArea: alvoV.id }), headers);
+        if (recV) return recV;
+        // Fora da esteira (card de antes dela) a evidencia tambem vai para os anexos.
+        if (evidV.length && !esteiraQaVale(baseV.melhorias.find(x => x && x.id === alvoV.id))) {
+          const jaV = new Set((alvoV.anexos || []).map(x => x && x.chave));
+          alvoV.anexos = (alvoV.anexos || []).concat(evidV.filter(e => !jaV.has(e.chave)).map(e => ({ nome: 'Evidência validação · ' + e.nome, tipo: e.tipo, chave: e.chave })));
+        }
+        delete alvoV.qa_motivo; delete alvoV.qa_roteiro; delete alvoV.qa_evidencias;
+        const homV = entrandoSemHomologacao(atualV, baseV);
+        if (homV.length) {
+          return json({ error: 'homologacao', campo: homV[0].campo, detail: homV.map(x => x.codigo + ': ' + x.motivo).join(' | ') }, 400, headers);
+        }
+        const gitV = recusaTravaGit(await travaGit(env, atualV, baseV), headers);
+        if (gitV) return gitV;
+        normalizaEstados(atualV);
+        registraHistorico(atualV, baseV, quemV, 'api');
+        atribuiCodigos(atualV);
+        corrigeProjetoInvalido(atualV);
+        await conferirGitDasVencidas(env, atualV);
+        promoveAreaVencida(atualV);
+        await esteiraQaAtribui(env, atualV, _histFila);
+        carimbaCasoDeUso(atualV);
+        tiraInicioDoBacklog(atualV);
+        marcaDadosBiPorTema(atualV);
+        atualV.atualizado_em = new Date().toISOString();
+        const putV = await gh('contents/' + FILE_PATH, {
+          method: 'PUT',
+          body: JSON.stringify({ message: 'chore: ' + (alvoV.codigo || alvoV.id) + ' validado na area por ' + quemV, content: toB64(textoDaBase(atualV)), sha: fileV.sha }),
+        });
+        if (!putV.ok) {
+          const t = await putV.text();
+          if (conflitoDeSha(putV.status, t) && tentV < GRAVA_TENTATIVAS - 1) continue;   // outra tela gravou: rele e reaplica
+          return json({ error: 'Falha ao salvar', detail: t.slice(0, 200) }, 502, headers);
+        }
+        return json({ ok: true, codigo: alvoV.codigo || '', etapa: alvoV.status_planejamento, area_validada: alvoV.area_validada }, 200, headers);
+      }
+    }
+
     if (body.action === 'qa-mover') {
       const permQ = await exigePapel(env, body, ['consulta', 'dev', 'analista', 'admin'], headers);
       if (permQ.recusa) return permQ.recusa;
@@ -11940,6 +12103,7 @@ async function rotear(request, env, _histFila) {
       preservaAssinaturasSpike(data, antesPub);
       const semHorasPub = entrandoEmConcluidoSemHoras(data, antesPub);
       const semHorasValPub = entrandoEmValidacaoSemHoras(data, antesPub);
+      preservaValidacaoArea(data, antesPub);   // so o servidor escreve `area_validada`
       const semHomologPub = entrandoSemHomologacao(data, antesPub);
       /* A MARCA DO COMITE e de PM/PO ou da lideranca. Reverte o que quem nao
          pode tentou mudar, e DIZ na resposta — silencio aqui faria a pessoa
@@ -12273,6 +12437,7 @@ async function rotear(request, env, _histFila) {
       // tocado seria perder o trabalho dele por um erro que nao e dele.
       // Sales Ops sem travas por enquanto (09/11/2026) — ver `salesOpsForaDasTravas`.
       const _todasDev = data.melhorias;
+      preservaValidacaoArea({ melhorias: _todasDev }, antesDev);   // so o servidor escreve `area_validada`
       data.melhorias = salesOpsForaDasTravas(data, antesDev, _ident).melhorias;
       const datasRevertidas = travaDatasComprometidas(data, antesDev);
       /* A etapa tambem volta, e pelo mesmo motivo. So para o papel `dev`: analista
