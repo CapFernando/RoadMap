@@ -433,6 +433,7 @@
   var FILA_PREF = 'axis_fila_v1:';
   var APAGA = '__axis_apaga__';
   var FILA_INTERVALO = 20000;
+  var FILA_CONFLITO_MAX = 6;
   var _filaRodando = false;
   function filaChave() { return FILA_PREF + (((APP.eu || {}).login) || '_'); }
   function filaLer() {
@@ -529,6 +530,17 @@
           if (i >= 0) { tent = l[i].tent = (l[i].tent || 0) + 1; filaSalvar(l); }
           // Reenvio rapido e crescente (2 s, 4 s ... ate 15 s); o intervalo de 20 s fica de reserva.
           if (r.queda) setTimeout(filaProcessa, Math.min(2000 * tent, 15000));
+          break;
+        }
+        /* CONFLITO NAO E RECUSA DE REGRA (23/12/2026, "movimenta na esteira e
+           volta"): com a base regravada a cada ~30 s, perder a corrida duas
+           vezes seguidas e comum. Descartar aqui desfazia o card do dev. Fica
+           na fila e reenvia com espera crescente e um pouco de sorteio (para
+           duas telas nao baterem juntas de novo); so depois de FILA_CONFLITO_MAX
+           tentativas desiste e avisa. */
+        if (r && r.status === 409 && r.codigo === 'conflito' && i >= 0 && (l[i].tent || 0) < FILA_CONFLITO_MAX) {
+          var tc = l[i].tent = (l[i].tent || 0) + 1; filaSalvar(l);
+          setTimeout(filaProcessa, Math.min(3000 * tc, 20000) + Math.floor(Math.random() * 2000));
           break;
         }
         // Recusa de regra: repetir nao resolve. Sai da fila, a tela volta ao servidor e a pessoa e avisada.

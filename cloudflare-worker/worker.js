@@ -13140,8 +13140,23 @@ async function rotear(request, env, _histFila) {
       corrigeProjetoInvalido(data);
       data.atualizado_em = new Date().toISOString();
       // Mesma gravacao sem base64 do `publish` — ver `gravaTexto`.
-      const gravouDev = await gravaTexto(gh, FILE_PATH, textoDaBase(data),
+      let gravouDev = await gravaTexto(gh, FILE_PATH, textoDaBase(data),
         'chore: dev atualiza ' + new Date().toISOString());
+      /* PERDEU A CORRIDA: reaplica sobre a base nova, como o `publish`
+         (23/12/2026, "movimenta na esteira e volta" — Murillo, Paullymax,
+         Maury). Com a base regravada a cada ~30 s, o dev perdia a corrida duas
+         vezes e a tela desfazia o card. Mesma regra: so entra se ninguem mexeu
+         na MESMA demanda (ou chave de topo) no meio; se mexeu, segue o 409. */
+      for (let tR = 0; !gravouDev.ok && gravouDev.conflito && tR < PUBLISH_REMESCLA_MAX; tR++) {
+        const frescaR = await leBaseFresca(gh);
+        if (!frescaR) break;
+        const novaR = remesclaPublicacao(data, antesDev, frescaR);
+        if (!novaR) { console.log(JSON.stringify({ acao: 'dev-publish-remescla', ok: false, motivo: 'mesma demanda mudou' })); break; }
+        novaR.atualizado_em = new Date().toISOString();
+        gravouDev = await gravaTexto(gh, FILE_PATH, textoDaBase(novaR), 'chore: dev atualiza ' + novaR.atualizado_em + ' (remesclada)');
+        console.log(JSON.stringify({ acao: 'dev-publish-remescla', ok: !!gravouDev.ok, tentativa: tR + 1 }));
+        if (gravouDev.ok) { for (const k of Object.keys(data)) delete data[k]; Object.assign(data, novaR); }
+      }
       /* CORRIDA NO RAMO vira CONFLITO, e nao 502. `gravaTexto` marca quando o
          GitHub recusou por "not a fast forward": outra gravacao entrou na
          janela de 5 a 7 segundos que uma gravacao desta base leva. A tela ja
