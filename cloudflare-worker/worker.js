@@ -3325,6 +3325,14 @@ const ETAPA_QA = 'analise_qa';
  * ESTEIRA_QA_DESDE): o card que ja tinha passado dessa etapa segue as regras de
  * antes ate concluir. O carimbo `esteira_qa_em` e o que separa os dois. */
 const ESTEIRA_QA_DESDE = '2026-12-21';   // AAAA-MM-DD da virada; vazio = vale desde que a chave ligar
+/* A SEGREGACAO DO QA (o dev do card nao age como QA dele) ESTA DESLIGADA POR
+   ORA (23/12/2026): "Por hora preciso que a QA consiga validar as tasks dela
+   tambem, muito em virtude dela ter demandas de BI que precisam ser testadas e
+   e a unica QA". Desligada, quem tem a marca QA testa, valida, decide a
+   justificativa, pausa e move tambem os cards em que e o dev; o automatico
+   continua preferindo outro QA quando houver. A tela le a mesma chave
+   (`HOMOLOGACAO.SEGREGACAO_QA`) e a invariante confere que as duas batem. */
+const SEGREGACAO_QA = false;
 const ETAPA_TESTE_RELEASE = 'teste_release';
 const QA_ETAPAS_DA_ESTEIRA = ['analise_qa', 'validacao_area', 'validacao', 'release', 'teste_release'];
 const QA_MATRIZ = {
@@ -3433,6 +3441,7 @@ function ehQaDoCard(ident, m) {
   return !!(m && m.qa) && meus.includes(normaNomeQa(m.qa));
 }
 function ehDevDoCard(ident, m) {
+  if (!SEGREGACAO_QA) return false;
   const u = (ident && ident.usuario) || {};
   const meus = [...String(u.nome_demandas || '').split(/[\/,;]/), String(u.nome || '')]
     .map(x => x.trim()).filter(Boolean).map(normaNomeQa);
@@ -3554,7 +3563,10 @@ function filaDoQa(data, nome) {
 }
 /** Quem testa: o QA ativo de menor fila que nao e o dev do card (empate: nome). */
 function escolheQa(data, m, contas) {
-  const nomes = (contas || []).map(nomeQaDaConta).filter(Boolean).filter(n => !ehDevPeloNome(m, n));
+  const todos = (contas || []).map(nomeQaDaConta).filter(Boolean);
+  let nomes = todos.filter(n => !ehDevPeloNome(m, n));
+  // Sem segregacao, o unico QA (o dev do card) tambem testa: prefere outro, se houver.
+  if (!nomes.length && !SEGREGACAO_QA) nomes = todos;
   if (!nomes.length) return '';
   return nomes.map(n => ({ n, f: filaDoQa(data, n) }))
     .sort((a, b) => a.f - b.f || a.n.localeCompare(b.n))[0].n;
@@ -3579,7 +3591,7 @@ function travaQaManual(recebido, servidor, ident, papelConta, quem, contas, fila
     const era = String(velha.qa || '');
     const vem = m.qa === undefined ? era : String(m.qa || '').trim();
     if (vem === era) { if (era) m.qa = era; else delete m.qa; continue; }
-    const ok = podeTrocar && (!vem || (validos.has(normaNomeQa(vem)) && !ehDevPeloNome(m, vem)));
+    const ok = podeTrocar && (!vem || (validos.has(normaNomeQa(vem)) && (!SEGREGACAO_QA || !ehDevPeloNome(m, vem))));
     if (!ok) { if (era) m.qa = era; else delete m.qa; revertidos.push(m.codigo || m.id); continue; }
     if (vem) m.qa = vem; else delete m.qa;
     trilhaQa(m, { tipo: 'qa', de: era, para: vem, por: String(quem || '').slice(0, 120), em: new Date().toISOString(), motivo: '' });

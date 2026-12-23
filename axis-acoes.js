@@ -253,6 +253,9 @@
     var p = [];
     if (txt((c || {}).papel) === 'admin') p.push('admin', 'pmpo');
     var dele = (c && c.nomes || []).some(function (n) { return raiz.DEVNOME ? raiz.DEVNOME.eDe(m, n) : txt(m.dev) === n; });
+    // Segregacao desligada por ora (`HOMOLOGACAO.SEGREGACAO_QA`): a unica QA testa as tasks dela.
+    var HOs = raiz.HOMOLOGACAO;
+    if (dele && HOs && HOs.SEGREGACAO_QA === false) dele = false;
     if (c && c.eu && c.eu.qa && !dele) p.push('qa');
     return p;
   }
