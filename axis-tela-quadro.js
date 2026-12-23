@@ -1637,6 +1637,9 @@
     id: 'quadro',
     rotulo: 'Quadro',
     papeis: ['admin', 'analista', 'dev'],
+    /* O QA ISOLADO (Consulta + marca QA) tambem entra (23/12/2026): para ele o
+       quadro e so a esteira de QA (`visaoQa`). Sem isto a conta perdia a fila. */
+    qa: true,
     titulo: function () { return 'Quadro'; },
     render: function (el, ctx) { css(); return montar(ctx); },
     depois: function (el, ctx) { ligar(el, ctx); sincEtapa(el, F, true); pintaItem(false); }
