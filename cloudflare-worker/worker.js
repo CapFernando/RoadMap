@@ -3398,6 +3398,10 @@ function movimentoQa(m, de, para, papeis, motivo) {
     if (txt.length < 10) return { ok: false, campo: 'motivo', motivo: 'Diga o motivo da devolução (pelo menos 10 caracteres): é o que o dev lê.' };
     return { ok: true, tipo: 'devolucao' };
   }
+  /* NEGAR NA ESTEIRA (23/12/2026, AX-2467): o Negar das telas grava o motivo em
+     `motivo_negacao` (obrigatorio la), nao em `qa_motivo`; sem isto o admin nao
+     negava card nenhum da esteira e a tela so via o erro. */
+  if (tem('admin') && para === 'negada' && txt) return { ok: true, tipo: 'fora' };
   if (tem('admin')) {
     if (txt.length < 10) {
       return { ok: false, campo: 'motivo', motivo: 'Movimento fora do caminho da esteira de QA (' + (TRAVA_GIT_NOME[de] || de) + ' → ' +
@@ -3451,7 +3455,8 @@ function travaMovimentosQa(recebido, servidor, ident, papelConta, quem, opcoes) 
     if (!velha) { if (m) delete m.qa_motivo; continue; }
     const de = String(velha.status_planejamento || '');
     const para = String(m.status_planejamento || '');
-    const motivo = m.qa_motivo;
+    // O Negar traz o motivo no campo da negativa (AX-2467).
+    const motivo = m.qa_motivo || (para === 'negada' ? m.motivo_negacao : '');
     const roteiro = String(m.qa_roteiro || '').trim().slice(0, 4000);
     const evidencias = evidenciasValidas(m.qa_evidencias);
     const checklist = m.qa_checklist ? checklistRelease(m.qa_checklist) : null;
