@@ -33126,7 +33126,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(/_subidos\.has\(f\)/.test(AA) && /function ligaArquivos\(inp\)/.test(AA), 'o anexo colado sobe na hora e o passo do QA reusa o mesmo envio');
     ok(/var arquivos = arquivosDe\(fi\)/.test(AA) && /arquivos = arquivosDe\(fi\)/.test(AA) && /v\[f\.nome\] = arquivosDe\(/.test(AA),
        'o espaco do QA, a validacao da area e a caixa leem os arquivos da lista colada');
-    ok(/AC\.ligaEvidencias\(el\)/.test(IT), 'o card liga a colagem nas evidencias do espaco do QA');
+    ok(/AC\.ligaEvidencias\(el\)/.test(IT), 'o card liga a colagem nas evidencias do espaco do QA');    const cardP = W.slice(W.indexOf('function cardDaAprovacaoParcial('), W.indexOf('function passagemAberta('));
+    ok(/parent_id: orig\.id, is_dependency: false/.test(cardP), 'a task da aprovacao parcial nasce vinculada (parte de) ao card do QA, sem travar o avanco dele');
   }
 
   Promise.all(pendentes).then(() => {

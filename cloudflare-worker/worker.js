@@ -3689,6 +3689,11 @@ function cardDaAprovacaoParcial(orig, t, quem, hoje, sprint) {
     sprint_po: sprint, sprint_po_em: hoje, sprint_po_por: quem,
     data_solicitacao: hoje, criado_em: new Date().toISOString(), projeto_id: orig.projeto_id || '',
     aprovacao_parcial_de: orig.id, links: [], anexos: [],
+    /* VINCULADA AO CARD DO QA (23/12/2026): "abrir task vinculada a demanda do
+       QA (deixar referenciado)". Elo PARTE (vinculo.js): a task aparece
+       pendurada no card de origem e o card lista a task, sem travar o avanco
+       dele (`is_dependency: false`) — o card aprovado segue na esteira. */
+    parent_id: orig.id, is_dependency: false,
   };
 }
 function passagemAberta(m) {
