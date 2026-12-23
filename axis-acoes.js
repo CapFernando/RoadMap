@@ -112,6 +112,22 @@
     var e = etapa(m);
     return QA_ETAPAS_DA_ESTEIRA.indexOf(e) < 0 && e !== 'concluido' && e !== 'negada';
   }
+  /* MOVER FORA DO CAMINHO DA ESTEIRA PEDE O MOTIVO (23/12/2026): espelho do
+     `movimentoQa` do Worker para o admin/analista — passo da matriz feito por
+     dev/PM-PO passa sem texto; o resto (devolucao, pulo, volta ao backlog) so
+     com o motivo em `qa_motivo`, que a tela nao mandava e o servidor recusava. */
+  function moverPedeMotivo(m, destino, c) {
+    if (!esteiraVale(m, c)) return false;
+    var de = etapa(m);
+    if (!de || de === destino) return false;
+    var naEsteira = de === 'em_andamento' || de === 'concluido' ||
+                    QA_ETAPAS_DA_ESTEIRA.indexOf(de) >= 0 || QA_ETAPAS_DA_ESTEIRA.indexOf(destino) >= 0;
+    if (!naEsteira) return false;
+    var passo = ((QA_MATRIZ[caminhoQa(m)] || {})[de] || {})[destino];
+    if (passo === 'dev' || passo === 'pmpo') return false;
+    if (passo === 'qa' && papeisQaTela(m, c).indexOf('qa') >= 0) return false;
+    return true;
+  }
   /* O CAMINHO DO CARD, ETAPA A ETAPA — o que a barra do Item mostra e de onde
      sai a "proxima etapa". Com a esteira de QA valendo para o card (ou ele ja
      numa etapa so dela), segue a QA_MATRIZ do tipo: a evolucao passa pela
@@ -482,7 +498,12 @@
     }
     var t = travaDoMovimento(m, destino, c) || travaDoDevPublish(m, destino, c);
     if (t) return t;
+    var motivoQa = txt((a || {}).motivo);
+    if (moverPedeMotivo(m, destino, c) && motivoQa.length < 10) {
+      return falha('Movimento fora do caminho da esteira de QA: diga o motivo (pelo menos 10 caracteres).', 'motivo');
+    }
     var p = { status_planejamento: destino, status: STATUS_ADMIN[destino] || m.status };
+    if (motivoQa) p.qa_motivo = motivoQa;
     Object.assign(p, marcaConclusao(m, destino, c.hoje), marcaSemSprint(m, destino, c));
     Object.assign(p, tiraInicioDoBacklog(Object.assign({}, m, p)));
     return { ok: true, patch: p, msg: 'Movida para ' + rotulo(destino) + '.' };
@@ -2127,13 +2148,15 @@
       var v = await caixa({ titulo: 'Mover ' + cod(m), texto: 'Hoje em ' + rotEtapa(etapa(m) || H.colunaDe(m)) + '. A regra de cada etapa é conferida antes de gravar.',
         campos: [{ nome: 'destino', rotulo: 'Mover para', tipo: 'lista', valor: '', obrig: true,
                    opcoes: [{ v: '', r: '— escolha a etapa —' }].concat(ops.map(function (o) { return { v: o.v, r: o.r }; })),
-                   nota: ops.some(function (o) { return o.via === 'entregar'; }) ? 'Mandar para a área ou entregar pede as horas e o que foi implementado.' : '' }],
+                   nota: ops.some(function (o) { return o.via === 'entregar'; }) ? 'Mandar para a área ou entregar pede as horas e o que foi implementado.' : '' }]
+          .concat(esteiraVale(m, contexto()) && !ehDev(contexto()) ? [{ nome: 'motivo', rotulo: 'Motivo', tipo: 'area', valor: '',
+                   nota: 'Obrigatório quando o movimento sai do caminho da esteira de QA (pelo menos 10 caracteres).' }] : []),
         ok: 'Mover', valida: function (x) { var o = achar(x.destino); return o && o.via === 'mover' ? validaCom('mover', m)(x) : ''; } });
       var op = v && achar(v.destino);
       if (!op) return;
       if (op.via === 'negar') return GESTOS.negar(m);
       if (op.via === 'entregar') return GESTOS.entregar(m, { getAttribute: function () { return op.v; } });
-      return aplicar('mover', m, { destino: op.v });
+      return aplicar('mover', m, { destino: op.v, motivo: v.motivo || '' });
     },
 
     /* A ESTEIRA DE QA (EP-035, AX-2651): o passo pela rota `qa-mover`, que

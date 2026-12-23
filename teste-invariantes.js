@@ -25867,6 +25867,19 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(!rc.ok && rc.campo === 'horas', 'concluir sem horas e recusado e leva ao campo das horas');
     const rok = R_.mover({ id: 'x', status_planejamento: 'backlog', tipo: 'evolucao' }, { destino: 'levantar_req' }, ctx('admin'));
     ok(rok.ok && rok.patch.status === 'recebida' && !('concluido_em' in rok.patch), 'admin move com o status do SP_TO_STATUS e sem tocar na conclusao');
+    /* MOVER FORA DA ESTEIRA PEDE O MOTIVO (23/12/2026): o Worker recusava o
+       admin sem `qa_motivo` e a tela nao tinha onde escrever. */
+    {
+      const cq = ctx('admin', { hoje: '2026-12-23', eu: { esteira_qa: true } });
+      const ea = { id: 'q', status_planejamento: 'em_andamento', tipo: 'evolucao', dev: 'Ana', sprint_po: 'S4-12-2026' };
+      const sem = R_.mover(ea, { destino: 'planejado' }, cq);
+      const com = R_.mover(ea, { destino: 'planejado', motivo: 'volta para a proxima sprint' }, cq);
+      const semEsteira = R_.mover(ea, { destino: 'planejado' }, ctx('admin', { hoje: '2026-12-23', eu: { esteira_qa: false } }));
+      ok(!sem.ok && sem.campo === 'motivo' && com.ok && com.patch.qa_motivo === 'volta para a proxima sprint' &&
+         semEsteira.ok && !('qa_motivo' in semEsteira.patch),
+         'esteira de QA: o admin move fora do caminho so com o motivo, que vai em qa_motivo; sem a esteira nada muda',
+         JSON.stringify({ sem, com: com.patch, semEsteira: semEsteira.ok }));
+    }
 
     // Entregar: as exigencias do saveStatus e a regra da homologacao.
     const and = { id: 'e', status_planejamento: 'em_andamento', tipo: 'evolucao', solicitante: 'Bia', dev: 'Ana Dev', sprint_po: 'S1-11-2026' };
@@ -26996,6 +27009,16 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
             const rec0 = { melhorias: [{ id: 'd', tipo: 'evolucao', status_planejamento: 'validacao_area' }] };
             ok(Q0.travaMovimentosQa(rec0, srv, {}, 'dev', 'x').length === 0 && !Q0.esteiraQaVale(srv.melhorias[1]),
                'QA: com a chave desligada nenhum movimento e conferido');
+            /* NEGAR NA ESTEIRA (AX-2467, 23/12/2026): o Negar grava o motivo em
+               motivo_negacao; o admin negava e o servidor recusava sem dizer. */
+            const srvN = { melhorias: [{ id: 'n', tipo: 'evolucao', status_planejamento: 'em_andamento', dev: 'Jose Amaro' },
+                                       { id: 'o', tipo: 'evolucao', status_planejamento: 'em_andamento', dev: 'Jose Amaro' }] };
+            const recN = { melhorias: [{ id: 'n', tipo: 'evolucao', status_planejamento: 'negada', status: 'negada', dev: 'Jose Amaro', motivo_negacao: 'fora do escopo' },
+                                       { id: 'o', tipo: 'evolucao', status_planejamento: 'negada', status: 'negada', dev: 'Jose Amaro' }] };
+            const recusN = Q.travaMovimentosQa(recN, srvN, { usuario: { nome: 'Fernando' } }, 'admin', 'Fernando');
+            ok(recusN.length === 1 && recusN[0].id === 'o' && recN.melhorias[0].qa_trilha[0].motivo === 'fora do escopo',
+               'QA: o admin nega da esteira com o motivo da negativa; sem motivo nenhum, recusa',
+               JSON.stringify(recusN));
           }
           /* QUEM TESTA O CARD (AX-2652), executado com a chave LIGADA. */
           {
