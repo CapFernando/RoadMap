@@ -8883,6 +8883,11 @@ async function rotear(request, env, _histFila) {
       const ehAdm = ident.papel === 'admin';
       const eu = nomeNaDemanda(ident) || limpaTexto(body.dev, 80);
 
+      /* RELE E REAPLICA NO CONFLITO DE SHA (23/12/2026), como `git-justificar`: a
+         volta comeca aqui para que `base`, a posse, a etapa e as demais travas
+         saiam da base nova. O corpo nao foi reindentado, para o diff mostrar so
+         o que mudou. */
+      for (let tentA = 0; ; tentA++) {
       const rawRes = await gh('contents/' + FILE_PATH + '?raw=' + Date.now(),
         { headers: { Accept: 'application/vnd.github.raw' } });
       if (!rawRes.ok) return json({ error: 'Falha ao ler dados' }, 502, headers);
@@ -9898,11 +9903,16 @@ async function rotear(request, env, _histFila) {
       });
       if (!put.ok) {
         const t = await put.text();
+        if (conflitoDeSha(put.status, t) && tentA < GRAVA_TENTATIVAS - 1) {   // outra tela gravou: rele e reaplica
+          _histFila.length = 0; _histFila.avisos = [];   // o que foi recusado nao vira historico nem aviso
+          continue;
+        }
         return json({ error: 'Falha ao salvar', detail: t.slice(0, 200) }, 502, headers);
       }
       return json({ ok: true, alterado: mudou, ...(homologResp || {}),
                     demanda: devVisao((atual.melhorias || []).find(x => x.id === alvo.id) || m,
                                       atual.temas || [], atual.melhorias || []) }, 200, headers);
+      }
     }
 
     /* ─── A JUSTIFICATIVA DA ENTREGA SEM CODIGO NO GIT (07/12/2026) ──────────
@@ -11071,6 +11081,9 @@ async function rotear(request, env, _histFila) {
                       detail: mandouBloqueado.map(k => k + ': ' + BLOQUEADOS[k]).join(' ') +
                               ' Nada foi gravado.' }, 400, headers);
       }
+      /* RELE E REAPLICA NO CONFLITO DE SHA (23/12/2026): titulo repetido, fila do
+         dev e codigo AX saem da base nova. Corpo nao reindentado de proposito. */
+      for (let tentN = 0; ; tentN++) {
       // Duas chamadas de proposito, como nas outras rotas de escrita: a primeira
       // traz o `sha` que o PUT exige, a segunda traz o conteudo em UTF-8.
       // NAO usar atob(file.content): atob devolve os bytes como Latin-1, entao
@@ -11337,6 +11350,10 @@ async function rotear(request, env, _histFila) {
       });
       if (!put.ok) {
         const t = await put.text();
+        if (conflitoDeSha(put.status, t) && tentN < GRAVA_TENTATIVAS - 1) {   // outra tela gravou: rele e reaplica
+          _histFila.length = 0; _histFila.avisos = [];   // o que foi recusado nao vira historico nem aviso
+          continue;
+        }
         return json({ error: 'Falha ao salvar', detail: t.slice(0, 200) }, 502, headers);
       }
       const salva = atual.melhorias.find(m => m.id === nova.id);
@@ -11362,6 +11379,7 @@ async function rotear(request, env, _histFila) {
                                         titulo: pai.titulo || '' } : null,
                     pontos_arvore: pai ? vinPontos(atual.melhorias, pai) : null },
                   200, headers);
+      }
     }
 
     if (body.action === 'login') {

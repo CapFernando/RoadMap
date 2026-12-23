@@ -21426,7 +21426,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        o campo passa a ser ignorado em silencio — exatamente o defeito que ela
        existe para impedir. Medido sabotando: a versao por texto passou lisa.
        Aqui o trecho e recortado e RODADO com um corpo de pedido de verdade. */
-    const guarda = rota.slice(rota.indexOf('const BLOQUEADOS'), rota.indexOf('const getRes'));
+    const guarda = rota.slice(rota.indexOf('const BLOQUEADOS'), rota.search(/(for \(let tentN[^\n]*\s*)?const getRes/));
     ok(!!guarda, 'o trecho da guarda de campos bloqueados foi isolado');
     if (guarda) {
       const roda = (corpo) => new Function('body', 'json', 'headers',
@@ -33291,6 +33291,91 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const dp = W.slice(W.indexOf('travaEtapaDoDev(data, antesDev)'), W.indexOf('travaEtapaDoDev(data, antesDev)') + 20000);
     ok(/travaMovimentosQa\(/.test(dp) && /travaGit\(env/.test(dp) && /esteiraQaAtribui\(env, data/.test(dp),
        'depois do encaminhamento valem as travas da esteira, do git e a atribuicao do QA');
+  }
+
+  /* ═══ DEMANDA PELA API: O CONFLITO DE SHA RELE E REAPLICA (23/12/2026) ═══
+   * A gravacao leva ~25 s; outra tela gravava no meio, o GitHub recusava o `sha`
+   * e a rota devolvia 502 "Falha ao salvar". O Worker inteiro roda aqui contra
+   * um GitHub de mentira que confere o `sha` de verdade: gravar a base antiga
+   * por cima da nova nao tem como passar. Dados ficticios. */
+  {
+    sec('Demanda pela API: conflito de sha rele a base e reaplica, sem duplicar efeitos');
+    const roda = async (corpoReq, aoGravar) => {
+      const gravados = [], avisos = [], hist = [];
+      let puts = 0, versao = 1, texto = JSON.stringify({
+        temas: [{ id: 't1', nome: 'Tema' }], projetos: [], sprints: [], feriados: [],
+        melhorias: [
+          { id: 'a', codigo: 'AX-001', titulo: 'Demanda um', tema_id: 't1', tipo: 'evolucao', dev: 'Ana Dev',
+            solicitante: 'Area X', status_planejamento: 'em_andamento', status: 'iniciada', poker_pontos: 3, descricao: 'antes' },
+          { id: 'b', codigo: 'AX-002', titulo: 'Demanda dois', tema_id: 't1', tipo: 'evolucao', dev: 'Bia Dev',
+            solicitante: 'Area X', status_planejamento: 'validacao_area', status: 'iniciada', poker_pontos: 3, descricao: 'antes',
+            anexos: [{ nome: 'p.png' }] }] });
+      const resp = (o, st) => new Response(typeof o === 'string' ? o : JSON.stringify(o), { status: st || 200 });
+      const github = async (url, o) => {
+        if (/\/git\/blobs\//.test(url)) return /\/s(\d+)$/.exec(url)[1] === String(versao) ? resp(texto) : resp('', 404);
+        if ((o || {}).method !== 'PUT') return resp({ type: 'file', sha: 's' + versao });
+        puts++;
+        const falha = aoGravar(puts, (muda) => {   // outra pessoa grava entre a leitura e este PUT
+          const d = JSON.parse(texto); muda(d); texto = JSON.stringify(d); versao++;
+        });
+        if (falha) return resp('falha', falha);
+        const b = JSON.parse(o.body);
+        if (b.sha !== 's' + versao) return resp({ message: 'data/melhorias.json does not match ' + b.sha }, 409);
+        texto = Buffer.from(b.content, 'base64').toString('utf8'); versao++; gravados.push(b.message);
+        return resp({ content: { type: 'file', sha: 's' + versao } });
+      };
+      const db = { prepare: (sql) => { const st = {
+          bind: (...x) => { st.a = x; return st; },
+          run: async () => { if (/INSERT INTO aviso_envio/.test(sql)) avisos.push(st.a[1] + ' ' + st.a[2]);
+                             if (/INSERT INTO historico_demanda/.test(sql)) hist.push(...JSON.parse(st.a[1])); return {}; },
+          first: async () => /FROM aviso_config/.test(sql)
+            ? { corpo: JSON.stringify({ ligado: true, eventos: { qa_atribuido: true } }) } : null,
+          all: async () => ({ results: /WHERE qa = 1/.test(sql) ? [{ login: 'qa', nome: 'Quel QA' }] : [] }) };
+        return st; }, batch: async (l) => { for (const x of l) await x.run(); return []; } };
+      const w = new Function('fetch', W.replace('export default', 'const __worker =') + '\nreturn __worker;')(github);
+      const r = await w.fetch({ method: 'POST', headers: { get: () => null },
+        json: async () => Object.assign({ senha: 'teste' }, corpoReq) }, { ADMIN_SENHA: 'teste', POKER_DB: db });
+      const d = JSON.parse(texto);
+      return { st: r.status, j: await r.json(), puts, gravados, avisos, hist, d, de: (id) => d.melhorias.find(m => m.id === id) };
+    };
+    const alheia = (n) => (d) => {
+      d.melhorias.find(m => m.id === 'b').descricao = 'alheia ' + n;
+      d.melhorias.push({ id: 'z' + n, codigo: 'AX-00' + (2 + n), titulo: 'Alheia ' + n, tema_id: 't1', tipo: 'evolucao',
+                         dev: 'Bia Dev', solicitante: 'Area X', status_planejamento: 'backlog', status: 'recebida' });
+    };
+    const casos = [
+      ['demanda-atualizar', { codigo: 'AX-001', implementacao: 'depois' }, x => x.de('a').implementacao === 'depois', 1, 0],
+      ['demanda-entregar', { codigo: 'AX-001', implementacao: 'Feito', horas_realizadas: 3 },
+        x => x.de('a').status_planejamento === 'analise_qa' && x.de('a').horas_realizadas === 3, 1, 1],
+      ['demanda-homologar', { codigo: 'AX-002', avancar: true, homologacao: { quem: 'Area X', evidencia: { anexo: 'p.png' } } },
+        x => (x.de('b').homologacao || {}).ok === true && x.de('b').status_planejamento === 'validacao', 1, 0],
+      ['demanda-nova', { titulo: 'Demanda criada', tema_id: 't1', tipo: 'evolucao', dev: 'Ana Dev', solicitante: 'Area X' },
+        x => x.d.melhorias.filter(m => m.titulo === 'Demanda criada' && m.codigo === 'AX-004').length === 1, 0, 0],
+    ];
+    for (const [action, extra, certo, nHist, nAvisos] of casos) {
+      const req = Object.assign({ action }, extra);
+      const um = await roda(req, (n, outra) => { if (n === 1) outra(alheia(1)); });
+      ok(um.st === 200 && um.puts === 2 && um.gravados.length === 1 && certo(um) &&
+         um.de('b').descricao === 'alheia 1' && !!um.de('z1'),
+         action + ': um conflito, e a segunda tentativa grava uma vez sobre a base nova', um.st + ' puts=' + um.puts);
+      ok(um.hist.length === nHist && um.avisos.length === nAvisos,
+         action + ': a tentativa recusada nao deixa historico nem aviso repetido', um.hist.length + '/' + um.avisos.length);
+      const tres = await roda(req, (n, outra) => outra(alheia(n)));
+      ok(tres.st === 502 && tres.j.error === 'Falha ao salvar' && tres.puts === 3 && !tres.gravados.length &&
+         !tres.hist.length && !tres.avisos.length && tres.de('b').descricao === 'alheia 3',
+         action + ': tres conflitos devolvem o erro de sempre, sem gravar', tres.st + ' puts=' + tres.puts);
+      const outro = await roda(req, () => 500);
+      ok(outro.st === 502 && outro.puts === 1, action + ': outra falha nao repete', outro.st + ' puts=' + outro.puts);
+    }
+    const mudouNoMeio = async (req, muda) => roda(req, (n, outra) => { if (n === 1) outra(muda); });
+    const conc = await mudouNoMeio({ action: 'demanda-entregar', codigo: 'AX-001', implementacao: 'Feito', horas_realizadas: 3 },
+      (d) => { d.melhorias[0].status_planejamento = 'concluido'; });
+    ok(conc.st === 409 && conc.j.error === 'concluida' && conc.puts === 1,
+       'a trava da etapa vale sobre a base nova: concluida no meio, a entrega e recusada', conc.st + ' ' + conc.j.error);
+    const rep = await mudouNoMeio(Object.assign({ action: 'demanda-nova' }, casos[3][1]),
+      (d) => { d.melhorias.push({ id: 'z', codigo: 'AX-003', titulo: 'Demanda criada', status_planejamento: 'backlog' }); });
+    ok(rep.st === 409 && rep.j.error === 'titulo_repetido' && rep.puts === 1,
+       'e o titulo repetido tambem: criada por outra pessoa no meio, nao nasce a segunda', rep.st + ' ' + rep.j.error);
   }
 
   Promise.all(pendentes).then(() => {
