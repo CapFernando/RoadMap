@@ -24390,6 +24390,15 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
         { sprint: 'S4-12-2026', em: '2026-12-16', por: 'F' }, { sprint: 'S5-12-2026', em: '2026-12-22', por: 'F' },
         { sprint: 'S4-12-2026', em: '2026-12-22', por: 'F' }] };
       ok(SP.pulos(prog) === 0 && !SP.tagPulo(prog, []), 'programar a sprint (S4 > S5 > S4 na mao) nao conta pulo nem mostra a tag');
+      /* AX-2462 (23/12/2026): rolou S3 > S4 e depois foi programada na mao para
+         a S5; a troca nao soma ao saldo de sprints puladas. */
+      const trocada = { sprint_po: 'S5-12-2026', sprint_po_historico: [
+        { sprint: 'S3-12-2026', em: '2026-12-17', por: 'F' }, { sprint: 'S4-12-2026', em: '2026-12-18', por: 'M' },
+        { sprint: 'S5-12-2026', em: '2026-12-23', por: 'F' }] };
+      const tgT = SP.tagPulo(trocada, []);
+      ok(SP.pulos(trocada) === 1 && SP.sprintsPuladas(trocada, []) === 1 && SP.sprintDeOnde(trocada) === 'S3-12-2026' &&
+         tgT && tgT.puladas === 1 && !tgT.imediato,
+         'trocar a sprint na mao depois de rolar nao soma pulo: a conta para na sprint do ultimo pulo', JSON.stringify(tgT && tgT.texto));
       const fech = { sprint_po: 'S1-01-2027', sprint_po_historico: [
         { sprint: 'S4-12-2026', em: '2026-12-16', por: 'F' }, { sprint: 'S1-01-2027', em: '2026-12-27', por: 'F', motivo: 'faltou tempo', fechamento: 'S4-12-2026' }] };
       ok(SP.pulos(fech) === 1, 'o repasse do fechamento conta o pulo');
@@ -25643,7 +25652,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const putsBase = (W.match(/gh\('contents\/' \+ FILE_PATH, \{/g) || []).length;
     const putsTexto = (W.match(/toB64\(textoDaBase\(/g) || []).length;
     ok(putsBase === putsTexto && /gravaTexto\(gh, FILE_PATH, corpoFinal/.test(W) &&
-       /const corpoFinal = textoDaBase\(data\)/.test(W) && /gravaTexto\(gh, FILE_PATH, textoDaBase\(data\)/.test(W),
+       /(const|let) corpoFinal = textoDaBase\(data\)/.test(W) && /corpoFinal = textoDaBase\(novaR\)/.test(W) && /gravaTexto\(gh, FILE_PATH, textoDaBase\(data\)/.test(W),
        'TODA gravacao da base passa por textoDaBase', putsBase + ' PUTs, ' + putsTexto + ' com textoDaBase');
     ok(/if \(_histFila\.length && resp && resp\.status >= 200 && resp\.status < 300\)/.test(W),
        'a fila so vai para o D1 quando a rota terminou bem');
@@ -27019,6 +27028,39 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
             ok(recusN.length === 1 && recusN[0].id === 'o' && recN.melhorias[0].qa_trilha[0].motivo === 'fora do escopo',
                'QA: o admin nega da esteira com o motivo da negativa; sem motivo nenhum, recusa',
                JSON.stringify(recusN));
+            /* O QA NAO E BARRADO PELO GIT (AX-1234, 23/12/2026). */
+            {
+              const L = new Function('TRAVA_GIT_NOME', corpo(WK, 'function liberaGitDoQa(') + '\nreturn liberaGitDoQa;')({ validacao: 'Validação PM/PO' });
+              const atual = { melhorias: [
+                { codigo: 'AX-1', git_justificativa: { status: 'pendente', texto: 'nao foi mais preciso', por: 'Jhonatan' } },
+                { codigo: 'AX-2' }, { codigo: 'AX-3' }] };
+              const res = { presos: [{ codigo: 'AX-1', etapa: 'validacao', falta: 'homolog' }, { codigo: 'AX-2', etapa: 'validacao', falta: 'homolog' },
+                                     { codigo: 'AX-3', etapa: 'validacao', falta: 'aceite' }] };
+              const lib = L(res, atual, 'Marina', '2026-12-23');
+              const [c1, c2] = atual.melhorias;
+              ok(lib.res.presos.length === 1 && lib.res.presos[0].falta === 'aceite' &&
+                 c1.git_justificativa.status === 'aprovada' && /Marina \(QA\)/.test(c1.git_justificativa.decidido_por) &&
+                 c2.git_pendencia && c2.git_pendencia.origem === 'qa' && c2.git_pendencia.falta === 'homolog' &&
+                 L({ desligada: true }, atual, 'x', 'y').liberadas.length === 0 &&
+                 /liberaGitDoQa\(await travaGit\(env, atualV, baseV\)/.test(WK) && /liberaGitDoQa\(await travaGit\(env, atualQ, baseQ\)/.test(WK),
+                 'QA: o git nao barra o QA — a justificativa pendente fica aprovada por ele, sem ela o card leva a pendencia; o aceite segue pedido',
+                 JSON.stringify(lib));
+            }
+            /* A PUBLICACAO QUE PERDE A CORRIDA E REMESCLADA (AX-2467, 23/12/2026). */
+            {
+              const R = new Function(corpo(WK, 'function remesclaPublicacao(') + '\nreturn remesclaPublicacao;')();
+              const antes = { atualizado_em: 't0', temas: [1], melhorias: [{ id: 'a', s: 'em_andamento' }, { id: 'b', s: 'em_andamento' }, { id: 'c', s: 'x' }] };
+              const nosso = { atualizado_em: 't1', temas: [1], melhorias: [{ id: 'a', s: 'negada' }, { id: 'b', s: 'em_andamento' }, { id: 'c', s: 'x' }, { id: 'n', s: 'nova' }] };
+              const fresca = { atualizado_em: 't2', temas: [1], melhorias: [{ id: 'a', s: 'em_andamento' }, { id: 'b', s: 'validacao_area' }, { id: 'c', s: 'x' }] };
+              const r1 = R(nosso, antes, fresca);
+              const colide = R(nosso, antes, { atualizado_em: 't2', temas: [1], melhorias: [{ id: 'a', s: 'planejado' }, { id: 'b', s: 'em_andamento' }, { id: 'c', s: 'x' }] });
+              const apagada = R({ atualizado_em: 't1', temas: [1], melhorias: [{ id: 'a', s: 'em_andamento' }, { id: 'b', s: 'em_andamento' }] }, antes, fresca);
+              ok(r1 && r1.melhorias.map(m => m.id + ':' + m.s).join() === 'a:negada,b:validacao_area,c:x,n:nova' && r1.atualizado_em === 't2' &&
+                 colide === null && apagada && apagada.melhorias.map(m => m.id).join() === 'a,b' &&
+                 /remesclaPublicacao\(data, antesPub, frescaR\)/.test(WK),
+                 'publish: na corrida, o que esta publicacao mudou entra sobre a base nova; a mesma demanda mexida pelos dois segue em conflito',
+                 JSON.stringify({ r1, colide }));
+            }
           }
           /* QUEM TESTA O CARD (AX-2652), executado com a chave LIGADA. */
           {
