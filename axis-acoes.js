@@ -1799,11 +1799,17 @@
       document.body.appendChild(ov);
       var erro = ov.querySelector('#axc-erro');
       var antes = document.activeElement;
+      /* EVIDENCIA COLADA (23/12/2026): o campo de arquivos vira a zona de colar,
+         e Ctrl+V com arquivo em qualquer lugar da caixa vai para o primeiro deles. */
+      var arqs = (o.campos || []).filter(function (f) { return f.tipo === 'arquivos'; })
+        .map(function (f) { return ov.querySelector('#axc-' + f.nome); }).filter(Boolean);
+      arqs.forEach(ligaArquivos);
+      if (arqs.length) colarNoBloco(ov.querySelector('.dlg') || ov, arqs[0]);
       function ler() {
         var v = {};
         (o.campos || []).forEach(function (f) {
           if (f.tipo === 'opcoes') { var r = ov.querySelector('input[name="axc-' + f.nome + '"]:checked'); v[f.nome] = r ? r.value : ''; }
-          else if (f.tipo === 'arquivos') { var fi = ov.querySelector('#axc-' + f.nome); v[f.nome] = fi && fi.files ? [].slice.call(fi.files) : []; }
+          else if (f.tipo === 'arquivos') v[f.nome] = arquivosDe(ov.querySelector('#axc-' + f.nome));
           else v[f.nome] = String((ov.querySelector('#axc-' + f.nome) || {}).value || '').trim();
         });
         return v;
@@ -1978,6 +1984,12 @@
       // O select "Mover para" do card (`ms-status`), com as etapas do dev.
       if (etapasDoSeletor(m, contexto()).length) poe('moverPara', 'Mover para…', 'board');
     }
+    /* O QA PAUSA E RETOMA DIRETO (23/12/2026), sem pedir ao PM/PO: pausou,
+       para na hora. Rota `qa-pausa`. No proprio card o dev continua pedindo. */
+    if (P && H.souQa && H.souQa() && papel !== 'admin' && !(papel === 'dev' && minha(m))) {
+      if (sit === 'pausada') poe('qaRetomar', 'Retomar', 'refresh', 'btn', 'Retoma na hora; os dias parados somam à entrega');
+      else if (aberta) poe('qaPausar', 'Pausar', 'pause', 'btn', 'Como QA, a pausa vale na hora, sem aprovação');
+    }
     /* A ESTEIRA DE QA (EP-035): o QA (inclusive o isolado, sem papel de
        trabalho) e o PM/PO andam o card por aqui, pela rota `qa-mover`. */
     /* VALIDADO NA VALIDACAO DA AREA (22/12/2026): so o QA ou o produto, e nunca o
@@ -2049,7 +2061,7 @@
     var bloco = el && el.closest ? el.closest('[data-qa-bloco]') : null;
     var ta = bloco && bloco.querySelector('[data-qa-texto]'), fi = bloco && bloco.querySelector('[data-qa-arq]');
     var texto = txt(ta && ta.value);
-    var arquivos = fi && fi.files ? Array.prototype.slice.call(fi.files) : [];
+    var arquivos = arquivosDe(fi);
     var foco = function (msg) { H.toast(msg, 'erro'); if (ta && ta.focus) ta.focus(); };
     if (tipo === 'aprovar' && e.analise && texto.length < 10) return foco('Para aprovar, escreva a análise do QA: o que foi testado (pelo menos 10 caracteres). O anexo é opcional.');
     if (tipo === 'parcial' && !e.analise) { H.toast('A aprovação parcial é da Análise QA.', 'erro'); return; }
@@ -2294,7 +2306,7 @@
       if (bloco) {
         var ta = bloco.querySelector('[data-va-texto]'), fi = bloco.querySelector('[data-va-arq]');
         texto = txt(ta && ta.value);
-        arquivos = fi && fi.files ? Array.prototype.slice.call(fi.files) : [];
+        arquivos = arquivosDe(fi);
       } else {
         var v = await caixa({ titulo: 'Validar ' + cod(m) + ' na área',
           texto: 'Marca a entrega como validada, com o seu nome, e já envia ao PM/PO. Com a validação, pode subir para produção.',
@@ -2345,6 +2357,31 @@
         campos: [{ nome: 'motivo', rotulo: 'Motivo', tipo: 'area', dica: 'Ex.: aguardando retorno do banco sobre o layout do arquivo', obrig: true }].concat(camposTerceiro()),
         ok: 'Pausar', valida: validaCom('pausar', m) });
       if (v) return aplicar('pausar', m, v);
+    },
+
+    /* O QA PAUSA DIRETO (rota `qa-pausa`): vale na hora, sem aprovacao. */
+    qaPausar: async function (m) {
+      var v = await caixa({ titulo: 'Pausar ' + cod(m),
+        texto: 'Como QA, a pausa vale na hora, sem aprovação. O prazo para de correr e os dias parados somam à entrega ao retomar.' +
+          (raiz.PAUSA && raiz.PAUSA.pedido(m) ? ' Havia um pedido de pausa do dev: ela vale desde o pedido.' : ''),
+        campos: [{ nome: 'motivo', rotulo: 'Motivo', tipo: 'area', dica: 'Ex.: ambiente de homologação fora do ar', obrig: true }].concat(camposTerceiro()),
+        ok: 'Pausar' });
+      if (!v) return;
+      try {
+        await H.api('qa-pausa', { id: m.id, codigo: m.codigo || '', op: 'pausar', motivo: txt(v.motivo),
+                                  terceiro: txt(v.terceiro), contato: txt(v.contato), retorno: txt(v.retorno) });
+        H.toast(cod(m) + ': pausada.');
+        try { await H.recarregar(); } catch (_) { AX.desenhar(true); }
+      } catch (e) { H.toast(e.message || 'Não foi possível pausar.', 'erro'); }
+    },
+    qaRetomar: async function (m) {
+      var v = await caixa({ titulo: 'Retomar ' + cod(m), texto: 'A demanda volta a correr agora; os dias parados somam à entrega.', ok: 'Retomar' });
+      if (!v) return;
+      try {
+        await H.api('qa-pausa', { id: m.id, codigo: m.codigo || '', op: 'retomar' });
+        H.toast(cod(m) + ': retomada.');
+        try { await H.recarregar(); } catch (_) { AX.desenhar(true); }
+      } catch (e) { H.toast(e.message || 'Não foi possível retomar.', 'erro'); }
     },
 
     pedirPausa: async function (m) {
@@ -2581,7 +2618,21 @@
      R2 pelo Worker e a demanda guarda a referencia. Os formatos sao os do
      ANEXOTIPO e o teto e 1,5 MB (`MS_MAX`), conferidos ANTES de subir. */
   var ANEXO_MAX = 1.5 * 1024 * 1024;
+  /* O ENVIO E LEMBRADO POR ARQUIVO (23/12/2026): o anexo colado no espaco do QA
+     sobe na hora (`ligaArquivos`), e quem grava o passo depois chama
+     `subirAnexo` com o MESMO File — recebe a promessa que ja esta em curso (ou
+     resolvida), sem subir duas vezes. Falhou: esquece, para a proxima tentar. */
+  var _subidos = typeof WeakMap === 'function' ? new WeakMap() : null;
   function subirAnexo(f) {
+    if (_subidos && f && typeof f === 'object' && _subidos.has(f)) return _subidos.get(f);
+    var p = subirAnexoAgora(f);
+    if (_subidos && f && typeof f === 'object') {
+      _subidos.set(f, p);
+      p.catch(function () { _subidos.delete(f); });
+    }
+    return p;
+  }
+  function subirAnexoAgora(f) {
     var T = raiz.ANEXOTIPO;
     var nome = (f && f.name) || '';
     if (!(T && T.permitido(nome))) return Promise.reject(new Error(T ? T.recusa(nome) : '"' + nome + '" não foi anexado.'));
@@ -2594,6 +2645,100 @@
       };
       rd.onerror = function () { nao(new Error('Não consegui ler "' + nome + '" do disco.')); };
       rd.readAsDataURL(f);
+    });
+  }
+
+  /* COLAR O ANEXO NO ESPACO DO QA (23/12/2026): "conseguir colocar anexo com
+     Ctrl+V e ja ir o anexo". O <input type="file"> das evidencias (caixa de
+     validar, espaco do QA no card) vira a zona de colar/arrastar do
+     anexo-cola.js, com a lista do que foi colado logo abaixo. Cada arquivo SOBE
+     NA HORA (`subirAnexo`), e a lista mostra enviando / anexado / falhou. Quem
+     le o campo usa `arquivosDe(input)`: os arquivos da lista, na ordem. */
+  function arquivosDe(inp) {
+    if (!inp) return [];
+    if (Array.isArray(inp._axArqs)) return inp._axArqs.slice();
+    return inp.files ? [].slice.call(inp.files) : [];
+  }
+  function ligaArquivos(inp) {
+    if (!inp || inp._axArqs) return;
+    inp._axArqs = [];
+    if (!inp.id) inp.id = 'axarq-' + uid();
+    var lista = document.createElement('div');
+    lista.className = 'axarq-lista';
+    lista.style.cssText = 'display:flex;flex-direction:column;gap:4px;font-size:12.5px';
+    function desenha() {
+      lista.innerHTML = inp._axArqs.map(function (f, i) {
+        var st = f._axSt || 'enviando';
+        var rot = st === 'ok' ? '<span style="color:var(--ok-t,#16a34a)">anexado ✓</span>'
+          : st === 'erro' ? '<span style="color:var(--er-t,#dc2626)">' + H.esc(f._axErro || 'não subiu') + '</span>'
+          : '<span class="dim">enviando…</span>';
+        return '<div style="display:flex;gap:8px;align-items:center"><span>' + H.esc(f.name) + '</span> · ' + rot +
+          ' <button type="button" class="btns" data-axarq-tira="' + i + '" aria-label="Tirar ' + H.esc(f.name) + '">✕</button></div>';
+      }).join('');
+    }
+    function poe(fs) {
+      [].slice.call(fs || []).forEach(function (f) {
+        if (!f || inp._axArqs.indexOf(f) >= 0) return;
+        f._axSt = 'enviando';
+        inp._axArqs.push(f);
+        subirAnexo(f).then(function () { f._axSt = 'ok'; desenha(); }, function (e) {
+          f._axSt = 'erro'; f._axErro = (e && e.message) || 'não subiu';
+          inp._axArqs = inp._axArqs.filter(function (x) { return x !== f; });
+          H.toast(f._axErro, 'erro');
+          desenha();
+        });
+      });
+      desenha();
+    }
+    inp._axPoe = poe;
+    lista.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-axarq-tira]');
+      if (!b) return;
+      inp._axArqs.splice(+b.getAttribute('data-axarq-tira'), 1);
+      desenha();
+    });
+    inp.addEventListener('change', function () { poe(inp.files); try { inp.value = ''; } catch (_) {} });
+    if (raiz.ligaZonaAnexo) raiz.ligaZonaAnexo(inp.id, poe);
+    inp.parentNode.insertBefore(lista, inp.nextSibling);
+  }
+  /* COLAR EM QUALQUER LUGAR DO BLOCO: o QA escreve o roteiro e da Ctrl+V do
+     print ali mesmo. Colagem com arquivo vai para o campo de anexo do bloco;
+     colagem so de texto segue normal no campo de texto. */
+  function arquivosColados(ev) {
+    var dt = ev.clipboardData;
+    if (!dt) return [];
+    var fs = dt.files && dt.files.length ? [].slice.call(dt.files) : [];
+    if (!fs.length && dt.items) {
+      [].slice.call(dt.items).forEach(function (it, i) {
+        if (it.kind !== 'file') return;
+        var f = it.getAsFile();
+        if (!f) return;
+        if (!f.name || f.name === 'image.png') {
+          var ext = String(f.type || '').split('/')[1] || 'png';
+          f = new File([f], 'colado-' + new Date().toISOString().replace(/\D/g, '').slice(0, 14) + (i ? '-' + (i + 1) : '') + '.' + ext, { type: f.type });
+        }
+        fs.push(f);
+      });
+    }
+    return fs;
+  }
+  function colarNoBloco(bloco, inp) {
+    if (!bloco || !inp || bloco._axCola) return;
+    bloco._axCola = true;
+    bloco.addEventListener('paste', function (ev) {
+      if (ev.defaultPrevented) return;              // a zona ja tratou
+      var fs = arquivosColados(ev);
+      if (!fs.length || !inp._axPoe) return;
+      ev.preventDefault();
+      inp._axPoe(fs);
+    });
+  }
+  /** Liga todos os campos de evidencia do espaco do QA dentro de `el`. */
+  function ligaEvidencias(el) {
+    if (!el || !el.querySelectorAll) return;
+    [].slice.call(el.querySelectorAll('[data-qa-arq], [data-va-arq]')).forEach(function (inp) {
+      ligaArquivos(inp);
+      colarNoBloco(inp.closest('[data-qa-bloco], [data-va-bloco]'), inp);
     });
   }
 
@@ -2875,7 +3020,7 @@
   raiz.AXIS_ACOES = Object.assign(api, {
     caixa: caixa, aplicar: aplicar, disponiveis: disponiveis, botao: botao, podeEditar: podeEditar,
     contexto: contexto, avisaRevertidos: avisaRevertidos, abrirAnexo: abrirAnexo, GESTOS: GESTOS, textoCasoUso: textoCasoUso,
-    subirAnexo: subirAnexo, anexarArquivos: anexarArquivos, enviarMensagem: enviarMensagem,
+    subirAnexo: subirAnexo, anexarArquivos: anexarArquivos, ligaEvidencias: ligaEvidencias, arquivosDe: arquivosDe, enviarMensagem: enviarMensagem,
     marcaDono: marcaDono, botaoPegar: botaoPegar, permite: permite, times: times
   });
 }(typeof window !== 'undefined' ? window : globalThis));
