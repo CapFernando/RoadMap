@@ -6,7 +6,7 @@
    (`ETAPA.gravada`) e o atraso e marca vermelha, nunca coluna — a mesma
    decisao registrada em admin.html ("'Atrasado' saiu da esteira").
 
-   A ORDEM DENTRO DA COLUNA vem de `ordem-kanban.js` (prioridade, depois a data
+   A ORDEM DENTRO DA COLUNA vem de `ordem-kanban.js` (pausadas, dias na etapa, sprints roladas, urgencia, impacto; prioridade e a data
    prometida), igual ao admin e ao painel do dev. Nenhuma ordenacao propria.
 
    O CARD ARRASTA ENTRE COLUNAS, como no Kanban do admin (`kbDrop`) e no
@@ -921,7 +921,7 @@
       (o.junto ? ' data-junto="' + attr(o.junto.join(',')) + '"' : '') + ' aria-label="' + attr(rot) + '">' +
       '<div class="qd-ch"><span class="dotc" style="background:' + e.dot + '"></span>' +
       '<h2>' + H.esc(rot.toUpperCase()) + '</h2>' + (o.prod != null ? contador(k, rot, itens.length, o.total == null ? itens.length : o.total, o.prod)
-        : '<span class="n" title="' + itens.length + ' nesta coluna · ordem: prioridade, depois a data prometida">' + itens.length + '</span>') +
+        : '<span class="n" title="' + itens.length + ' nesta coluna · ordem: pausadas, mais dias na etapa, sprints roladas, urgência e impacto">' + itens.length + '</span>') +
       // A folha de decisao da etapa (aprovacao-ppt.js): o clique e de axis-tela-relatorios.js.
       (k === 'levantar_req' && window.AXIS_PPT ? '<button type="button" class="btns" data-axis-ppt="aprovacao" style="height:24px;padding:0 8px;margin-left:4px"' +
         ' title="Imprimir - Em aprovação de requisitos (PPT de todas as demandas da etapa)" aria-label="Imprimir - Em aprovação de requisitos">' + H.ico('printer') + '</button>' : '') +

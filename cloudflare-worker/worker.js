@@ -1128,6 +1128,12 @@ function registraHistorico(recebido, servidor, quem, origem) {
   for (const m of recebido.melhorias) {
     if (!m || !m.id) continue;
     const velha = antigas.get(m.id);
+    /* O DIA EM QUE ENTROU NA ETAPA (23/12/2026): a ordem do quadro e "do maior
+       dia na etapa para o menor" (ordem-kanban.js). Carimba na troca de etapa;
+       sem troca, o carimbo do servidor vale (a tela que nao o mandou nao o apaga). */
+    if (!velha) { if (!m.etapa_desde) m.etapa_desde = agora; }
+    else if (String(velha.status_planejamento || '') !== String(m.status_planejamento || '')) m.etapa_desde = agora;
+    else if (velha.etapa_desde) m.etapa_desde = velha.etapa_desde;
     if (!velha) continue;                 // demanda nova nao tem o que comparar
     const mudancas = [];
     for (const campo of lista) {

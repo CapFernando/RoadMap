@@ -4167,7 +4167,10 @@ sec('Novembro: a ordem do quadro e a prioridade');
      sao um `-` trocado de lado. */
   const d = (id, prio, usu, ent, cri) =>
     ({ id, prioridade: prio, entrega_usuario: usu, entrega: ent,
-       inicio: ent ? '2026-11-01' : '', criado_em: cri });
+       inicio: ent ? '2026-11-01' : '', criado_em: cri,
+       // Mesmo dia na etapa para todas (23/12/2026): aqui a prioridade e a data
+       // sao o DESEMPATE, depois de dias na etapa, sprints roladas, urgencia e impacto.
+       etapa_desde: '2026-11-01' });
 
   const lista = [
     d('baixa-cedo',   'baixa', '2026-11-03', '2026-11-03', '2026-10-01'),
@@ -33142,6 +33145,34 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(/t\.qa && souQa\(\)/.test(corpo(APPJS, 'function telaPermitida(id) {')), 'a rota do Quadro deixa a conta QA entrar');
     ok(/id: 'quadro',[\s\S]{0,400}qa: true/.test(QD), 'a tela do Quadro se declara aberta ao QA');
     ok(/H\.soQa\(\)/.test(QD) && /return COLUNAS_QA/.test(QD), 'e para o QA isolado o Quadro mostra so as colunas da esteira de QA');
+  }
+
+  /* ═══ A ORDEM DO QUADRO: DIAS NA ETAPA PRIMEIRO (23/12/2026) ════════════
+   * "Ordene as tasks do maior dia na etapa para o menor, assim como sprints
+   * roladas, urgencias e impactos." */
+  {
+    sec('Ordem do quadro: pausada, dias na etapa, sprints roladas, urgencia, impacto');
+    const KB = require('./ordem-kanban.js');
+    const W = fs.readFileSync(__dirname + '/cloudflare-worker/worker.js', 'utf8');
+    const c = (id, o) => Object.assign({ id, status_planejamento: 'em_andamento', etapa_desde: '2026-12-20' }, o || {});
+    const L = [
+      c('novo-baixa', { urgencia: 'baixa' }),
+      c('velho', { etapa_desde: '2026-12-01' }),
+      c('urg-alta', { urgencia: 'alta' }),
+      c('rolou', { sprint_po_historico: [{ sprint: 'S3-12-2026' }, { sprint: 'S4-12-2026' }] }),
+      c('imp-alto', { urgencia: 'baixa', impacto: 'alto' }),
+      c('pausada', { etapa_desde: '2026-12-22', pausado_em: '2026-12-22' }),
+    ];
+    const ord = KB.ordena(L).map(x => x.id).join(' ');
+    ok(ord === 'pausada velho rolou urg-alta imp-alto novo-baixa', 'pausada, mais dias na etapa, mais sprints roladas, urgencia e impacto', ord);
+    ok(KB.diasNaEtapa(c('x', { etapa_desde: '2026-12-01' }), '2026-12-23') === 22, 'dias na etapa contados de etapa_desde');
+    ok(KB.etapaDesde({ status_planejamento: 'em_andamento', inicio: '2026-12-10', criado_em: '2026-11-01' }) === '2026-12-10',
+       'card sem o carimbo: a data sai do que a etapa registra (inicio em Em andamento)');
+    ok(KB.etapaDesde({ status_planejamento: 'validacao_area', validacao_area_em: '2026-12-15T10:00:00Z' }) === '2026-12-15',
+       'e a entrega para a area na Validacao da area');
+    const rh = corpo(W, 'function registraHistorico(recebido, servidor, quem, origem) {');
+    ok(/m\.etapa_desde = agora/.test(rh) && /m\.etapa_desde = velha\.etapa_desde/.test(rh),
+       'o Worker carimba etapa_desde na troca de etapa e preserva o carimbo quando a tela nao o manda');
   }
 
   Promise.all(pendentes).then(() => {
