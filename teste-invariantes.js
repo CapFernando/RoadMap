@@ -33130,6 +33130,20 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(/parent_id: orig\.id, is_dependency: false/.test(cardP), 'a task da aprovacao parcial nasce vinculada (parte de) ao card do QA, sem travar o avanco dele');
   }
 
+  /* ═══ O QA ISOLADO VE O QUADRO (23/12/2026) ════════════════════════════
+   * A Marina virou Consulta + QA e perdeu a esteira: o Quadro (e a Fila de QA
+   * dentro dele) era so de admin, analista e dev, no menu e na rota. */
+  {
+    sec('QA isolado: o Quadro (esteira de QA) aparece no menu e abre');
+    const APPJS = fs.readFileSync(__dirname + '/axis-app.js', 'utf8');
+    const QD = fs.readFileSync(__dirname + '/axis-tela-quadro.js', 'utf8');
+    ok(/\{ id: 'quadro',[^\n]*qa: true \}/.test(APPJS) && /function itemVisivel\(it\) \{[^\n]*it\.qa && souQa\(\)/.test(APPJS),
+       'o item Quadro do menu aparece para a conta com a marca QA');
+    ok(/t\.qa && souQa\(\)/.test(corpo(APPJS, 'function telaPermitida(id) {')), 'a rota do Quadro deixa a conta QA entrar');
+    ok(/id: 'quadro',[\s\S]{0,400}qa: true/.test(QD), 'a tela do Quadro se declara aberta ao QA');
+    ok(/H\.soQa\(\)/.test(QD) && /return COLUNAS_QA/.test(QD), 'e para o QA isolado o Quadro mostra so as colunas da esteira de QA');
+  }
+
   Promise.all(pendentes).then(() => {
     console.log('\n' + (falhas ? falhas + ' INVARIANTE(S) VIOLADA(S)' : 'todas as invariantes de pe'));
     process.exit(falhas ? 1 : 0);

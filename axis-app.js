@@ -1038,7 +1038,8 @@
       // O painel do dev (dev.html) virou esta aba do Inicio; o item no menu e a porta dela.
       // `curto`: o rotulo na barra inferior do celular, onde "Meu trabalho" nao cabe.
       { id: 'meu',      rotulo: 'Meu trabalho',   ico: 'user',     papeis: AD, rota: 'inicio/meu', curto: 'Minhas' },
-      { id: 'quadro',   rotulo: 'Quadro',         ico: 'board',    papeis: AD },
+      // `qa`: o QA isolado (Consulta + marca QA) ve o Quadro, que para ele e so a esteira de QA.
+      { id: 'quadro',   rotulo: 'Quadro',         ico: 'board',    papeis: AD, qa: true },
       { id: 'backlog',  rotulo: 'Backlog',        ico: 'menu',     papeis: AD, badge: 'backlog' },
       { id: 'sprints',  rotulo: 'Sprints',        ico: 'refresh',  papeis: AD },
       { id: 'projetos', rotulo: 'Projetos',       ico: 'package',  papeis: ADC },
@@ -1058,7 +1059,7 @@
   // Telas que existem mas nao estao no menu: chega-se a elas por link.
   var FORA_DO_MENU = { item: 'quadro', projeto: 'projetos', conta: '', planejamento: 'sprints', importar: 'backlog', api: '' };
 
-  function itemVisivel(it) { return it.papeis.indexOf(APP.papel) >= 0; }
+  function itemVisivel(it) { return it.papeis.indexOf(APP.papel) >= 0 || (!!it.qa && souQa()); }
 
   /* A BARRA INFERIOR DO CELULAR, por perfil. Fixos: Inicio, Meu trabalho e
      Quadro, os que o perfil ve; quem ve menos de tres (a consulta) completa
@@ -1068,7 +1069,7 @@
   var BARRA_FIXOS = ['inicio', 'meu', 'quadro'];
   var BARRA_MAX = 3;
   function barraInferior(papel) {
-    var ve = function (it) { return it.papeis.indexOf(papel) >= 0; };
+    var ve = function (it) { return it.papeis.indexOf(papel) >= 0 || (!!it.qa && papel === APP.papel && souQa()); };
     var todos = [];
     MENU.forEach(function (g) { g.itens.forEach(function (it) { todos.push(it); }); });
     var barra = [];
@@ -1411,7 +1412,7 @@
   function telaPermitida(id) {
     var t = APP.telas[id];
     if (!t) return false;
-    return !t.papeis || t.papeis.indexOf(APP.papel) >= 0;
+    return !t.papeis || t.papeis.indexOf(APP.papel) >= 0 || (!!t.qa && souQa());
   }
 
   /* `manterRolagem`: redesenho pedido por filtro da propria tela nao volta a
