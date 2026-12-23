@@ -6100,7 +6100,43 @@ function corrigeProjetoInvalido(data) {
 // Nao rejeita a gravacao inteira por causa disso: seria travar o trabalho de todo
 // mundo por um card. Devolve a etapa para 'backlog' e informa quais mexeu, para a
 // tela avisar.
+/* ═══ ROBO NAO TEM TASK (23/12/2026) ═══════════════════════════════════
+ *
+ * Regra do PM/PO: "abriu task para o Robo, automaticamente cai" para o
+ * dev configurado em `DEV_DO_ROBO`". A conta ROBO abre demandas pela API (origem
+ * `endpoint`) e o nome dela ia parar no dono e no solicitante, deixando a
+ * demanda sem uma pessoa que responda por ela, nem para entregar nem para
+ * homologar na Validacao da area.
+ *
+ * Corre na base INTEIRA a cada gravacao (publish, dev-publish e a abertura
+ * pela API), entao as que ja existem com ROBO tambem passam para esse
+ * dev na primeira gravacao depois do deploy. Devolve os
+ * codigos que mexeu. */
+/* O NOME VEM DA CONFIGURACAO (`DEV_DO_ROBO` em wrangler.toml), e nao do
+ * codigo: nome escrito aqui falha calado no dia em que a pessoa sai. Vazio,
+ * a regra fica desligada e nada muda. Lido a cada requisicao em `fetch`. */
+let DEV_DO_ROBO = '';
+function leDevDoRobo(env) {
+  DEV_DO_ROBO = String((env && env.DEV_DO_ROBO) || '').trim();
+}
+function ehRobo(nome) {
+  return String(nome || '').trim().toUpperCase() === 'ROBO';
+}
+function corrigeDevRobo(data) {
+  const ajustados = [];
+  if (!DEV_DO_ROBO) return ajustados;
+  for (const m of (data && data.melhorias) || []) {
+    if (!m) continue;
+    let mexeu = false;
+    if (ehRobo(m.dev)) { m.dev = DEV_DO_ROBO; mexeu = true; }
+    if (ehRobo(m.solicitante)) { m.solicitante = DEV_DO_ROBO; mexeu = true; }
+    if (mexeu) ajustados.push(m.codigo || m.id);
+  }
+  return ajustados;
+}
+
 function corrigeSemDev(data) {
+  corrigeDevRobo(data);   // dono ROBO vira o DEV_DO_ROBO antes de olhar o dono
   const ETAPAS = ['planejado', 'em_andamento', 'analise_qa', 'validacao_area', 'validacao', 'release', 'teste_release'];
   const ajustados = [];
   for (const m of (data.melhorias || [])) {
@@ -7442,6 +7478,7 @@ export default {
      ao gravar (`textoDaBase`); elas so vao para o D1 se a rota terminou bem —
      gravacao recusada ou com conflito nao deixa evento que nao aconteceu. */
   async fetch(request, env, ctx) {
+    leDevDoRobo(env);
     const _histFila = [];
     _histFila.espelhoLigado = espelhoLigado(env) && !!(env && env.POKER_DB);
     const resp = await rotear(request, env, _histFila);
@@ -11137,7 +11174,9 @@ async function rotear(request, env, _histFila) {
        * resposta e melhor do que aceitar `em_andamento` e mover em silencio —
        * quem automatiza veria a etapa mudar sozinha e nao saberia por que. */
       const semDono = body.dev === null || body.sem_dono === true;
-      const devNome = semDono ? '' : (nomeNaDemanda(ident) || limpaTexto(body.dev, 80));
+      const devNomeCru = semDono ? '' : (nomeNaDemanda(ident) || limpaTexto(body.dev, 80));
+      // A conta ROBO nao tem task: o dono e o `DEV_DO_ROBO` (ver `corrigeDevRobo`).
+      const devNome = (DEV_DO_ROBO && ehRobo(devNomeCru)) ? DEV_DO_ROBO : devNomeCru;
       if (!devNome && !semDono) {
         return json({ error: 'dev',
                       detail: 'Sem conta identificada, informe "dev" com o seu nome — ' +
@@ -13083,6 +13122,7 @@ async function rotear(request, env, _histFila) {
       registraHistorico(data, antesDev, (_ident && _ident.usuario && _ident.usuario.nome) ||
                         (await papelAtual()) || '', 'painel dev');
       const espelhos = limpaEspelhos(data);
+      corrigeDevRobo(data);   // ROBO nao tem task: vai para o DEV_DO_ROBO
       normalizaEstados(data);
       atribuiCodigos(data);
       corrigeProjetoInvalido(data);
