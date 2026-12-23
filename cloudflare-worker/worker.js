@@ -4160,6 +4160,22 @@ function travaEtapaDoDev(recebido, servidor) {
       const comeca = nova === 'em_andamento' && !QA_ETAPAS_DA_ESTEIRA.includes(orig) && orig !== 'concluido';
       const r = comeca ? null : movimentoQa(m, orig, nova, ['dev'], '');
       if (comeca || (r && r.ok && r.tipo !== 'fora')) continue;
+      /* A ENTREGA PELA TELA ANTIGA (23/12/2026): o painel do dev (dev.html) nao
+         conhece a esteira e entrega a evolucao na Validacao da area ou do PM/PO.
+         Devolver a etapa em silencio deixava o dev entregando de novo sem sair do
+         lugar (AX-2528, tres vezes). Entrega de Em andamento vai para o destino
+         do tipo (`destinoDaEntregaQa`), como na rota `demanda-entregar`; as travas
+         seguintes (git, homologacao, QA) valem igual. */
+      if (orig === 'em_andamento' && (nova === 'validacao_area' || nova === 'validacao') &&
+          typeof destinoDaEntregaQa === 'function') {
+        const dq = destinoDaEntregaQa(m);
+        const r2 = dq && dq !== nova ? movimentoQa(m, orig, dq, ['dev'], '') : null;
+        if (r2 && r2.ok && r2.tipo !== 'fora') {
+          m.status_planejamento = dq;
+          if (typeof SP_PARA_STATUS !== 'undefined' && SP_PARA_STATUS[dq]) m.status = SP_PARA_STATUS[dq];
+          continue;
+        }
+      }
     } else {
       if (ETAPAS_QUE_O_DEV_MOVE.includes(nova)) continue;
     }

@@ -33175,6 +33175,23 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        'o Worker carimba etapa_desde na troca de etapa e preserva o carimbo quando a tela nao o manda');
   }
 
+  /* ═══ ENTREGA PELA TELA ANTIGA NA ESTEIRA DE QA (23/12/2026) ════════════
+   * O dev.html nao conhece a esteira e entregava a evolucao na area / PM/PO; o
+   * servidor devolvia a etapa em silencio (AX-2528, tres vezes). Agora a
+   * entrega de Em andamento vai ao destino do tipo, como a demanda-entregar. */
+  {
+    sec('Esteira de QA: entrega pela tela antiga vai ao destino do tipo, sem voltar a etapa');
+    const W = fs.readFileSync(__dirname + '/cloudflare-worker/worker.js', 'utf8');
+    const t = corpo(W, 'function travaEtapaDoDev(');
+    ok(/orig === 'em_andamento' && \(nova === 'validacao_area' \|\| nova === 'validacao'\)/.test(t) &&
+       /const dq = destinoDaEntregaQa\(m\)/.test(t) && /movimentoQa\(m, orig, dq, \['dev'\], ''\)/.test(t),
+       'a entrega de Em andamento para area/PM-PO e encaminhada ao destino da esteira, pela mesma matriz do dev');
+    ok(/m\.status_planejamento = dq;/.test(t) && /SP_PARA_STATUS\[dq\]/.test(t), 'e o status acompanha a etapa nova');
+    const dp = W.slice(W.indexOf('travaEtapaDoDev(data, antesDev)'), W.indexOf('travaEtapaDoDev(data, antesDev)') + 20000);
+    ok(/travaMovimentosQa\(/.test(dp) && /travaGit\(env/.test(dp) && /esteiraQaAtribui\(env, data/.test(dp),
+       'depois do encaminhamento valem as travas da esteira, do git e a atribuicao do QA');
+  }
+
   Promise.all(pendentes).then(() => {
     console.log('\n' + (falhas ? falhas + ' INVARIANTE(S) VIOLADA(S)' : 'todas as invariantes de pe'));
     process.exit(falhas ? 1 : 0);
