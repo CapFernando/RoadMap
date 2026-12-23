@@ -2285,6 +2285,8 @@ function tiraInicioDoBacklog(data) {
  * desatualizado): 409 com "does not match" ou "is at X but expected Y". E o
  * unico caso em que reler e gravar de novo resolve; qualquer outra falha sobe. */
 const GRAVA_TENTATIVAS = 3;
+/* A Conversa e escrita por varias pessoas ao mesmo tempo que a esteira grava: uma tentativa a mais. */
+const GRAVA_TENTATIVAS_MSG = 4;
 function conflitoDeSha(status, texto) {
   return status === 409 || /does not match|but expected/i.test(String(texto || ''));
 }
@@ -8445,6 +8447,14 @@ async function rotear(request, env, _histFila) {
       if (!texto) return json({ error: 'texto_vazio',
         detail: 'Escreva a mensagem antes de enviar.' }, 400, headers);
 
+      /* RELE E GRAVA DE NOVO NO CONFLITO (23/12/2026). "Nem eu nem o Maury
+         estamos conseguindo adicionar mensagem na Conversa": a rota gravava uma
+         vez so e devolvia o 409 "does not match" do GitHub sempre que outra
+         gravacao (esteira, Kanban, outra tela) entrava entre a leitura e o PUT.
+         Agora rele a base e reaplica a mensagem, como `git-conferir` e
+         `qa-mover`, com uma pausa curta para a outra gravacao assentar. */
+      for (let tentM = 0; ; tentM++) {
+      if (tentM > 0) await new Promise(r => setTimeout(r, 300 * tentM + Math.floor(Math.random() * 300)));
       const metaM = await gh('contents/' + FILE_PATH + '?t=' + Date.now());
       if (!metaM.ok) return json({ error: 'Falha ao ler dados' }, 502, headers);
       const fileM = await metaM.json();
@@ -8508,10 +8518,12 @@ async function rotear(request, env, _histFila) {
       });
       if (!putM.ok) {
         const e = await putM.text();
+        if (conflitoDeSha(putM.status, e) && tentM < GRAVA_TENTATIVAS_MSG - 1) continue;   // outra tela gravou: rele e reaplica
         return json({ error: 'Falha ao salvar', detail: e.slice(0, 200) }, 502, headers);
       }
       return json({ ok: true, mensagem: entradaM,
                     total: alvoM.mensagens.length }, 200, headers);
+      }
     }
 
     if (body.action === 'anexo-subir') {
