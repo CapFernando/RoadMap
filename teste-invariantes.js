@@ -3466,6 +3466,39 @@ ok(/if \(String\(velha\.status_planejamento \|\| ''\) === 'concluido'\) continue
    'demanda que JA estava concluida sem dev nao trava a gravacao de hoje');
 
 
+// ── Robo nao tem task: cai para o dev configurado (23/12/2026) ──
+{
+  const ini = W.indexOf('let DEV_DO_ROBO');
+  const fim = W.indexOf('function corrigeSemDev(data)');
+  let _rOk = false, _rPorque = '';
+  try {
+    const f = new Function('env', W.slice(ini, fim) +
+      '; leDevDoRobo(env); return { corrigeDevRobo, ehRobo };');
+    const r = f({ DEV_DO_ROBO: 'Fulano' });
+    const base = { melhorias: [
+      { codigo: 'AX-1', dev: 'ROBO', solicitante: 'ROBO' },
+      { codigo: 'AX-2', dev: ' robo ', solicitante: 'Ana' },
+      { codigo: 'AX-3', dev: 'Bia', solicitante: 'Bia' },
+      { codigo: 'AX-4', dev: 'Roberto', solicitante: 'Thiago Roberth' } ] };
+    const mex = r.corrigeDevRobo(base);
+    const m = base.melhorias;
+    const desl = f({}).corrigeDevRobo({ melhorias: [{ dev: 'ROBO' }] });
+    _rOk = m[0].dev === 'Fulano' && m[0].solicitante === 'Fulano' &&
+           m[1].dev === 'Fulano' && m[1].solicitante === 'Ana' &&
+           m[2].dev === 'Bia' && m[3].dev === 'Roberto' &&
+           mex.join() === 'AX-1,AX-2' && desl.length === 0;
+    _rPorque = JSON.stringify({ m, mex, desl });
+  } catch (e) { _rPorque = e.message; }
+  ok(_rOk, 'dono e solicitante ROBO passam para o DEV_DO_ROBO; nome parecido nao; sem config, desligado', _rPorque);
+  ok(/function corrigeSemDev\(data\) \{\n  corrigeDevRobo\(data\);/.test(WC),
+     'corre em toda gravacao que passa por corrigeSemDev (publish e abertura pela API)');
+  ok(/corrigeDevRobo\(data\);   \/\/ ROBO nao tem task/.test(W),
+     'e tambem no dev-publish');
+  ok(/const devNome = \(DEV_DO_ROBO && ehRobo\(devNomeCru\)\) \? DEV_DO_ROBO : devNomeCru;/.test(W),
+     'a abertura pela API ja nasce com o dev certo');
+  ok(/leDevDoRobo\(env\);/.test(W), 'o nome e lido da configuracao do Worker');
+}
+
 sec('Sem responsavel: aviso nomeado, e nao linha anonima');
 
 // Uma linha chamada "Sem dev" numa tabela POR DEV se le como defeito do

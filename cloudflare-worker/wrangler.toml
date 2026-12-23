@@ -58,6 +58,10 @@ crons = ["0 9 * * *", "*/15 11-22 * * MON-FRI"]
 [vars]
 DATA_REPO = "RoadMap-dados"
 
+# Robo nao tem task (23/12/2026): demanda com dono ou solicitante ROBO passa
+# para este dev, inclusive as que ja existem (ver `corrigeDevRobo`). Vazio desliga.
+DEV_DO_ROBO = "Guilherme Augusto"
+
 # A esteira do product-gate disparada pelo Kanban (ver `esteiraDispara` no
 # worker). O token vai como secret: `wrangler secret put ESTEIRA_TOKEN` (sem ele,
 # usa o GH_TOKEN). Desligar: apagar ESTEIRA_DISPARO.
