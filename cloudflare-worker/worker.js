@@ -242,6 +242,7 @@ const LIMITES = {
   'dev-publish':    { max: 40,  janela: 60 },
   'git-justificar': { max: 10,  janela: 60 },
   'qa-mover':       { max: 30,  janela: 60 },   // esteira de QA (EP-035)
+  'qa-pausa':       { max: 20,  janela: 60 },   // QA pausa e retoma direto (23/12/2026)
   'git-justificativa-decidir': { max: 30, janela: 60 },
   'git-conferir':   { max: 20,  janela: 60 },
   'git-sincronizar': { max: 4,  janela: 60 },
@@ -9942,6 +9943,103 @@ async function rotear(request, env, _histFila) {
           return json({ error: 'Falha ao salvar', detail: t.slice(0, 200) }, 502, headers);
         }
         return json({ ok: true, codigo: alvoV.codigo || '', etapa: alvoV.status_planejamento, area_validada: alvoV.area_validada }, 200, headers);
+      }
+    }
+
+    /* O QA PAUSA E RETOMA DIRETO (23/12/2026): "Permita QA pausar e despausar
+       sem precisar de alcada de aprovacao. Pausou, para na hora." A conta com a
+       marca QA pausa como o PM/PO (`pausarComoAdm`, pausa.js): nasce aprovada,
+       em nome dela, com a justificativa obrigatoria de sempre. Se havia um
+       pedido do dev esperando, a pausa vale desde o pedido (a mesma regra da
+       aprovacao). Retomar empurra a entrega pelos dias parados, como na tela.
+       O dev do card nao usa este atalho no proprio card: ele pede, como sempre. */
+    if (body.action === 'qa-pausa') {
+      const permP = await exigePapel(env, body, ['consulta', 'dev', 'analista', 'admin'], headers);
+      if (permP.recusa) return permP.recusa;
+      const identP = permP.ident;
+      const uP = identP.usuario || {};
+      if (!uP.qa && identP.papel !== 'admin') {
+        return json({ error: 'sem_permissao', detail: 'Pausar direto por aqui é do QA (marca QA na conta) ou do PM/PO.' }, 403, headers);
+      }
+      const quemP = nomeNaDemanda(identP) || String(uP.nome || uP.login || '').trim();
+      if (!quemP) return json({ error: 'sem_permissao', detail: 'Sua conta precisa de nome para assinar a pausa.' }, 403, headers);
+      const opP = String(body.op || '').trim();
+      if (opP !== 'pausar' && opP !== 'retomar') return json({ error: 'op', detail: 'Informe pausar ou retomar.' }, 400, headers);
+      const motivoP = limpaTexto(body.motivo, 1000) || '';
+      if (opP === 'pausar') {
+        const ruimP = pausaMotivoRuim(motivoP);
+        if (ruimP) return json({ error: 'motivo', campo: 'motivo', detail: ruimP }, 400, headers);
+      }
+      const tercNomeP = limpaTexto(body.terceiro, 80) || '';
+      const tercP = tercNomeP ? { nome: tercNomeP, contato: limpaTexto(body.contato, 120) || '',
+                                  retorno: pausaIso(body.retorno) } : null;
+      for (let tentP = 0; ; tentP++) {
+        const metaP = await gh('contents/' + FILE_PATH + '?t=' + Date.now());
+        if (!metaP.ok) return json({ error: 'Falha ao ler dados' }, 502, headers);
+        const fileP = await metaP.json();
+        const rawP = await gh('contents/' + FILE_PATH + '?raw=' + Date.now(),
+          { headers: { Accept: 'application/vnd.github.raw' } });
+        if (!rawP.ok) return json({ error: 'Falha ao ler dados' }, 502, headers);
+        const atualP = JSON.parse(await rawP.text());
+        const baseP = JSON.parse(JSON.stringify(atualP));
+        const codP = String(body.codigo || '').trim().toUpperCase();
+        const alvoP = (atualP.melhorias || []).find(x => x && !x.mesclado_em && ((body.id && x.id === body.id) ||
+                                                               (codP && String(x.codigo || '').toUpperCase() === codP)));
+        if (!alvoP) return json({ error: 'nao_encontrada' }, 404, headers);
+        if (identP.papel !== 'admin' && ehDevDoCard(identP, alvoP)) {
+          return json({ error: 'segregacao', detail: 'Você é o dev deste card: no seu próprio card a pausa é pedida ao PM/PO.' }, 403, headers);
+        }
+        const etP = String(alvoP.status_planejamento || '');
+        const hojeP = hojeBR();
+        const pausadaP = !!pausaIso(alvoP.pausado_em);
+        let msgP = '';
+        if (opP === 'pausar') {
+          if (etP === 'concluido' || etP === 'negada') {
+            return json({ error: 'etapa', detail: 'Concluída ou negada não se pausa: não há prazo correndo.' }, 409, headers);
+          }
+          if (pausadaP) return json({ error: 'ja_pausada', detail: 'Esta demanda já está pausada.' }, 409, headers);
+          const pedP = pausaPedidoDe(alvoP);
+          const desdeP = pedP ? pedP.em : hojeP;
+          alvoP.pausado_em = desdeP;
+          alvoP.pausa_motivo = motivoP;
+          alvoP.pausa_por = pedP ? pedP.por : quemP.slice(0, 120);
+          alvoP.pausa_aprovada_por = quemP.slice(0, 120);
+          alvoP.pausa_aprovada_em = hojeP;
+          alvoP.pausa_terceiro = tercP;
+          alvoP.pausa_pedido = null;
+          msgP = 'pausada por ' + quemP + ' (QA)';
+        } else {
+          if (!pausadaP) return json({ error: 'nao_pausada', detail: 'A demanda não está pausada.' }, 409, headers);
+          const deP = pausaIso(alvoP.pausado_em);
+          const nDia = t => { const q = t.split('-'); return Date.UTC(+q[0], +q[1] - 1, +q[2]); };
+          const diasP = hojeP >= deP ? Math.round((nDia(hojeP) - nDia(deP)) / 86400000) : 0;
+          let entregaP = String(alvoP.entrega || '');
+          if (/^\d{4}-\d{2}-\d{2}$/.test(entregaP) && diasP > 0) {
+            entregaP = new Date(nDia(entregaP) + diasP * 86400000).toISOString().slice(0, 10);
+          }
+          const tP = alvoP.pausa_terceiro && typeof alvoP.pausa_terceiro === 'object' && alvoP.pausa_terceiro.nome ? alvoP.pausa_terceiro : null;
+          alvoP.pausa_historico = (Array.isArray(alvoP.pausa_historico) ? alvoP.pausa_historico : []).concat([Object.assign(
+            { de: deP, ate: hojeP, dias: diasP, motivo: alvoP.pausa_motivo || '', retomada_por: quemP.slice(0, 120) }, tP ? { terceiro: tP } : {})]);
+          alvoP.pausa_dias = (Number(alvoP.pausa_dias) || 0) + diasP;
+          alvoP.pausado_em = ''; alvoP.pausa_motivo = ''; alvoP.pausa_por = ''; alvoP.pausa_terceiro = null;
+          alvoP.entrega = entregaP;
+          msgP = 'retomada por ' + quemP + ' (QA), ' + diasP + ' dia(s) parada';
+        }
+        normalizaEstados(atualP);
+        registraHistorico(atualP, baseP, quemP, 'api');
+        atribuiCodigos(atualP);
+        atualP.atualizado_em = new Date().toISOString();
+        const putP = await gh('contents/' + FILE_PATH, {
+          method: 'PUT',
+          body: JSON.stringify({ message: 'chore: ' + (alvoP.codigo || alvoP.id) + ' ' + msgP, content: toB64(textoDaBase(atualP)), sha: fileP.sha }),
+        });
+        if (!putP.ok) {
+          const t = await putP.text();
+          if (conflitoDeSha(putP.status, t) && tentP < GRAVA_TENTATIVAS - 1) continue;   // outra tela gravou: rele e reaplica
+          return json({ error: 'Falha ao salvar', detail: t.slice(0, 200) }, 502, headers);
+        }
+        try { await sincronizaAcompanhamentosDaPausa(gh, atualP.melhorias, hojeP); } catch (_) {}
+        return json({ ok: true, codigo: alvoP.codigo || '', pausado_em: alvoP.pausado_em || '', entrega: alvoP.entrega || '' }, 200, headers);
       }
     }
 

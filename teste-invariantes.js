@@ -33106,6 +33106,29 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(SPS.validacao_area === 'iniciada', 'a Validacao da area tem o status das telas (iniciada)');
   }
 
+  /* ═══ QA: COLAR O ANEXO E PAUSAR SEM ALCADA (23/12/2026) ════════════════
+   * "Conseguir colocar anexo com Ctrl+V e ja ir o anexo" e "permita QA pausar
+   * e despausar sem precisar de alcada de aprovacao. Pausou, para na hora." */
+  {
+    sec('QA: anexo colado sobe na hora e a pausa do QA vale sem aprovacao');
+    const W = fs.readFileSync(__dirname + '/cloudflare-worker/worker.js', 'utf8');
+    const AA = fs.readFileSync(__dirname + '/axis-acoes.js', 'utf8');
+    const IT = fs.readFileSync(__dirname + '/axis-tela-item.js', 'utf8');
+    const rota = W.slice(W.indexOf("if (body.action === 'qa-pausa')"), W.indexOf("if (body.action === 'qa-mover')"));
+    ok(/'qa-pausa':\s+\{ max: \d+/.test(W) && rota.length > 100, 'a rota qa-pausa existe e tem limite de chamadas');
+    ok(/!uP\.qa && identP\.papel !== 'admin'/.test(rota), 'so a conta com a marca QA (ou o PM/PO) pausa por ela');
+    ok(/pausaMotivoRuim\(motivoP\)/.test(rota), 'pausar pelo QA continua exigindo a justificativa');
+    ok(/ehDevDoCard\(identP, alvoP\)/.test(rota), 'o dev do card nao pula o pedido de pausa no proprio card');
+    ok(/alvoP\.pausado_em = desdeP/.test(rota) && /pedP \? pedP\.em : hojeP/.test(rota), 'a pausa do QA vale na hora, ou desde o pedido do dev quando havia um');
+    ok(/alvoP\.pausa_aprovada_por = quemP/.test(rota), 'a pausa nasce aprovada, em nome do QA');
+    ok(/alvoP\.pausa_dias = /.test(rota) && /alvoP\.entrega = entregaP/.test(rota), 'retomar soma os dias parados e empurra a entrega');
+    ok(/poe\('qaPausar'/.test(AA) && /poe\('qaRetomar'/.test(AA) && /H\.api\('qa-pausa'/.test(AA), 'o QA ve Pausar e Retomar no card, pela rota qa-pausa');
+    ok(/_subidos\.has\(f\)/.test(AA) && /function ligaArquivos\(inp\)/.test(AA), 'o anexo colado sobe na hora e o passo do QA reusa o mesmo envio');
+    ok(/var arquivos = arquivosDe\(fi\)/.test(AA) && /arquivos = arquivosDe\(fi\)/.test(AA) && /v\[f\.nome\] = arquivosDe\(/.test(AA),
+       'o espaco do QA, a validacao da area e a caixa leem os arquivos da lista colada');
+    ok(/AC\.ligaEvidencias\(el\)/.test(IT), 'o card liga a colagem nas evidencias do espaco do QA');
+  }
+
   Promise.all(pendentes).then(() => {
     console.log('\n' + (falhas ? falhas + ' INVARIANTE(S) VIOLADA(S)' : 'todas as invariantes de pe'));
     process.exit(falhas ? 1 : 0);

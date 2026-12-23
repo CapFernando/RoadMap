@@ -1955,6 +1955,8 @@
           AC.anexarArquivos(porId(alvo.id) || alvo, fs).catch(function (ex) { H.toast('Não foi possível anexar: ' + (ex.message || ex), 'erro'); });
         });
       }
+      // As evidencias do espaco do QA e da validacao: colar com Ctrl+V e ja subir.
+      if (AC && AC.ligaEvidencias) AC.ligaEvidencias(el);
       var gp = el.querySelector('#it-grill-pontos');
       if (gp) gp.addEventListener('input', function () { RASC_GRILL[alvo.id] = gp.value; });
       else delete RASC_GRILL[alvo.id];
