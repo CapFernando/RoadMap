@@ -22703,8 +22703,9 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       ok(HOM.semValidacaoDaArea(noPO({})) && !HOM.semValidacaoDaArea(noPO(validada)) && !HOM.semValidacaoDaArea(noPO({ validacao_area_em: '2026-12-15' })),
          'validacao da area: "so homologacao" e quem entrou a partir da virada e nao foi validado');
       ok(HOM.podeValidarArea({ qa: true }, false) && HOM.podeValidarArea({ area_produto: true }, false) &&
-         !HOM.podeValidarArea({ qa: true }, true) && !HOM.podeValidarArea({ papel: 'admin' }, false),
-         'validacao da area: so QA ou produto valida, e nunca o dev do card');
+         HOM.SEGREGACAO_QA === false && HOM.podeValidarArea({ qa: true }, true) && !HOM.podeValidarArea({ papel: 'admin' }, false) &&
+         /const SEGREGACAO_QA = false;/.test(W),
+         'validacao da area: so QA ou produto valida; com a segregacao desligada (Worker e tela juntos), tambem o card em que e a dev');
       const presV = new Function(corpo(W, 'function preservaValidacaoArea(') + '\nreturn preservaValidacaoArea;')();
       const forjaV = { melhorias: [Object.assign({ id: 'f1' }, validada), { id: 'f2' }] };
       presV(forjaV, { melhorias: [{ id: 'f1' }, Object.assign({ id: 'f2' }, validada)] });
@@ -26991,9 +26992,11 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
                pode(ev, 'planejado', 'em_andamento', ['dev']),
                'QA: o admin move fora do caminho so com motivo; antes de Em andamento nada muda');
             const marina = { usuario: { qa: true, nome: 'Marina Komatsu', nome_demandas: 'Marina' } };
-            ok(!Q.papeisQa(marina, 'admin', { dev: 'Marina' }).includes('qa') && Q.papeisQa(marina, 'admin', { dev: 'Jose Caio' }).includes('qa') &&
-               Q.papeisQa(marina, 'consulta', { dev: 'Jose Caio' }).join() === 'qa',
-               'QA: segregacao — o dev do card nao age como QA dele');
+            /* SEGREGACAO DESLIGADA POR ORA (23/12/2026): a unica QA testa as tasks dela. */
+            ok(/const SEGREGACAO_QA = false;/.test(WK) && Q.papeisQa(marina, 'admin', { dev: 'Marina' }).includes('qa') &&
+               Q.papeisQa(marina, 'consulta', { dev: 'Marina' }).join() === 'qa' &&
+               Q.papeisQa(marina, 'admin', { dev: 'Jose Caio' }).includes('qa') && Q.papeisQa(marina, 'consulta', { dev: 'Jose Caio' }).join() === 'qa',
+               'QA: segregacao desligada por ora — a QA age tambem nos cards em que e a dev');
             ok(Q.destinoDaEntregaQa(ev) === 'analise_qa' && Q.destinoDaEntregaQa(fx) === 'validacao_area' && Q.destinoDaEntregaQa(sp) === 'analise_qa',
                'QA: a entrega pela API cai no destino do tipo');
             const srv = { melhorias: [
@@ -27068,8 +27071,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
             const fimA = WK.indexOf('async function esteiraQaAtribui');
             ok(iniA > 0 && fimA > iniA, 'QA: a atribuicao de QA foi achada para ser executada');
             const norma = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
-            const A = new Function('ESTEIRA_QA_LIGADA', 'normaNomeQa', WK.slice(iniA, fimA) +
-              '\nreturn { escolheQa, travaQaManual, atribuiQaAuto, filaDoQa };')(true, norma);
+            const A = new Function('ESTEIRA_QA_LIGADA', 'normaNomeQa', 'SEGREGACAO_QA', WK.slice(iniA, fimA) +
+              '\nreturn { escolheQa, travaQaManual, atribuiQaAuto, filaDoQa };')(true, norma, false);
             const contas = [{ nome: 'Marina Komatsu', nome_demandas: 'Marina' }, { nome: 'Ana Souza', nome_demandas: '' }];
             const base = { melhorias: [
               { id: '1', status_planejamento: 'analise_qa', qa: 'Ana Souza', dev: 'Jose Caio' },
@@ -27079,8 +27082,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
               { id: '5', status_planejamento: 'validacao_area', dev: 'Jose Caio', codigo: 'AX-5' },
               { id: '6', status_planejamento: 'validacao_area', dev: 'Jose Caio', codigo: 'AX-6', esteira_qa_em: '2026-12-22' } ] };
             ok(A.escolheQa(base, base.melhorias[2], contas) === 'Marina' && A.escolheQa(base, base.melhorias[3], contas) === 'Ana Souza' &&
-               A.escolheQa(base, base.melhorias[2], [contas[0]]) === 'Marina' && A.escolheQa(base, base.melhorias[3], [contas[0]]) === '',
-               'QA: a escolha e o de menor fila, e nunca o dev do card (sozinho e dev: fica sem QA)');
+               A.escolheQa(base, base.melhorias[2], [contas[0]]) === 'Marina' && A.escolheQa(base, base.melhorias[3], [contas[0]]) === 'Marina',
+               'QA: a escolha e o de menor fila, preferindo quem nao e o dev do card (sem segregacao, a unica QA testa a propria)');
             const fila = [];
             const feitos = A.atribuiQaAuto(base, contas, fila);
             const [, , c3, c4, c5, c6] = base.melhorias;
@@ -27098,9 +27101,9 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
             const adm = troca('admin', { usuario: {} }, 'Ana Souza', 'Ana Souza');
             const qa = troca('consulta', { usuario: { qa: true } }, 'Fulano', 'Marina');
             ok(dev.x === 'Marina' && dev.rev.length === 1 && dev.z === undefined &&
-               adm.x === 'Ana Souza' && adm.y === 'Marina' && adm.rev.length === 1 &&
+               adm.x === 'Ana Souza' && adm.y === 'Ana Souza' && adm.rev.length === 0 &&
                qa.x === 'Marina' && qa.rev.length === 1,
-               'QA: trocar o QA a mao e do PM/PO ou do QA, para um QA ativo que nao seja o dev; card novo nasce sem QA',
+               'QA: trocar o QA a mao e do PM/PO ou do QA, para um QA ativo (sem segregacao, pode ser o dev); card novo nasce sem QA',
                JSON.stringify({ dev, adm, qa }));
             const A0 = new Function('ESTEIRA_QA_LIGADA', 'normaNomeQa', WK.slice(iniA, fimA) + '\nreturn { atribuiQaAuto };')(false, norma);
             ok(A0.atribuiQaAuto({ melhorias: [{ id: 'k', status_planejamento: 'analise_qa' }] }, contas, []).length === 0,

@@ -102,8 +102,11 @@
     return !!(r && r.ok && r.em.slice(0, 10) < VALIDACAO_AREA_DESDE);
   }
   /** Quem pode marcar Validado: QA ou área de produto, e nunca o dev do card. */
+  /* SEGREGACAO DESLIGADA POR ORA (23/12/2026): a unica QA valida tambem as
+     tasks dela (BI). A mesma chave do Worker (`SEGREGACAO_QA`). */
+  var SEGREGACAO_QA = false;
   function podeValidarArea(eu, ehDevDoCard) {
-    return !!(eu && (eu.qa || eu.area_produto)) && !ehDevDoCard;
+    return !!(eu && (eu.qa || eu.area_produto)) && (!SEGREGACAO_QA || !ehDevDoCard);
   }
 
   /* ── O CONTADOR ─────────────────────────────────────────────────────────
@@ -223,7 +226,7 @@
     homologada: homologada, diasNaArea: diasNaArea,
     VALIDACAO_AREA_DESDE: VALIDACAO_AREA_DESDE, validacaoArea: validacaoArea, areaValidada: areaValidada,
     regraValidacaoArea: regraValidacaoArea, semValidacaoDaArea: semValidacaoDaArea,
-    saiDaAreaValidada: saiDaAreaValidada, podeValidarArea: podeValidarArea,
+    saiDaAreaValidada: saiDaAreaValidada, podeValidarArea: podeValidarArea, SEGREGACAO_QA: SEGREGACAO_QA,
     cobraHomologacao: cobraHomologacao, barra: barra, podeIr: podeIr,
   };
 
