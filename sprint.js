@@ -449,10 +449,27 @@
    *  com um repasse só, e "pulou 1" esconderia a S2 que passou sem ela.
    *  Se a origem não for achada andando para trás (rótulo torto, ou demanda
    *  trazida para uma sprint ANTERIOR), fica a contagem de repasses. */
+  /* A CONTA PARA NO ULTIMO PULO DE VERDADE (23/12/2026, AX-2462): "quando eu
+     troco a sprint ele ainda contabiliza o saldo". O pulo do fechamento levou a
+     demanda da S3 para a S4; trocar depois para a S5 na mao e programar, mas a
+     conta no calendario ia da origem ate a sprint ATUAL e virava "veio da S4 ·
+     pulou 2". Agora vai da origem ate a sprint em que o ultimo pulo que conta
+     a deixou, e o "de onde" e a sprint de antes desse pulo. */
+  function ultimoPulo(m) {
+    var e = entradas(m);
+    for (var i = e.length - 1; i >= 1; i--) {
+      if (!contaComoPulo(e[i])) continue;
+      var para = txt(e[i].sprint), de = '';
+      for (var j = i - 1; j >= 0; j--) { var sj = txt(e[j].sprint); if (sj && sj !== para) { de = sj; break; } }
+      return { para: para, de: de };
+    }
+    return null;
+  }
   function sprintsPuladas(m, feriados) {
     var n = pulos(m);
     if (!n) return 0;
-    var atual = doPO(m), orig = sprintDeOrigem(m);
+    var up = ultimoPulo(m);
+    var atual = (up && up.para) || doPO(m), orig = sprintDeOrigem(m);
     if (!rotuloValido(atual) || !rotuloValido(orig) || orig === atual) return n;
     var fer = feriados || feriadosDaTela();
     var r = atual, k = 0;
@@ -462,6 +479,8 @@
 
   /** DE ONDE ELA VEIO NO ÚLTIMO PULO: a sprint de antes da atual na trilha. */
   function sprintDeOnde(m) {
+    var up = ultimoPulo(m);
+    if (up && up.de) return up.de;
     var atual = doPO(m), e = entradas(m);
     for (var i = e.length - 1; i >= 0; i--) {
       var s = txt(e[i].sprint);

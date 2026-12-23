@@ -4580,6 +4580,92 @@ async function travaGit(env, recebido, servidor, buscar) {
 }
 
 /** A resposta da trava: null se pode gravar. */
+/* O QA NAO E BARRADO PELO GIT (23/12/2026): "Nao podemos barrar QA - ajuste
+   esse problema para nao acontecer" (AX-1234: a Marina deu Validado e a trava
+   pediu a homolog, com a justificativa do dev esperando por ela). Quem decide a
+   justificativa e o QA: no passo dele, a justificativa pendente fica APROVADA em
+   nome dele; sem justificativa, o card anda e leva a pendencia (`git_pendencia`,
+   origem `qa`) para o PM/PO ver no card. So o git vira aviso: o aceite do
+   solicitante continua pedido. Devolve o `res` sem esses presos e o que liberou. */
+function liberaGitDoQa(res, atual, quem, hoje) {
+  const liberadas = [];
+  if (!res || res.desligada || res.erro || !Array.isArray(res.presos) || !res.presos.length) return { res, liberadas };
+  const porCodigo = new Map();
+  for (const m of (atual && atual.melhorias) || []) if (m && m.codigo) porCodigo.set(String(m.codigo).toUpperCase(), m);
+  const presos = res.presos.filter(p => {
+    if (p.falta !== 'homolog' && p.falta !== 'main') return true;
+    const m = porCodigo.get(String(p.codigo || '').toUpperCase());
+    if (!m) return true;
+    const j = m.git_justificativa && typeof m.git_justificativa === 'object' ? m.git_justificativa : null;
+    if (j && j.status === 'pendente') {
+      j.status = 'aprovada'; j.decidido_por = String(quem || 'QA').slice(0, 120) + ' (QA)'; j.decidido_em = hoje;
+      j.motivo = j.motivo || 'Aprovada pelo QA ao seguir com o card.';
+      delete m.git_pendencia;
+      liberadas.push({ codigo: p.codigo, como: 'justificativa' });
+    } else {
+      m.git_pendencia = { em: hoje, origem: 'qa', falta: p.falta, por: String(quem || 'QA').slice(0, 120),
+        detalhe: 'O QA seguiu para ' + (TRAVA_GIT_NOME[p.etapa] || p.etapa) + ' sem o código na ' + p.falta +
+                 '. Leve o PR para a ' + p.falta + ' ou registre a justificativa no card.' };
+      liberadas.push({ codigo: p.codigo, como: 'pendencia' });
+    }
+    return false;
+  });
+  return { res: Object.assign({}, res, { presos }), liberadas };
+}
+
+/* A PUBLICACAO QUE PERDE A CORRIDA E REMESCLADA (23/12/2026, AX-2467): a
+   publicacao inteira leva ~28 s e, nesse tempo, entra quase sempre outra
+   gravacao (entrega de dev, mensageria, sincronizacao do git) — o GitHub recusa
+   e a tela desfazia o Negar. A publicacao muda so o que a pessoa mexeu (medido:
+   1 demanda de 2.652), entao da para reaplicar sobre a base nova: o que ESTA
+   publicacao mudou (diferente da base lida) entra por cima da base fresca, desde
+   que ninguem tenha mexido na MESMA demanda (ou chave de topo) no meio. Se
+   mexeu, `null`: segue o conflito de sempre, sem apagar a mudanca de ninguem. */
+function remesclaPublicacao(nosso, antes, fresca) {
+  if (!nosso || !antes || !fresca || !Array.isArray(nosso.melhorias) || !Array.isArray(fresca.melhorias)) return null;
+  const txt = (x) => JSON.stringify(x === undefined ? null : x);
+  const antesM = new Map(), frescaM = new Map(), nossoM = new Map();
+  for (const m of antes.melhorias || []) if (m && m.id) antesM.set(m.id, txt(m));
+  for (const m of fresca.melhorias) if (m && m.id) frescaM.set(m.id, m);
+  for (const m of nosso.melhorias) if (m && m.id) nossoM.set(m.id, m);
+  const out = Object.assign({}, fresca);
+  for (const k of Object.keys(nosso)) {
+    if (k === 'melhorias' || k === 'atualizado_em') continue;
+    if (txt(nosso[k]) === txt(antes[k])) continue;          // nao mudamos
+    if (txt(fresca[k]) !== txt(antes[k])) return null;      // os dois mudaram
+    out[k] = nosso[k];
+  }
+  const lista = fresca.melhorias.slice();
+  const idx = new Map(); lista.forEach((m, i) => { if (m && m.id) idx.set(m.id, i); });
+  for (const [id, m] of nossoM) {
+    const a = antesM.get(id);
+    if (a !== undefined && a === txt(m)) continue;          // nao mudamos
+    const f = frescaM.get(id);
+    if (a === undefined) {                                  // nova nesta publicacao
+      if (f) return null;
+      lista.push(m); continue;
+    }
+    if (!f || txt(f) !== a) return null;                    // outra gravacao mexeu nela (ou apagou)
+    lista[idx.get(id)] = m;
+  }
+  const removidas = new Set();
+  for (const id of antesM.keys()) {
+    if (nossoM.has(id)) continue;                           // apagada nesta publicacao
+    const f = frescaM.get(id);
+    if (f && txt(f) !== antesM.get(id)) return null;
+    removidas.add(id);
+  }
+  out.melhorias = removidas.size ? lista.filter(m => !(m && removidas.has(m.id))) : lista;
+  return out;
+}
+const PUBLISH_REMESCLA_MAX = 3;
+/** A base de agora, para a remesclagem (o `gh` ja esqueceu o sha da corrida perdida). */
+async function leBaseFresca(gh) {
+  const r = await gh('contents/' + FILE_PATH + '?raw=' + Date.now(), { headers: { Accept: 'application/vnd.github.raw' } });
+  if (!r.ok) return null;
+  try { return JSON.parse(await r.text()); } catch (_) { return null; }
+}
+
 function recusaTravaGit(res, headers) {
   if (!res || res.desligada) return null;
   if (res.erro) {
@@ -9952,7 +10038,9 @@ async function rotear(request, env, _histFila) {
         if (homV.length) {
           return json({ error: 'homologacao', campo: homV[0].campo, detail: homV.map(x => x.codigo + ': ' + x.motivo).join(' | ') }, 400, headers);
         }
-        const gitV = recusaTravaGit(await travaGit(env, atualV, baseV), headers);
+        // O QA (ou o produto) nao e barrado pelo git: aprova a justificativa pendente ou leva a pendencia.
+        const libV = liberaGitDoQa(await travaGit(env, atualV, baseV), atualV, quemV, hojeBR());
+        const gitV = recusaTravaGit(libV.res, headers);
         if (gitV) return gitV;
         normalizaEstados(atualV);
         registraHistorico(atualV, baseV, quemV, 'api');
@@ -9974,7 +10062,8 @@ async function rotear(request, env, _histFila) {
           if (conflitoDeSha(putV.status, t) && tentV < GRAVA_TENTATIVAS - 1) continue;   // outra tela gravou: rele e reaplica
           return json({ error: 'Falha ao salvar', detail: t.slice(0, 200) }, 502, headers);
         }
-        return json({ ok: true, codigo: alvoV.codigo || '', etapa: alvoV.status_planejamento, area_validada: alvoV.area_validada }, 200, headers);
+        return json({ ok: true, codigo: alvoV.codigo || '', etapa: alvoV.status_planejamento, area_validada: alvoV.area_validada,
+                     git_liberado: libV.liberadas }, 200, headers);
       }
     }
 
@@ -10227,7 +10316,9 @@ async function rotear(request, env, _histFila) {
         if (spikeQ.length) {
           return json({ error: 'spike_sem_assinatura', detail: 'Spike só conclui com as aprovações: ' + spikeQ.map(x => x.rotulo).join(', ') }, 409, headers);
         }
-        const gitQ = recusaTravaGit(await travaGit(env, atualQ, baseQ), headers);
+        // O QA nao e barrado pelo git (`liberaGitDoQa`).
+        const libQ = liberaGitDoQa(await travaGit(env, atualQ, baseQ), atualQ, quemQ, hojeBR());
+        const gitQ = recusaTravaGit(libQ.res, headers);
         if (gitQ) return gitQ;
         normalizaEstados(atualQ);
         registraHistorico(atualQ, baseQ, quemQ, 'api');
@@ -12621,9 +12712,21 @@ async function rotear(request, env, _histFila) {
          CPU que falta nesta conta. O tempo gasto aqui vai para o log: com o
          numero na mao da para saber se ainda falta cortar, e onde. */
       const t0 = Date.now();
-      const corpoFinal = textoDaBase(data);
-      const gravou = await gravaTexto(gh, FILE_PATH, corpoFinal,
+      let corpoFinal = textoDaBase(data);
+      let gravou = await gravaTexto(gh, FILE_PATH, corpoFinal,
         'chore: admin publica ' + new Date().toISOString());
+      // Perdeu a corrida: reaplica o que esta publicacao mudou sobre a base nova (`remesclaPublicacao`).
+      for (let tR = 0; !gravou.ok && gravou.conflito && tR < PUBLISH_REMESCLA_MAX; tR++) {
+        const frescaR = await leBaseFresca(gh);
+        if (!frescaR) break;
+        const novaR = remesclaPublicacao(data, antesPub, frescaR);
+        if (!novaR) { console.log(JSON.stringify({ acao: 'publish-remescla', ok: false, motivo: 'mesma demanda mudou' })); break; }
+        novaR.atualizado_em = new Date().toISOString();
+        corpoFinal = textoDaBase(novaR);
+        gravou = await gravaTexto(gh, FILE_PATH, corpoFinal, 'chore: admin publica ' + novaR.atualizado_em + ' (remesclada)');
+        console.log(JSON.stringify({ acao: 'publish-remescla', ok: !!gravou.ok, tentativa: tR + 1 }));
+        if (gravou.ok) { for (const k of Object.keys(data)) delete data[k]; Object.assign(data, novaR); }
+      }
       console.log('publish: ' + (corpoFinal.length / 1048576).toFixed(2) + ' MB, ' +
                   (data.melhorias || []).length + ' demandas, gravacao em ' +
                   (Date.now() - t0) + 'ms');
