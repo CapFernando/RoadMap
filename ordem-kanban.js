@@ -136,12 +136,92 @@
     return /^\d{4}-\d{2}-\d{2}$/.test(c) ? c : SEM_DATA;
   }
 
+  /* ═══ A ORDEM NOVA (23/12/2026) ══════════════════════════════════════════
+   *
+   * "Ordene as tasks do maior dia na etapa para o menor, assim como sprints
+   *  roladas, urgencias e impactos."
+   *
+   * A escada passa a ser: PAUSADA primeiro (09/12, continua), depois MAIS DIAS
+   * NA ETAPA, depois MAIS SPRINTS ROLADAS (`SPRINTPO.pulos`), depois URGENCIA
+   * (alta, media, baixa) e IMPACTO (alto, medio, baixo). Prioridade e a data
+   * prometida viram desempate, antes da criacao e do id.
+   *
+   * O DIA EM QUE ENTROU NA ETAPA: `etapa_desde`, que o Worker carimba a cada
+   * troca de etapa a partir de hoje. O card de antes dele nao tem o carimbo, e a
+   * data sai do que a etapa ja registra (inicio, entrega para a area, fila do QA,
+   * sprint, criacao). Sem nenhuma data, conta como zero dia: vai para o fim. */
+  var URG = { alta: 0, media: 1, baixa: 2 };
+  var IMP = { alto: 0, medio: 1, baixo: 2 };
+  function nivel(mapa, v) {
+    var t = texto(v).normalize ? texto(v).normalize('NFD').replace(/[\u0300-\u036f]/g, '') : texto(v);
+    return Object.prototype.hasOwnProperty.call(mapa, t) ? mapa[t] : 3;
+  }
+  function dia(v) {
+    var d = String(v == null ? '' : v).slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : '';
+  }
+  function ultimaFilaQa(m) {
+    var l = Array.isArray(m.qa_testes) ? m.qa_testes : [];
+    for (var i = l.length - 1; i >= 0; i--) if (l[i] && l[i].etapa === m.status_planejamento) return dia(l[i].fila_em);
+    return '';
+  }
+  /** O DIA EM QUE A DEMANDA ENTROU NA ETAPA ATUAL (ISO), ou '' sem registro. */
+  function etapaDesde(m) {
+    m = m || {};
+    var d = dia(m.etapa_desde);
+    if (d) return d;
+    var e = String(m.status_planejamento || '');
+    var area = m.area_validada && m.area_validada.em;
+    var porEtapa = {
+      em_andamento: [m.inicio],
+      analise_qa: [ultimaFilaQa(m), m.entregue_em],
+      teste_release: [ultimaFilaQa(m)],
+      validacao_area: [m.validacao_area_em, m.entregue_em],
+      validacao: [area, m.entregue_em, m.primeira_validacao_em],
+      planejado: [m.sprint_po_em],
+      concluido: [m.concluido_em]
+    }[e] || [];
+    for (var i = 0; i < porEtapa.length; i++) { d = dia(porEtapa[i]); if (d) return d; }
+    return dia(m.data_solicitacao) || dia(m.criado_em);
+  }
+  function hojeIso() {
+    var d = new Date(Date.now() - 3 * 3600e3);   // fuso do Brasil
+    return d.toISOString().slice(0, 10);
+  }
+  /** QUANTOS DIAS NA ETAPA ATUAL (inteiro, 0 sem registro). */
+  function diasNaEtapa(m, hoje) {
+    var d = etapaDesde(m);
+    if (!d) return 0;
+    var h = dia(hoje) || hojeIso();
+    var n = function (t) { var q = t.split('-'); return Date.UTC(+q[0], +q[1] - 1, +q[2]); };
+    return Math.max(0, Math.round((n(h) - n(d)) / 86400000));
+  }
+  /** QUANTAS SPRINTS ROLADAS: a conta do sprint.js quando carregado. */
+  function roladas(m) {
+    var S = raiz && raiz.SPRINTPO;
+    if (S && typeof S.pulos === 'function') return S.pulos(m) || 0;
+    var h = Array.isArray((m || {}).sprint_po_historico) ? m.sprint_po_historico : [];
+    return Math.max(0, h.length - 1);
+  }
+
   /** COMPARA DUAS DEMANDAS. Serve direto em `.sort()`.
    *
    *  `prometida` e opcional: passe `ENTREGAUSU.data` onde o modulo existir. */
   function compara(a, b, prometida) {
     var za = pausada(a), zb = pausada(b);
     if (za !== zb) return za ? -1 : 1;
+
+    var na = diasNaEtapa(a), nb = diasNaEtapa(b);
+    if (na !== nb) return nb - na;
+
+    var ra = roladas(a), rb = roladas(b);
+    if (ra !== rb) return rb - ra;
+
+    var ua = nivel(URG, (a || {}).urgencia), ub = nivel(URG, (b || {}).urgencia);
+    if (ua !== ub) return ua - ub;
+
+    var ia0 = nivel(IMP, (a || {}).impacto), ib0 = nivel(IMP, (b || {}).impacto);
+    if (ia0 !== ib0) return ia0 - ib0;
 
     var pa = peso(a), pb = peso(b);
     if (pa !== pb) return pa - pb;
@@ -172,7 +252,8 @@
 
   var api = { PESO: PESO, SEM_PRIORIDADE: SEM_PRIORIDADE, SEM_DATA: SEM_DATA,
               peso: peso, dataDe: dataDe, pausada: pausada, criacao: criacao,
-              compara: compara, ordena: ordena, rotulo: rotulo };
+              compara: compara, ordena: ordena, rotulo: rotulo,
+              etapaDesde: etapaDesde, diasNaEtapa: diasNaEtapa, roladas: roladas };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else raiz.ORDEMKB = api;
