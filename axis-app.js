@@ -487,6 +487,50 @@
     filaPinta();
     setTimeout(filaProcessa, 0);
   }
+  /* ═══ "GRAVANDO…" ENQUANTO O SERVIDOR RESPONDE (24/12/2026, AX-2740) ═══════
+     As acoes que o servidor valida antes de aceitar (justificativa do git, a
+     decisao sobre ela) nao entram na fila: a tela espera a resposta. Essa
+     espera era muda — a caixa fechava e nada acontecia por segundos. `ocupado`
+     poe um selo com giro no canto e devolve a funcao que o tira; varias ao
+     mesmo tempo mostram a mais recente. So aviso: nao trava a tela. */
+  var _ocupados = [];
+  function ocupado(msg) {
+    var it = { msg: String(msg || 'Gravando…') };
+    _ocupados.push(it);
+    ocupadoPinta();
+    var feito = false;
+    return function () {
+      if (feito) return;
+      feito = true;
+      var i = _ocupados.indexOf(it);
+      if (i >= 0) _ocupados.splice(i, 1);
+      ocupadoPinta();
+    };
+  }
+  function ocupadoPinta() {
+    if (typeof document === 'undefined') return;
+    var el = document.getElementById('axocupado');
+    if (!_ocupados.length) { if (el) el.remove(); return; }
+    if (!document.getElementById('css-axocupado')) {
+      var st = document.createElement('style');
+      st.id = 'css-axocupado';
+      st.textContent = '@keyframes axgira{to{transform:rotate(360deg)}}' +
+        '#axocupado .gira{display:inline-block;width:12px;height:12px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:axgira .8s linear infinite;flex-shrink:0}' +
+        '@media (prefers-reduced-motion: reduce){#axocupado .gira{animation:none;border-right-color:currentColor;opacity:.6}}';
+      document.head.appendChild(st);
+    }
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'axocupado';
+      el.setAttribute('role', 'status');
+      el.setAttribute('aria-live', 'polite');
+      el.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:61;display:flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;' +
+        'font-size:12.5px;background:var(--sf2,#1e2633);color:var(--tx2,#c9d1dc);border:1px solid var(--bd,rgba(255,255,255,.12));' +
+        'box-shadow:0 2px 8px rgba(0,0,0,.2)';
+      document.body.appendChild(el);
+    }
+    el.innerHTML = '<span class="gira" aria-hidden="true"></span><span>' + esc(_ocupados[_ocupados.length - 1].msg) + '</span>';
+  }
   function filaPinta() {
     if (typeof document === 'undefined') return;
     var n = APP.token ? filaLer().length : 0;
@@ -612,6 +656,18 @@
   var _naFila = 0;   // gravacoes em curso: a releitura de 30 s espera por elas
   function gravar(patch, opts) {
     var o = opts || {};
+    /* A ALTERACAO DE DEMANDA NAO ESPERA A GRAVACAO EM CURSO (24/12/2026, AX-2740:
+       "gravar justificativas, alterar sprints, alterar dev ... esta demorado").
+       Ela ja ia para a fila (`gravarAgora` -> `enfileira`), mas so DEPOIS da vez
+       dela na corrente abaixo — e a corrente inclui o envio da propria fila, que
+       baixa e manda a base inteira. Um clique durante um envio ficava parado
+       segundos sem nada mudar na tela. Agora entra na fila na hora: a fila
+       guarda a ordem (envia uma por vez, na ordem de entrada, e o envio passa
+       pela corrente), entao o servidor recebe tudo na mesma sequencia de antes.
+       Troca do topo (`o.raiz`) e o reenvio da fila (`daFila`) seguem a corrente. */
+    if (!o.raiz && !o.daFila && ['admin', 'analista', 'dev'].indexOf(APP.papel) >= 0 && raiz.GRAVACAO) {
+      return Promise.resolve(enfileira(patch, o));
+    }
     // Uma gravacao por vez: duas acoes rapidas leriam a mesma base e a segunda
     // desfaria a primeira no servidor. A fila e a mesma ideia do saveViaProxy.
     _naFila++;
@@ -1607,19 +1663,44 @@
   var _relendo = false;
   var _novoNoServidor = false;
   var _arrastando = false;
+  /* A VERSAO DA BASE SEM A BASE (24/12/2026, AX-2740): a rota `versao` devolve
+     so o `sha` do arquivo. Calada e sem repeticao: qualquer falha (rede, Worker
+     antigo sem a rota, 401) devolve '' e a releitura segue o caminho de sempre,
+     baixando a base. Nunca deixa de ver uma alteracao — no pior caso, baixa. */
+  async function versaoDaBase() {
+    try {
+      var corpo = Object.assign({ action: 'versao' }, APP.token ? { token: APP.token } : APP.visao && chaveVisao() ? { chave: chaveVisao() } : {});
+      var r = await postar(corpo, null, null, { max: 0, calado: true });
+      if (!r.ok) return '';
+      var j = await r.json().catch(function () { return {}; });
+      return j && typeof j.sha === 'string' ? j.sha : '';
+    } catch (_) { return ''; }
+  }
   async function conferirServidor() {
     if (_relendo || _naFila || !(APP.token || APP.visao) || !APP.D || _sessaoCaiu || _noVinculo) return;
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     _relendo = true;
     try {
-      var j = await api('dados');
-      var d = decisaoDaReleitura((APP.D || {}).atualizado_em, j.atualizado_em, telaOcupada());
-      if (d === 'rele' && !_naFila && (APP.token || APP.visao)) {
-        APP.D = comFila(await hidrata(j));
-        APP.carregadoEm = Date.now();
-        _novoNoServidor = false;
-        desenhar(true);
-      } else avisaNovo(d === 'aviso');
+      /* MESMA VERSAO JA CONFERIDA: nada a baixar. `APP.shaVisto` so recebe o
+         `sha` perguntado ANTES da leitura e so quando a tela ficou com essa
+         leitura (igual ou relida) — a leitura e no minimo tao nova quanto ele.
+         Com a faixa de "mais novo no servidor" no ar, ele nao e gravado: a
+         proxima volta baixa de novo e rele assim que a tela liberar. */
+      var sha = typeof versaoDaBase === 'function' ? await versaoDaBase() : '';
+      if (!sha || sha !== APP.shaVisto) {
+        var j = await api('dados');
+        var d = decisaoDaReleitura((APP.D || {}).atualizado_em, j.atualizado_em, telaOcupada());
+        if (d === 'rele' && !_naFila && (APP.token || APP.visao)) {
+          APP.D = comFila(await hidrata(j));
+          APP.carregadoEm = Date.now();
+          _novoNoServidor = false;
+          if (sha) APP.shaVisto = sha;
+          desenhar(true);
+        } else {
+          avisaNovo(d === 'aviso');
+          if (sha && d === 'nada') APP.shaVisto = sha;
+        }
+      }
     } catch (_) { /* rede: tenta de novo na proxima volta; 401 ja derrubou a sessao */ }
     _relendo = false;
   }
@@ -1818,7 +1899,7 @@
     pontosDe: pontosDe, devsDe: devsDe, tema: tema, caminho: caminho, projeto: projeto, sprintAtual: sprintAtual,
     porCodigo: porCodigo, meusNomes: meusNomes, minha: minha, pode: pode, donoDaSprint: donoDaSprint, hidrata: hidrata,
     ico: ico, chip: chip, chipPausa: chipPausa, chipEtapa: chipEtapa, chipTipo: chipTipo, chipsReq: chipsReq, chipCasoUso: chipCasoUso, CASO_USO_COR: CASO_USO_COR, av: av, cod: cod, hrefItem: hrefItem,
-    prazoTxt: prazoTxt, vazio: vazio, linkAdmin: linkAdmin, gravar: gravar, kpi: kpi, toast: toast, ir: ir, api: api, postar: postar, fila: { ler: filaLer, codifica: filaCodifica, decodifica: filaDecodifica, comFila: comFila, processa: filaProcessa }, recarregar: function () { return carregar().then(desenhar); },
+    prazoTxt: prazoTxt, vazio: vazio, linkAdmin: linkAdmin, gravar: gravar, ocupado: ocupado, kpi: kpi, toast: toast, ir: ir, api: api, postar: postar, fila: { ler: filaLer, codifica: filaCodifica, decodifica: filaDecodifica, comFila: comFila, processa: filaProcessa }, recarregar: function () { return carregar().then(desenhar); },
     filtros: filtros, filtrosN: filtrosN, gaveta: gaveta, celula: celula, pintaFaixas: pintaFaixas, vincular: pedirVinculo
   };
 

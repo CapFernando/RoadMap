@@ -1464,13 +1464,68 @@ function ghFixo(cru) {
     }
     const accept = String(((opts.headers || {}).Accept) || '');
     if (/vnd\.github\.raw/.test(accept)) {
-      return cru('git/blobs/' + meta.sha, Object.assign({}, opts, { headers: Object.assign({}, opts.headers || {}, { Accept: 'application/vnd.github.raw' }) }));
+      /* O BLOB GUARDADO (`BLOB_MEMO`, AX-2740): so quem pede `memo: true` — a
+         rota `dados` — le e guarda. O `typeof` deixa esta funcao rodar sozinha
+         nas invariantes, onde a memoria nao existe. */
+      const memo = opts.memo === true && typeof BLOB_MEMO !== 'undefined' ? BLOB_MEMO : null;
+      if (memo && memo.has(meta.sha)) return blobResp(memo.get(meta.sha));
+      const optsCru = Object.assign({}, opts, { headers: Object.assign({}, opts.headers || {}, { Accept: 'application/vnd.github.raw' }) });
+      delete optsCru.memo;
+      const r = await cru('git/blobs/' + meta.sha, optsCru);
+      if (!memo || !r.ok) return r;
+      const buf = await r.arrayBuffer();
+      memo.clear();                // um blob so: o da versao atual
+      memo.set(meta.sha, buf);
+      return blobResp(buf);
     }
     return metaResp(meta);
   };
   gh.base = base;
   return gh;
 }
+
+/* ═══ O BLOB DA BASE FICA NA MEMORIA DO ISOLATE (24/12/2026, AX-2740) ═════
+ *
+ * Toda abertura de tela e toda releitura baixavam a base inteira do GitHub
+ * (9,6 MB em 24/12/2026) — mesmo quando ela nao tinha mudado desde a leitura
+ * anterior, no mesmo isolate, segundos antes.
+ *
+ * POR QUE E SEGURO: a chave e o `sha` do blob, que e o hash do proprio
+ * conteudo. O mesmo `sha` nunca aponta para outro conteudo, entao nao existe
+ * "cache velho": o `ghFixo` continua lendo o `sha` atual a cada requisicao, e
+ * so o download do conteudo e poupado quando esse `sha` ja esta guardado.
+ *
+ * POR QUE NAO A CACHE API: `caches.default` nao guarda nada em `*.workers.dev`,
+ * que e onde este Worker responde. KV tem teto de 1.000 gravacoes por dia no
+ * plano Free. A memoria do isolate e gratuita e nao precisa de configuracao.
+ *
+ * A MEMORIA DO ISOLATE E DE 128 MB, e as rotas de gravacao ja usam boa parte
+ * dela (corpo do publish + a base lida, as duas parseadas). Por isso:
+ *   - um blob so (o da versao atual);
+ *   - so a rota `dados` guarda e usa (`memo: true` no pedido);
+ *   - qualquer outra rota, pedido grande ou cron SOLTA a memoria antes de
+ *     trabalhar (`blobMemoSolta`), e a gravacao nunca divide o isolate com ele. */
+const BLOB_MEMO = new Map();      // sha -> ArrayBuffer
+function blobMemoSolta() { BLOB_MEMO.clear(); }
+/* Copia a cada resposta: o mesmo ArrayBuffer nao e entregue a dois corpos. */
+function blobResp(buf) {
+  return new Response(buf.slice(0), { status: 200, headers: { 'Content-Type': 'application/vnd.github.raw; charset=utf-8' } });
+}
+
+/* ═══ A VERSAO DA BASE, SEM A BASE (24/12/2026, AX-2740) ══════════════════
+ *
+ * A releitura de 30 s de cada aba (`conferirServidor` no app, `adminCheckUpdates`
+ * no admin) baixava a base inteira so para comparar `atualizado_em`. Agora ela
+ * pergunta antes a rota `versao`, que devolve so o `sha` do arquivo, e so baixa
+ * a base quando ele mudou.
+ *
+ * O `sha` fica guardado VERSAO_MEMO_MS no isolate: com o time inteiro com abas
+ * abertas, a pergunta vira uma chamada ao GitHub a cada 10 s, e nao uma por aba
+ * (a cota de 5.000/h e dividida com o `gh` da conta CapFernando). O atraso maximo
+ * para uma aba ver a alteracao de outra pessoa sobe 10 s; a gravacao de quem
+ * esta na tela nao passa por aqui (ela rele pela rota `dados`). */
+const VERSAO_MEMO = { sha: '', em: 0 };
+const VERSAO_MEMO_MS = 10000;
 
 function ghCliente(env) {
   const nome = env.DATA_REPO || REPO_NAME_PADRAO;
@@ -7480,6 +7535,9 @@ export default {
      ao gravar (`textoDaBase`); elas so vao para o D1 se a rota terminou bem —
      gravacao recusada ou com conflito nao deixa evento que nao aconteceu. */
   async fetch(request, env, ctx) {
+    /* Pedido grande e gravacao (o publish manda a base inteira): a memoria do
+       blob guardado sai ANTES de o corpo ser lido — ver `BLOB_MEMO`. */
+    if (typeof blobMemoSolta === 'function' && Number(request.headers.get('content-length') || 0) > 65536) blobMemoSolta();
     leDevDoRobo(env);
     const _histFila = [];
     _histFila.espelhoLigado = espelhoLigado(env) && !!(env && env.POKER_DB);
@@ -7540,6 +7598,7 @@ export default {
      - o diario faz a comparacao do espelho, desligada junto com ele: sem
        ESPELHO_D1=1 acorda e volta. */
   async scheduled(event, env, ctx) {
+    if (typeof blobMemoSolta === 'function') blobMemoSolta();   // o cron le e grava a base: sem o blob guardado junto (ver `BLOB_MEMO`)
     if (event && event.cron === ESTEIRA_CRON) {
       /* A TRILHA DO GIT (`sincronizaGit`), no mesmo cron: a primeira rodada do
          dia olha 14 dias para tras; as outras, ontem e hoje. */
@@ -7655,6 +7714,8 @@ async function rotear(request, env, _histFila) {
       ...opts,
       headers: { Authorization: 'token ' + env.GH_TOKEN, Accept: 'application/vnd.github.v3+json', 'User-Agent': 'audax-roadmap-worker', ...(opts.headers || {}) },
     }));
+    // So as leituras convivem com o blob guardado; o resto o solta antes de trabalhar (ver `BLOB_MEMO`).
+    if (body.action !== 'dados' && body.action !== 'versao') blobMemoSolta();
     // Papel de quem chama, resolvido UMA vez por requisicao. Vem do token de
     // sessao (conta por pessoa) ou, durante a transicao, da senha compartilhada.
     let _ident = null, _identFeita = false;
@@ -12393,7 +12454,8 @@ async function rotear(request, env, _histFila) {
        * Migracao em caminho de leitura e erro de desenho, e nao de ajuste: ela
        * nao pertence a uma rota que so le. Quem precisa da lista pede em
        * `spike-aprovadores`, que e barata e nao bloqueia o carregamento. */
-      const rawRes = await gh('contents/' + FILE_PATH + '?raw=' + Date.now(), { headers: { Accept: 'application/vnd.github.raw' } });
+      // `memo: true`: o blob da versao atual pode vir da memoria do isolate (ver `BLOB_MEMO`).
+      const rawRes = await gh('contents/' + FILE_PATH + '?raw=' + Date.now(), { headers: { Accept: 'application/vnd.github.raw' }, memo: true });
       if (!rawRes.ok) return json({ error: 'Falha ao ler dados' }, 502, headers);
       /* ═══ O CORPO PASSA DIRETO, SEM VIRAR STRING ═══════════════════════════
        *
@@ -12417,6 +12479,24 @@ async function rotear(request, env, _histFila) {
         status: 200,
         headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers },
       });
+    }
+
+    /* ═══ A VERSAO DA BASE (24/12/2026, AX-2740) ═════════════════════════════
+     * Mesma credencial de `dados`, sem o conteudo: so o `sha` do arquivo, para a
+     * releitura de 30 s nao baixar a base que nao mudou. Ver `VERSAO_MEMO`. Fora
+     * de LIMITES de proposito: nao devolve a base, e o freio grava no D1 a cada
+     * chamada — a releitura de cada aba passaria a custar duas idas ao banco. */
+    if (body.action === 'versao') {
+      if (!(await leituraLiberadaAsync(body))) return json({ error: 'credencial' }, 401, headers);
+      const agoraV = Date.now();
+      if (!VERSAO_MEMO.sha || agoraV - VERSAO_MEMO.em >= VERSAO_MEMO_MS) {
+        const rV = await gh('contents/' + FILE_PATH);
+        const metaV = rV.ok ? await rV.json().catch(() => null) : null;
+        if (!metaV || !metaV.sha) return json({ error: 'Falha ao ler a versao' }, 502, headers);
+        VERSAO_MEMO.sha = String(metaV.sha);
+        VERSAO_MEMO.em = agoraV;
+      }
+      return json({ ok: true, sha: VERSAO_MEMO.sha }, 200, { 'Cache-Control': 'no-store', ...headers });
     }
 
     /* ═══ A TRILHA DAS DEMANDAS, DO D1 ═══════════════════════════════════════

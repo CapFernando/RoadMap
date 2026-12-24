@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="cb9d444e19">
+<html lang="pt-BR" data-build="22655ffe7d">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -3478,8 +3478,24 @@ async function adminCheckUpdates() {
       });
       if (res.ok) { const json = await res.json(); novo = json.sha !== fileSha; }
     } else {
-      const d = await lerDados(true);
-      novo = _pollTs !== undefined && d.atualizado_em !== _pollTs;
+      /* A VERSAO ANTES DA BASE (24/12/2026, AX-2740): a rota `versao` devolve so
+         o `sha` do arquivo. Mesmo `sha` ja conferido com a tela em dia: nada a
+         baixar. Qualquer falha (rede, Worker sem a rota) deixa `sha` vazio e a
+         leitura segue como sempre — no pior caso baixa, nunca deixa de ver. O
+         `sha` so vale como conferido quando a base lida era a mesma da tela. */
+      let sha = '';
+      try {
+        const rv = await fetch(ADMIN_PROXY_URL, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(Object.assign({ action: 'versao' }, credenciaisLeitura()))
+        });
+        if (rv.ok) { const jv = await rv.json(); sha = jv && typeof jv.sha === 'string' ? jv.sha : ''; }
+      } catch (_) { sha = ''; }
+      if (!sha || sha !== _adminShaVisto) {
+        const d = await lerDados(true);
+        novo = _pollTs !== undefined && d.atualizado_em !== _pollTs;
+        if (sha && !novo) _adminShaVisto = sha;
+      }
     }
     if (novo && bloqueado) avisaDesatualizado(true);
     else if (novo)        await loadFromGitHub(true);
@@ -3487,6 +3503,7 @@ async function adminCheckUpdates() {
   } catch(_) {}
   _adminPollActive = false;
 }
+let _adminShaVisto = '';   // o `sha` da base ja conferido com a tela (ver adminCheckUpdates)
 setInterval(adminCheckUpdates, 30000);
 window.addEventListener('beforeunload', (e) => {
   if (_pendingEdits || _kbDirty || _dirtyMelhoriaIds.size > 0) { e.preventDefault(); e.returnValue = 'Há alterações não publicadas. Publique antes de sair para não perder.'; }
