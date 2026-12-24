@@ -434,6 +434,61 @@
   var APAGA = '__axis_apaga__';
   var FILA_INTERVALO = 20000;
   var FILA_CONFLITO_MAX = 6;
+  /* NADA SAI DA FILA SEM O SERVIDOR ACEITAR OU A PESSOA DESCARTAR (24/12/2026,
+     AX-2744). A fila so insistia na queda de rede, no 401 e no conflito: um
+     429, um 500, um 403 ou a leitura da base que falhava ("Falha ao ler dados",
+     que `ehQueda` nao reconhece) tiravam a alteracao da fila para sempre — e a
+     pessoa ja tinha visto "Salvo.". Agora:
+       - limite e servidor fora (408, 425, 429, 5xx) e leitura vazia = queda:
+         fica e reenvia com espera crescente;
+       - recusa de regra (400, 403, pre-voo, card apagado, conflito esgotado)
+         vai para "Alteracoes nao salvas", com o patch guardado, e a pessoa
+         escolhe reenviar ou descartar;
+       - item com mais de 24 h na fila nao e mais enviado sozinho (gravaria por
+         cima de dados novos): vai para a mesma lista e pede confirmacao. */
+  var FILA_VALIDADE_MS = 24 * 3600 * 1000;
+  var NAOSALVAS_PREF = 'axis_naosalvas_v1:';
+  function filaPassageira(status) {
+    var s = Number(status) || 0;
+    return s === 408 || s === 425 || s === 429 || s >= 500;
+  }
+  /** Para onde vai o item depois de um envio: 'ok' | 'sessao' | 'repete' | 'conflito' | 'nao_salva'. */
+  function filaDestino(r, it) {
+    if (r && r.ok) return 'ok';
+    if (r && r.status === 401) return 'sessao';
+    if (!r || r.queda || filaPassageira(r.status)) return 'repete';
+    if (r.status === 409 && r.codigo === 'conflito' && ((it && it.tent) || 0) < FILA_CONFLITO_MAX) return 'conflito';
+    return 'nao_salva';
+  }
+  function filaVencido(it, agora) {
+    var t = Date.parse((it || {}).em || '');
+    return !isNaN(t) && agora - t > FILA_VALIDADE_MS;
+  }
+  function naoSalvasChave() { return NAOSALVAS_PREF + (((APP.eu || {}).login) || '_'); }
+  function naoSalvasLer() {
+    try { var v = JSON.parse(localStorage.getItem(naoSalvasChave()) || '[]'); return Array.isArray(v) ? v : []; }
+    catch (_) { return []; }
+  }
+  function naoSalvasSalvar(l) {
+    try { if (l.length) localStorage.setItem(naoSalvasChave(), JSON.stringify(l)); else localStorage.removeItem(naoSalvasChave()); }
+    catch (_) {}
+  }
+  /** Guarda a alteracao recusada ANTES de ela sair da fila: nao ha instante em que ela nao esteja em lugar nenhum. */
+  function naoSalvasEntra(it, r) {
+    var l = naoSalvasLer();
+    if (l.some(function (x) { return x.uid === it.uid; })) return;
+    l.push({ uid: it.uid, patch: it.patch, raiz: it.raiz || null, ok: it.ok || '', em: it.em || '',
+             recusadaEm: new Date().toISOString(), erro: (r && r.erro) || 'Recusada pelo servidor.',
+             codigo: (r && r.codigo) || '', status: (r && r.status) || 0 });
+    naoSalvasSalvar(l);
+  }
+  /** Tira da fila o item `uid` (relendo a fila: outra aba pode ter mexido). Devolve a fila que ficou. */
+  function filaTira(uid) {
+    var l = filaLer();
+    var i = l.findIndex(function (x) { return x.uid === uid; });
+    if (i >= 0) { l.splice(i, 1); filaSalvar(l); }
+    return l;
+  }
   var _filaRodando = false;
   function filaChave() { return FILA_PREF + (((APP.eu || {}).login) || '_'); }
   function filaLer() {
@@ -533,6 +588,73 @@
   }
   function filaPinta() {
     if (typeof document === 'undefined') return;
+    filaPintaSelo();
+    naoSalvasPinta();
+  }
+  /* "NAO SALVAS" (AX-2744): o que o servidor recusou fica guardado aqui, com o
+     motivo, ate a pessoa reenviar ou descartar. O selo mora acima do "Salvando…". */
+  function naoSalvasPinta() {
+    var n = APP.token ? naoSalvasLer().length : 0;
+    var el = document.getElementById('axnaosalvas');
+    if (!n) { if (el) el.remove(); return; }
+    if (!el) {
+      el = document.createElement('button');
+      el.type = 'button';
+      el.id = 'axnaosalvas';
+      el.addEventListener('click', abrirNaoSalvas);
+      document.body.appendChild(el);
+    }
+    el.style.cssText = 'position:fixed;left:16px;bottom:' + (document.getElementById('axfila') ? 56 : 16) + 'px;z-index:60;padding:6px 12px;border-radius:999px;' +
+      'font:600 12.5px Inter,Segoe UI,Arial,sans-serif;cursor:pointer;background:var(--sf2,#1e2633);color:var(--dg-t,#ff8a8a);' +
+      'border:1px solid rgba(var(--dg-rgb,255,90,90),.5);box-shadow:0 2px 8px rgba(0,0,0,.2)';
+    el.textContent = '⚠ ' + n + (n === 1 ? ' alteração não salva' : ' alterações não salvas');
+    el.setAttribute('aria-label', el.textContent + '. Abrir para reenviar ou descartar');
+  }
+  function naoSalvasResumo(x) {
+    var p = filaDecodifica(x.patch || {});
+    var ms = ((APP.D || {}).melhorias || []);
+    var linhas = Object.keys(p).map(function (id) {
+      var m = ms.find(function (y) { return y && y.id === id; });
+      var nome = m ? ((m.codigo ? m.codigo + ' · ' : '') + (m.titulo || id)) : (p[id] && p[id].titulo) || id;
+      var campos = p[id] && typeof p[id] === 'object' ? Object.keys(p[id]).filter(function (k) { return k.charAt(0) !== '_'; }) : [];
+      return '<b>' + esc(nome) + '</b>' + (campos.length ? '<span style="color:var(--tx3)"> — ' + esc(campos.slice(0, 6).join(', ')) + (campos.length > 6 ? '…' : '') + '</span>' : '');
+    });
+    if (x.raiz) linhas.push('<b>Configuração geral</b><span style="color:var(--tx3)"> — ' + esc(Object.keys(x.raiz).join(', ')) + '</span>');
+    return linhas.join('<br>') || '<b>Alteração</b>';
+  }
+  function abrirNaoSalvas() {
+    var l = naoSalvasLer();
+    if (!l.length) { naoSalvasPinta(); return; }
+    var quando = function (iso) { var d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); };
+    var html = '<p style="margin:0 0 12px;color:var(--tx2)">O servidor não aceitou estas alterações. Elas estão guardadas neste navegador: envie de novo depois de conferir o card, ou descarte.</p>' +
+      l.map(function (x) {
+        return '<div style="border:1px solid var(--bd);border-radius:10px;padding:10px 12px;margin-bottom:10px">' +
+          '<div style="font-size:13.5px;line-height:1.5">' + naoSalvasResumo(x) + '</div>' +
+          '<div style="font-size:12.5px;color:var(--dg-t,#ff8a8a);margin-top:6px">' + esc(x.erro || '') + '</div>' +
+          '<div style="font-size:12px;color:var(--tx3);margin-top:2px">Feita em ' + esc(quando(x.em)) + ' · recusada em ' + esc(quando(x.recusadaEm)) + '</div>' +
+          '<div style="display:flex;gap:8px;margin-top:8px">' +
+          '<button type="button" class="btnp" data-ns-reenviar="' + esc(x.uid) + '">Enviar de novo</button>' +
+          '<button type="button" class="btn" data-ns-descartar="' + esc(x.uid) + '">Descartar</button></div></div>';
+      }).join('');
+    var g = gaveta({ titulo: 'Alterações não salvas (' + l.length + ')', html: html });
+    g.corpo.addEventListener('click', function (e) {
+      var re = e.target.closest('[data-ns-reenviar]'), de = e.target.closest('[data-ns-descartar]');
+      var uid = re ? re.getAttribute('data-ns-reenviar') : de ? de.getAttribute('data-ns-descartar') : '';
+      if (!uid) return;
+      var lista = naoSalvasLer();
+      var x = lista.find(function (y) { return y.uid === uid; });
+      if (!x) { g.fechar(); abrirNaoSalvas(); return; }
+      if (de && !confirm('Descartar esta alteração? Ela não será salva.')) return;
+      // Reenviar: entra na fila de novo ANTES de sair desta lista (validade e tentativas zeradas).
+      if (re) enfileira(filaDecodifica(x.patch), { raiz: x.raiz || undefined, ok: false });
+      naoSalvasSalvar(lista.filter(function (y) { return y.uid !== uid; }));
+      g.fechar();
+      naoSalvasPinta();
+      toast(re ? 'Enviando a alteração de novo…' : 'Alteração descartada.');
+      if (naoSalvasLer().length) abrirNaoSalvas();
+    });
+  }
+  function filaPintaSelo() {
     var n = APP.token ? filaLer().length : 0;
     var el = document.getElementById('axfila');
     if (!n) { if (el) el.remove(); return; }
@@ -555,10 +677,18 @@
     try {
       while (l.length) {
         var it = l[0];
+        if (filaVencido(it, Date.now())) {
+          naoSalvasEntra(it, { erro: 'Ficou mais de 24 h sem conseguir salvar. Confira o card antes de enviar de novo.', codigo: 'vencida' });
+          l = filaTira(it.uid);
+          toast('Uma alteração antiga não foi enviada sozinha: confira em “Não salvas”.', 'erro');
+          try { await carregar(); desenhar(true); } catch (_) {}
+          continue;
+        }
         var r = await gravar(filaDecodifica(it.patch), { raiz: it.raiz || undefined, daFila: true });
         l = filaLer();
         var i = l.findIndex(function (x) { return x.uid === it.uid; });
-        if (r && r.ok) {
+        var destino = filaDestino(r, i >= 0 ? l[i] : it);
+        if (destino === 'ok') {
           if (i >= 0) { l.splice(i, 1); filaSalvar(l); }
           try { if (raiz.AXIS_ACOES && raiz.AXIS_ACOES.avisaRevertidos) raiz.AXIS_ACOES.avisaRevertidos(r); } catch (_) {}
           if (l.length && temNovaSemCodigo()) { try { await carregar(); desenhar(true); } catch (_) {} }
@@ -569,11 +699,14 @@
           }
           continue;
         }
-        if (r && (r.queda || r.status === 401)) {
-          var tent = 1;
-          if (i >= 0) { tent = l[i].tent = (l[i].tent || 0) + 1; filaSalvar(l); }
+        // Outra aba ja tirou este item da fila (enviou ou descartou): nada a decidir aqui.
+        if (i < 0) continue;
+        if (destino === 'sessao' || destino === 'repete') {
+          var tent = l[i].tent = (l[i].tent || 0) + 1;
+          filaSalvar(l);
           // Reenvio rapido e crescente (2 s, 4 s ... ate 15 s); o intervalo de 20 s fica de reserva.
-          if (r.queda) setTimeout(filaProcessa, Math.min(2000 * tent, 15000));
+          // A sessao vencida espera a pessoa entrar de novo (`voltaDaSessao` chama a fila).
+          if (destino === 'repete') setTimeout(filaProcessa, Math.min(2000 * tent, 15000));
           break;
         }
         /* CONFLITO NAO E RECUSA DE REGRA (23/12/2026, "movimenta na esteira e
@@ -582,16 +715,19 @@
            na fila e reenvia com espera crescente e um pouco de sorteio (para
            duas telas nao baterem juntas de novo); so depois de FILA_CONFLITO_MAX
            tentativas desiste e avisa. */
-        if (r && r.status === 409 && r.codigo === 'conflito' && i >= 0 && (l[i].tent || 0) < FILA_CONFLITO_MAX) {
+        if (destino === 'conflito') {
           var tc = l[i].tent = (l[i].tent || 0) + 1; filaSalvar(l);
           setTimeout(filaProcessa, Math.min(3000 * tc, 20000) + Math.floor(Math.random() * 2000));
           break;
         }
-        // Recusa de regra: repetir nao resolve. Sai da fila, a tela volta ao servidor e a pessoa e avisada.
-        if (i >= 0) { l.splice(i, 1); filaSalvar(l); }
+        /* Recusa de regra: repetir nao resolve. Vai para "Nao salvas" ANTES de sair
+           da fila, a tela volta ao servidor e a pessoa e avisada de onde ela ficou. */
+        naoSalvasEntra(l[i], r);
+        l = filaTira(it.uid);
         /* As recusas de horas e de entrega ja dizem o que fazer e onde: vao inteiras. */
         var HORAS = { horas_obrigatorias: 1, horas_realizadas: 1, entrega_incompleta: 1 };
-        toast(r && HORAS[r.codigo] && r.erro ? r.erro : 'Uma alteração não pôde ser salva: ' + ((r && r.erro) || 'recusada pelo servidor') + '.', 'erro');
+        toast((r && HORAS[r.codigo] && r.erro ? r.erro : 'Uma alteração não pôde ser salva: ' + ((r && r.erro) || 'recusada pelo servidor') + '.') +
+              ' Ela ficou guardada em “Não salvas”.', 'erro');
         try { await carregar(); desenhar(true); } catch (_) {}
       }
     } finally {
@@ -705,10 +841,19 @@
           return { status: res.status, corpo: j };
         }
       });
-      if (r && !r.ok && [502, 503, 504].indexOf(Number(r.status)) >= 0) r.queda = true;
+      /* Servidor fora ou no limite (502, 503, 504 e tambem 429, 500...) e a
+         leitura que veio vazia (unica falha sem status, sem pre-voo e sem card
+         perdido) passam: viram queda, e a alteracao fica na fila (AX-2744). */
+      if (r && !r.ok && (filaPassageira(r.status) || (!r.status && !r.falta && !r.ids))) r.queda = true;
     } catch (e) {
+      /* A leitura da base (`api('dados')`) estoura com o status HTTP: 429, 500,
+         502 "Falha ao ler dados". Isso NAO e falta de conexao — e servidor
+         ocupado — mas tambem passa, entao conta como queda. */
       r = e.status === 401 ? { ok: false, status: 401, erro: MSG_SESSAO }
-        : { ok: false, queda: !R || R.ehQueda(e), erro: 'Sem conexão com o servidor: ' + (e.message || e) };
+        : { ok: false, status: e.status || 0, codigo: e.codigo || '',
+            queda: !R || R.ehQueda(e) || filaPassageira(e.status),
+            erro: e.status === 403 ? 'O servidor recusou a leitura da base (403): entre de novo; se continuar, fale com quem administra o AXIS.'
+              : e.status ? 'O servidor não conseguiu ler a base agora (' + e.status + ').' : 'Sem conexão com o servidor: ' + (e.message || e) };
     }
     if (!r.ok && r.queda && !calado) return enfileira(patch, o);
     if (calado) return r;
@@ -913,13 +1058,33 @@
       '<span class="kl">' + rot + '</span><span class="kv">' + valor + '</span>' +
       (nota ? '<span style="font-size:12.5px;color:var(--tx3)">' + nota + '</span>' : '') + '</' + (href ? 'a' : 'div') + '>';
   }
+  /* O ERRO NAO SOME SOZINHO (24/12/2026, AX-2744): o aviso de 3,6 s servia
+     igual para "Salvo." e para "nao foi salvo" — o erro sumia antes de ser
+     lido e o leitor de tela nao o anunciava. Agora o sucesso continua
+     passageiro (role=status), e o erro fica no topo, com role=alert, ate a
+     pessoa fechar; um erro novo toma o lugar do anterior (um so na tela). */
   function toast(msg, tipo) {
+    if (tipo === 'erro') { toastErro(msg); return; }
     var t = document.createElement('div');
     t.className = 'toast';
-    if (tipo === 'erro') t.style.borderColor = 'rgba(var(--dg-rgb),.5)';
-    t.innerHTML = ico(tipo === 'erro' ? 'alert' : 'check') + '<span>' + esc(msg) + '</span>';
+    t.setAttribute('role', 'status');
+    t.setAttribute('aria-live', 'polite');
+    t.innerHTML = ico('check') + '<span>' + esc(msg) + '</span>';
     document.body.appendChild(t);
     setTimeout(function () { t.remove(); }, 3600);
+  }
+  function toastErro(msg) {
+    var velho = document.getElementById('axerro');
+    if (velho) velho.remove();
+    var t = document.createElement('div');
+    t.className = 'toast';
+    t.id = 'axerro';
+    t.setAttribute('role', 'alert');
+    t.style.cssText = 'top:16px;bottom:auto;border-color:rgba(var(--dg-rgb),.5)';
+    t.innerHTML = ico('alert') + '<span style="flex:1">' + esc(msg) + '</span>' +
+      '<button type="button" class="btn" data-erro-fechar style="flex:none;min-height:32px;padding:4px 10px">Fechar</button>';
+    t.querySelector('[data-erro-fechar]').addEventListener('click', function () { t.remove(); });
+    document.body.appendChild(t);
   }
 
   // ── Gaveta (bottom sheet) e filtros recolhidos ────────────────────────
@@ -1883,6 +2048,14 @@
     setInterval(conferirServidor, RELEITURA_MS);
     setInterval(filaProcessa, FILA_INTERVALO);
     window.addEventListener('online', function () { filaProcessa(); });
+    /* FECHAR A ABA COM ALTERACAO AINDA NA FILA (AX-2744): o navegador pergunta
+       antes. A fila sobrevive no localStorage, mas so volta a ser enviada quando
+       a pessoa reabrir o AXIS — e ate la ninguem ve a alteracao. */
+    window.addEventListener('beforeunload', function (e) {
+      if (!APP.token || !filaLer().length) return;
+      e.preventDefault();
+      e.returnValue = '';
+    });
     document.addEventListener('pointerdown', function () { _arrastando = true; }, true);
     ['pointerup', 'pointercancel'].forEach(function (t) { document.addEventListener(t, function () { _arrastando = false; }, true); });
     document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') conferirServidor(); });
@@ -1899,7 +2072,10 @@
     pontosDe: pontosDe, devsDe: devsDe, tema: tema, caminho: caminho, projeto: projeto, sprintAtual: sprintAtual,
     porCodigo: porCodigo, meusNomes: meusNomes, minha: minha, pode: pode, donoDaSprint: donoDaSprint, hidrata: hidrata,
     ico: ico, chip: chip, chipPausa: chipPausa, chipEtapa: chipEtapa, chipTipo: chipTipo, chipsReq: chipsReq, chipCasoUso: chipCasoUso, CASO_USO_COR: CASO_USO_COR, av: av, cod: cod, hrefItem: hrefItem,
-    prazoTxt: prazoTxt, vazio: vazio, linkAdmin: linkAdmin, gravar: gravar, ocupado: ocupado, kpi: kpi, toast: toast, ir: ir, api: api, postar: postar, fila: { ler: filaLer, codifica: filaCodifica, decodifica: filaDecodifica, comFila: comFila, processa: filaProcessa }, recarregar: function () { return carregar().then(desenhar); },
+    prazoTxt: prazoTxt, vazio: vazio, linkAdmin: linkAdmin, gravar: gravar, ocupado: ocupado, kpi: kpi, toast: toast, ir: ir, api: api, postar: postar, fila: { ler: filaLer, codifica: filaCodifica, decodifica: filaDecodifica, comFila: comFila, processa: filaProcessa, destino: filaDestino, naoSalvas: naoSalvasLer, abrirNaoSalvas: abrirNaoSalvas },
+    /* `desenhar` so mantem a rolagem com `true` exato; `.then(desenhar)` passava
+       a base e a tela voltava ao topo depois de cada acao (AX-2744). */
+    recarregar: function () { return carregar().then(function () { desenhar(true); }); },
     filtros: filtros, filtrosN: filtrosN, gaveta: gaveta, celula: celula, pintaFaixas: pintaFaixas, vincular: pedirVinculo
   };
 

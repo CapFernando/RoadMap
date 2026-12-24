@@ -31422,13 +31422,139 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const fG = corpo(AXA, 'async function gravarAgora(patch, o) {') || '';
     ok(fG.includes('if (!calado && (filaLer().length || !o.raiz)) return enfileira(patch, o);'),
        'alteracao de demanda aparece na hora e grava pela fila; com fila, tudo entra ATRAS dela (a antiga nunca sobrescreve a nova)');
-    ok(fG.includes('if (!r.ok && r.queda && !calado) return enfileira(patch, o);') && fG.includes('[502, 503, 504]'),
-       'queda de rede ou servidor estourado (503) guarda a alteracao em vez de mostrar erro');
-    const fP2 = corpo(AXA, 'async function filaProcessa() {') || '';
-    ok(fP2.includes('r.queda || r.status === 401') && fP2.includes('pôde ser salva'),
-       'a fila insiste so na queda; recusa de regra sai da fila e e avisada');
+    ok(fG.includes('if (!r.ok && r.queda && !calado) return enfileira(patch, o);') && fG.includes('filaPassageira(r.status)'),
+       'queda de rede ou servidor estourado (429, 5xx) guarda a alteracao em vez de mostrar erro');
     ok(AXA.includes('setInterval(filaProcessa, FILA_INTERVALO)') && AXA.includes('APP.D = comFila('),
        'a fila roda sozinha e a releitura mantem na tela o que ainda esta na fila');
+  }
+
+  /* NADA SAI DA FILA SEM O SERVIDOR ACEITAR OU A PESSOA DESCARTAR (24/12/2026,
+     AX-2744). A fila descartava o item em 429, 500, 403 e na leitura da base
+     que falhava, depois de a pessoa ja ter visto "Salvo.". ESTE BLOCO EXECUTA
+     a fila e o `gravarAgora` recortados do axis-app.js. */
+  sec('Gravacao sem perda (AX-2744): fila que nao descarta, Nao salvas, erro fixo, rolagem');
+  {
+    const AXA = require('fs').readFileSync(__dirname + '/axis-app.js', 'utf8');
+    const ini = AXA.indexOf('  var FILA_PREF = ');
+    const fim = AXA.indexOf('  async function api(action, extra) {');
+    ok(ini > 0 && fim > ini, 'o trecho da fila foi recortado do axis-app.js');
+    const montaFila = (respostas, itens, naoSalvasAntes) => {
+      const mem = {};
+      const ls = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+      const APP = { token: 't', eu: { login: 'ana' }, papel: 'dev', D: { melhorias: [] } };
+      const enviados = [], avisos = [];
+      const gravarF = async (p) => { enviados.push(p); return respostas.shift(); };
+      const f = new Function('APP', 'raiz', 'localStorage', 'gravar', 'toast', 'carregar', 'desenhar', 'esc', 'setTimeout', '_sessaoCaiu',
+        AXA.slice(ini, fim) + '\nreturn { filaProcessa, filaDestino, filaLer, filaSalvar, naoSalvasLer, naoSalvasSalvar };')(
+        APP, {}, ls, gravarF, (m, t) => avisos.push([m, t]), async () => APP.D, () => {}, (s) => s, () => 0, false);
+      f.filaSalvar(itens);
+      if (naoSalvasAntes) f.naoSalvasSalvar(naoSalvasAntes);
+      return Object.assign(f, { enviados, avisos });
+    };
+    if (ini > 0 && fim > ini) {
+      const agora = new Date().toISOString();
+      const item = (uid, extra) => Object.assign({ uid, patch: { a: { sprint_po: 'S4' } }, raiz: null, ok: '', em: agora, tent: 0 }, extra || {});
+      // O classificador, caso a caso.
+      const { filaDestino } = montaFila([], []);
+      const casos = [
+        [{ ok: true }, 'ok'], [{ ok: false, status: 401 }, 'sessao'], [{ ok: false, queda: true }, 'repete'],
+        [{ ok: false, status: 429 }, 'repete'], [{ ok: false, status: 500 }, 'repete'], [{ ok: false, status: 502 }, 'repete'],
+        [{ ok: false, status: 408 }, 'repete'], [undefined, 'repete'],
+        [{ ok: false, status: 409, codigo: 'conflito' }, 'conflito'],
+        [{ ok: false, status: 403, codigo: 'sem_permissao' }, 'nao_salva'], [{ ok: false, status: 400 }, 'nao_salva'],
+        [{ ok: false, falta: { motivo: 'x' } }, 'nao_salva'],
+      ];
+      const errados = casos.filter(([r, d]) => filaDestino(r, { tent: 0 }) !== d).map(([r, d]) => JSON.stringify(r) + '->' + filaDestino(r, { tent: 0 }) + ' (esperado ' + d + ')');
+      ok(!errados.length, '429, 5xx, 408 e queda repetem; 401 espera a sessao; 403, 400 e pre-voo vao para Nao salvas', errados.join('; '));
+      ok(filaDestino({ ok: false, status: 409, codigo: 'conflito' }, { tent: 6 }) === 'nao_salva',
+         'conflito que esgotou as tentativas vai para Nao salvas, e nao para o lixo');
+
+      // 429 e 500: o item FICA na fila, com a tentativa contada.
+      const f429 = montaFila([{ ok: false, status: 429, erro: 'muitas' }], [item('u1')]);
+      pendentes.push(f429.filaProcessa().then(() => {
+        const l = f429.filaLer();
+        ok(l.length === 1 && l[0].uid === 'u1' && l[0].tent === 1 && !f429.naoSalvasLer().length,
+           '429 do servidor: a alteracao continua na fila e sera reenviada', JSON.stringify(l));
+      }));
+      const fLeit = montaFila([{ ok: false, status: 502, queda: true, erro: 'O servidor não conseguiu ler a base agora (502).' }], [item('u2')]);
+      pendentes.push(fLeit.filaProcessa().then(() => {
+        ok(fLeit.filaLer().length === 1, 'leitura da base que falha ("Falha ao ler dados") nao tira a alteracao da fila');
+      }));
+      // 403: sai da fila, mas fica em Nao salvas com o patch e o motivo.
+      const f403 = montaFila([{ ok: false, status: 403, codigo: 'sem_permissao', erro: 'sem permissao' }], [item('u3')]);
+      pendentes.push(f403.filaProcessa().then(() => {
+        const ns = f403.naoSalvasLer();
+        ok(!f403.filaLer().length && ns.length === 1 && ns[0].uid === 'u3' && ns[0].patch.a.sprint_po === 'S4' && ns[0].erro === 'sem permissao' && ns[0].status === 403,
+           'recusa de regra sai da fila e fica em Nao salvas com o patch e o motivo', JSON.stringify(ns));
+        ok(f403.avisos.some(([m, t]) => t === 'erro' && /Não salvas/.test(m)), 'e o aviso diz onde a alteracao ficou');
+      }));
+      // Conflito esgotado: mesma coisa.
+      const fConf = montaFila([{ ok: false, status: 409, codigo: 'conflito', erro: 'conflito' }], [item('u4', { tent: 6 })]);
+      pendentes.push(fConf.filaProcessa().then(() => {
+        ok(!fConf.filaLer().length && fConf.naoSalvasLer().length === 1, 'conflito esgotado guarda a alteracao em Nao salvas');
+      }));
+      // Mais de 24 h na fila: nao e enviado sozinho, vai para Nao salvas.
+      const velho = new Date(Date.now() - 25 * 3600 * 1000).toISOString();
+      const fVelho = montaFila([{ ok: true }], [item('u5', { em: velho }), item('u6')]);
+      pendentes.push(fVelho.filaProcessa().then(() => {
+        const ns = fVelho.naoSalvasLer();
+        ok(ns.length === 1 && ns[0].uid === 'u5' && ns[0].codigo === 'vencida' && fVelho.enviados.length === 1 && !fVelho.filaLer().length,
+           'alteracao com mais de 24 h na fila nao e enviada sozinha; a seguinte e enviada normalmente', JSON.stringify({ ns, enviados: fVelho.enviados.length }));
+      }));
+      // Aceita: sai da fila e nao vai para Nao salvas.
+      const fOk = montaFila([{ ok: true, resp: {} }], [item('u7')], [{ uid: 'antiga', patch: {} }]);
+      pendentes.push(fOk.filaProcessa().then(() => {
+        ok(!fOk.filaLer().length && fOk.naoSalvasLer().length === 1 && fOk.naoSalvasLer()[0].uid === 'antiga',
+           'alteracao aceita sai da fila sem mexer no que ja estava em Nao salvas');
+      }));
+    }
+
+    // gravarAgora: leitura que estoura com status, 429 e leitura vazia viram queda.
+    const fG = corpo(AXA, 'async function gravarAgora(patch, o) {');
+    const fPas = corpo(AXA, 'function filaPassageira(status) {');
+    ok(!!fG && !!fPas, 'o gravarAgora e o filaPassageira foram recortados');
+    if (fG && fPas) {
+      const roda = (comportamento) => {
+        const raiz = { REDEREPETE: require('./rede-repete.js'), GRAVACAO: { gravar: async () => comportamento() } };
+        const g = new Function('raiz', 'APP', 'toast', 'filaLer', 'enfileira', 'postar', 'api', 'carregar', 'desenhar', 'MSG_SESSAO',
+          fPas + '\n' + fG + '\nreturn gravarAgora;')(raiz, { papel: 'dev' }, () => {}, () => [], () => ({}), async () => ({}), async () => ({}), async () => ({}), () => {}, 'sessao');
+        return g({ a: {} }, { daFila: true });
+      };
+      const erroCom = (st) => () => { const e = new Error('Falha ao ler dados'); e.status = st; throw e; };
+      const cenarios = [
+        ['leitura 502', erroCom(502), true], ['leitura 429', erroCom(429), true], ['leitura 403', erroCom(403), false],
+        ['envio 429', () => ({ ok: false, status: 429 }), true], ['envio 500', () => ({ ok: false, status: 500 }), true],
+        ['leitura vazia', () => ({ ok: false, erro: 'vazia' }), true],
+        ['pre-voo', () => ({ ok: false, falta: { motivo: 'x' }, erro: 'x' }), false],
+        ['card apagado', () => ({ ok: false, ids: ['a'], erro: 'x' }), false],
+        ['envio 403', () => ({ ok: false, status: 403 }), false],
+      ];
+      pendentes.push(Promise.all(cenarios.map(([nome, c, q]) => roda(c).then((r) => [nome, !!r.queda === q, r]))).then((rs) => {
+        const ruins = rs.filter((x) => !x[1]).map((x) => x[0] + ': ' + JSON.stringify(x[2]));
+        ok(!ruins.length, 'gravarAgora: servidor ocupado e leitura vazia viram queda; regra e permissao nao', ruins.join('; '));
+        const l403 = rs.find((x) => x[0] === 'leitura 403')[2];
+        ok(!/Sem conexão/.test(l403.erro || ''), 'erro HTTP nao e mais anunciado como "Sem conexao com o servidor"', l403.erro);
+      }));
+    }
+
+    // Erro fixo com role=alert; sucesso passageiro com role=status.
+    const fT = corpo(AXA, 'function toast(msg, tipo) {') || '';
+    const fTE = corpo(AXA, 'function toastErro(msg) {') || '';
+    ok(fT.includes("if (tipo === 'erro') { toastErro(msg); return; }") && fT.includes("'role', 'status'") && fT.includes('3600'),
+       'o aviso de sucesso continua passageiro e e anunciado (role=status)');
+    ok(fTE.includes("'role', 'alert'") && fTE.includes('data-erro-fechar') && !/setTimeout/.test(fTE),
+       'o aviso de erro fica ate a pessoa fechar e e anunciado (role=alert)');
+    // Fechar a aba com fila pendente pergunta antes.
+    ok(/addEventListener\('beforeunload', function \(e\) \{\s*if \(!APP\.token \|\| !filaLer\(\)\.length\) return;\s*e\.preventDefault\(\);/.test(AXA),
+       'fechar a aba com alteracao na fila pede confirmacao do navegador');
+    // A rolagem nao volta ao topo depois de cada acao.
+    ok(AXA.includes('recarregar: function () { return carregar().then(function () { desenhar(true); }); }') && !AXA.includes('carregar().then(desenhar)'),
+       'recarregar redesenha mantendo a rolagem (desenhar(true), nao a base como argumento)');
+    // A lista Nao salvas tem saida: reenviar volta para a fila ANTES de sair da lista.
+    const fAb = corpo(AXA, 'function abrirNaoSalvas() {') || '';
+    const iFila = fAb.indexOf('if (re) enfileira('), iTira = fAb.indexOf('naoSalvasSalvar(lista.filter(');
+    ok(iFila > 0 && iTira > iFila && fAb.includes("confirm('Descartar"),
+       'Nao salvas: reenviar entra na fila antes de sair da lista; descartar pede confirmacao');
   }
 
   /* HORAS POR TEMA NO APP (PRD RF-28): a aba Por tema dos Paineis repete a
