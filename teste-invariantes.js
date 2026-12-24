@@ -33293,6 +33293,202 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        'depois do encaminhamento valem as travas da esteira, do git e a atribuicao do QA');
   }
 
+  /* ═══ DESEMPENHO DA GRAVACAO (24/12/2026, AX-2740) ═════════════════════════
+   * "AXIS esta com muita lentidao ... gravar justificativas, alterar sprints,
+   * alterar dev e gravar". A base (9,6 MB) mora num arquivo so no GitHub. Tres
+   * cortes, nenhum mexe no que e gravado:
+   *   1. a releitura de 30 s pergunta a `versao` (so o sha) e so baixa a base
+   *      quando ela mudou — e qualquer falha cai no caminho antigo;
+   *   2. o Worker guarda o blob da versao atual por sha (conteudo imutavel), so
+   *      para a rota `dados`, e o solta antes de qualquer gravacao;
+   *   3. a alteracao de demanda entra na fila na hora, sem esperar a gravacao
+   *      em curso; a justificativa mostra "Gravando…" e avisa ao gravar. */
+  {
+    sec('Desempenho (AX-2740): versao sem a base, blob por sha, alteracao sem esperar a gravacao em curso');
+    const W = fs.readFileSync(__dirname + '/cloudflare-worker/worker.js', 'utf8');
+    const APJ2 = fs.readFileSync(__dirname + '/axis-app.js', 'utf8');
+    const ACO2 = fs.readFileSync(__dirname + '/axis-acoes.js', 'utf8');
+    const ADM2 = fs.readFileSync(__dirname + '/admin.html', 'utf8');
+
+    // ── 1. O blob guardado por sha (Worker) ─────────────────────────────────
+    const fGh = corpo(W, 'function ghFixo(cru) {'), fResp = corpo(W, 'function blobResp(buf) {');
+    ok(!!fGh && !!fResp && /const BLOB_MEMO = new Map\(\);/.test(W), 'ghFixo, blobResp e BLOB_MEMO existem no Worker');
+    if (fGh && fResp) {
+      const G = new Function('const BLOB_MEMO = new Map();\n' + fResp + '\n' + fGh + '\nreturn { ghFixo, BLOB_MEMO };')();
+      let shaAtual = 's1';
+      const vistos = [];
+      const cru = async (path, opts = {}) => {
+        vistos.push(path + (opts.memo !== undefined ? ' COM-MEMO' : ''));
+        if (/^git\/blobs\//.test(path)) return new Response('conteudo de ' + path.slice(10));
+        return new Response(JSON.stringify({ type: 'file', sha: shaAtual }));
+      };
+      const RAW = { headers: { Accept: 'application/vnd.github.raw' } };
+      // Uma requisicao nova (um ghFixo novo) a cada leitura, como no Worker.
+      const le = async (memo) => (await (await G.ghFixo(cru)('contents/data/m.json?raw=1', memo ? Object.assign({ memo: true }, RAW) : RAW)).text());
+      registra((async () => {
+        const a = await le(true), b = await le(true), c = await le(true);
+        ok(a === 'conteudo de s1' && b === a && c === a &&
+           vistos.filter((v) => /^git\/blobs\//.test(v)).length === 1 &&
+           vistos.filter((v) => /^contents\//.test(v)).length === 3 && !vistos.some((v) => /COM-MEMO/.test(v)),
+           'dados: o sha e relido a CADA requisicao; o blob do mesmo sha vem da memoria (uma ida ao GitHub em tres leituras, cada uma com o conteudo inteiro); a marca memo nao vai ao GitHub',
+           JSON.stringify(vistos));
+        vistos.length = 0;
+        shaAtual = 's2';
+        const d = await le(true);
+        ok(d === 'conteudo de s2' && vistos.filter((v) => v === 'git/blobs/s2').length === 1 && G.BLOB_MEMO.size === 1 && G.BLOB_MEMO.has('s2'),
+           'sha novo: baixa o blob novo e guarda so ele — nunca serve o conteudo de outro sha', JSON.stringify(vistos));
+        vistos.length = 0;
+        const e = await le(false);
+        ok(e === 'conteudo de s2' && vistos.filter((v) => /^git\/blobs\//.test(v)).length === 1,
+           'sem memo: true (as rotas de gravacao) o conteudo sai sempre do GitHub, como antes', JSON.stringify(vistos));
+      })());
+    }
+    const iGh = W.indexOf('const gh = ghFixo((path, opts = {}) => fetch(');
+    ok(iGh > 0 && /if \(body\.action !== 'dados' && body\.action !== 'versao'\) blobMemoSolta\(\);/.test(W.slice(iGh, iGh + 1200)) &&
+       /typeof blobMemoSolta === 'function' && Number\(request\.headers\.get\('content-length'\) \|\| 0\) > 65536\) blobMemoSolta\(\);/.test(W) &&
+       /async scheduled\(event, env, ctx\) \{\s*if \(typeof blobMemoSolta === 'function'\) blobMemoSolta\(\);/.test(W),
+       'toda rota que nao e leitura, todo pedido grande (o publish) e o cron soltam o blob guardado ANTES de trabalhar: a gravacao nao divide os 128 MB do isolate com ele');
+    const rDados = W.slice(W.indexOf("if (body.action === 'dados') {"), W.indexOf("if (body.action === 'dados') {") + 2500);
+    ok((W.match(/memo: true \}/g) || []).length === 1 && /Accept: 'application\/vnd\.github\.raw' \}, memo: true \}/.test(rDados),
+       'so a rota dados pede o blob guardado');
+
+    // ── 2. A rota versao (Worker) ───────────────────────────────────────────
+    const rV = corpo(W, "if (body.action === 'versao') {") || '';
+    ok(/if \(!\(await leituraLiberadaAsync\(body\)\)\) return json\(\{ error: 'credencial' \}, 401, headers\);/.test(rV) &&
+       /VERSAO_MEMO_MS/.test(rV) && /gh\('contents\/' \+ FILE_PATH\)/.test(rV) && !/vnd\.github\.raw/.test(rV) &&
+       !/'versao':\s*\{\s*max/.test(W) && /return json\(\{ ok: true, sha: VERSAO_MEMO\.sha \}/.test(rV),
+       'versao: a mesma credencial de dados, so o sha (nunca o conteudo), guardado alguns segundos, e fora do freio que grava no D1 a cada chamada');
+
+    // ── 3. A releitura do app pergunta a versao antes ───────────────────────
+    const csv2 = corpo(APJ2, 'async function conferirServidor() {');
+    const dre2 = corpo(APJ2, 'function decisaoDaReleitura(tsTela, tsServidor, bloqueado) {');
+    const vdb = corpo(APJ2, 'async function versaoDaBase() {') || '';
+    ok(!!csv2 && !!dre2 && /\{ max: 0, calado: true \}/.test(vdb) && /catch \(_\) \{ return ''; \}/.test(vdb) && /if \(!r\.ok\) return '';/.test(vdb),
+       'versaoDaBase: calada, sem repeticao, e qualquer falha devolve "" (a releitura segue baixando a base)');
+    if (csv2 && dre2) {
+      // [sha da versao, sha ja conferido, base da tela, base do servidor, tela ocupada] -> o que a tela fez, quantas leituras, sha conferido depois
+      const CASOS_V = [
+        ['v1', 'v1', 't1', 't2', false],   // mesma versao conferida: nada a baixar (mesmo que o servidor tivesse outro ts)
+        ['v2', 'v1', 't1', 't1', false],   // versao nova, base igual a da tela: confere e grava v2
+        ['v2', 'v1', 't1', 't2', false],   // versao nova, tela livre: rele e grava v2
+        ['v2', 'v1', 't1', 't2', true],    // versao nova, tela ocupada: faixa, e NAO grava v2 (a proxima volta rele)
+        ['', 'v1', 't1', 't2', false],     // versao indisponivel: caminho antigo
+      ];
+      const roda = async ([sha, visto, tela, srv, aberto]) => {
+        const deu = [];
+        let leituras = 0;
+        const APP = { token: 'tk', D: { atualizado_em: tela }, shaVisto: visto };
+        const f = new Function('api', 'hidrata', 'desenhar', 'avisaNovo', 'telaOcupada', 'APP', 'document', 'versaoDaBase',
+          'var _relendo = false, _naFila = 0, _sessaoCaiu = false, _novoNoServidor = false, _noVinculo = false; var comFila = function (d) { return d; };\n' + dre2 + '\n' + csv2 + '\nreturn conferirServidor;')(
+          async (acao) => { if (acao === 'dados') leituras++; return { atualizado_em: srv }; }, async (j) => j,
+          () => deu.push('rele'), (m) => deu.push(m ? 'aviso' : 'nada'), () => aberto, APP, { visibilityState: 'visible' }, async () => sha);
+        await f();
+        return deu.join(',') + '/' + leituras + '/' + APP.shaVisto;
+      };
+      registra((async () => {
+        const res = [];
+        for (const c of CASOS_V) res.push(await roda(c));
+        ok(res.join(' ') === '/0/v1 nada/1/v2 rele/1/v2 aviso/1/v1 rele/1/v1',
+           'Releitura do app: versao ja conferida nao baixa a base; versao nova baixa e decide como antes; a faixa de "mais novo" nao marca a versao como vista; sem versao, o caminho antigo',
+           res.join(' | '));
+      })());
+    }
+
+    // ── 4. A releitura do admin.html, a mesma regra ─────────────────────────
+    const acu2 = corpo(ADM2, 'async function adminCheckUpdates() {');
+    ok(!!acu2 && /let _adminShaVisto = '';/.test(ADM2), 'adminCheckUpdates e _adminShaVisto existem no admin.html');
+    if (acu2) {
+      const roda = async (versao, visto, srv) => {
+        const deu = [];
+        let leituras = 0;
+        const doc = { getElementById: () => ({ style: { display: 'block' } }), querySelectorAll: () => [] };
+        const fetchFalso = async () => {
+          if (versao === 'cai') throw new TypeError('Failed to fetch');
+          return { ok: true, json: async () => ({ ok: true, sha: versao }) };
+        };
+        const M = new Function('document', 'getComputedStyle', 'window', 'lerDados', 'avisaDesatualizado', 'loadFromGitHub', 'fetch', 'API_URL',
+          'ADMIN_PROXY_URL', 'credenciaisLeitura', 'visto',
+          'let _adminPollActive = false, _pollTs = "t1", _kbDirty = false, _pendingEdits = false, runtimeToken = "", fileSha = null, _adminShaVisto = visto;' +
+          'const _dirtyMelhoriaIds = new Set();\n' + acu2 + '\nreturn { f: adminCheckUpdates, visto: () => _adminShaVisto };')(
+          doc, () => ({ display: 'none' }), {}, async () => { leituras++; return { atualizado_em: srv }; },
+          (m) => deu.push(m ? 'aviso' : 'nada'), async () => deu.push('rele'), fetchFalso, '', 'https://w', () => ({}), visto);
+        await M.f();
+        return deu.join(',') + '/' + leituras + '/' + M.visto();
+      };
+      registra((async () => {
+        const res = [await roda('v1', 'v1', 't2'), await roda('v2', 'v1', 't1'), await roda('v2', 'v1', 't2'), await roda('cai', 'v1', 't2')];
+        ok(res.join(' ') === 'nada/0/v1 nada/1/v2 rele/1/v1 rele/1/v1',
+           'Releitura do admin: versao ja conferida nao baixa; versao nova com a base igual marca a versao; base nova rele (e so marca na proxima volta); versao fora do ar cai no caminho antigo',
+           res.join(' | '));
+      })());
+    }
+
+    // ── 5. A alteracao de demanda nao espera a gravacao em curso ────────────
+    const fGr = corpo(APJ2, 'function gravar(patch, opts) {');
+    ok(!!fGr && /if \(!o\.raiz && !o\.daFila && \['admin', 'analista', 'dev'\]\.indexOf\(APP\.papel\) >= 0 && raiz\.GRAVACAO\) \{\s*return Promise\.resolve\(enfileira\(patch, o\)\);/.test(fGr),
+       'gravar: alteracao de demanda de quem grava vai direto para a fila');
+    if (fGr) {
+      const monta = (papel) => {
+        const feitos = [];
+        const M = new Function('APP', 'raiz', 'enfileira', 'gravarAgora',
+          'var _gravando = Promise.resolve(), _naFila = 0;\n' + fGr + '\nreturn { gravar: gravar, trava: function (p) { _gravando = p; } };')(
+          { papel: papel }, { GRAVACAO: {} },
+          (patch) => { feitos.push('fila'); return { ok: true, enfileirado: true, base: {}, resp: {} }; },
+          async () => { feitos.push('direto'); return { ok: true }; });
+        M.trava(new Promise(() => {}));   // uma gravacao em curso que nao termina
+        return { M, feitos };
+      };
+      const aTempo = (p) => Promise.race([p.then(() => 'respondeu'), new Promise((s) => setTimeout(() => s('esperando'), 30))]);
+      registra((async () => {
+        const a = monta('dev');
+        const r1 = await aTempo(a.M.gravar({ x: { sprint_po: 'S1-12-2026' } }, { ok: 'Salvo.' }));
+        const r2 = await aTempo(a.M.gravar({}, { raiz: { temas: [] } }));
+        const r3 = await aTempo(a.M.gravar({ x: { dev: 'Ana' } }, { daFila: true }));
+        const b = monta('consulta');
+        const r4 = await aTempo(b.M.gravar({ x: { dev: 'Ana' } }, {}));
+        ok(r1 === 'respondeu' && a.feitos.join(',') === 'fila' && r2 === 'esperando' && r3 === 'esperando' && r4 === 'esperando' && b.feitos.length === 0,
+           'com uma gravacao em curso: a alteracao de demanda entra na fila na hora; troca do topo, reenvio da fila e perfil de leitura seguem a corrente, como antes',
+           [r1, r2, r3, r4, a.feitos.join(','), b.feitos.join(',')].join(' '));
+      })());
+    }
+    const fGa = corpo(APJ2, 'async function gravarAgora(patch, o) {') || '';
+    ok(fGa.includes('if (!calado && (filaLer().length || !o.raiz)) return enfileira(patch, o);'),
+       'e o gravarAgora segue com a mesma regra da fila (com fila, tudo entra atras dela)');
+
+    // ── 6. Justificativa: "Gravando…" e o aviso ao gravar ───────────────────
+    const fCg = corpo(ACO2, 'async function chamaGit(acao, m, extra, ok) {');
+    ok(!!fCg, 'chamaGit existe');
+    if (fCg) {
+      const monta = (falha) => {
+        const L = [];
+        let libera;
+        const H = {
+          ocupado: (msg) => { L.push('selo:' + msg); return () => L.push('tira'); },
+          api: async () => { L.push('api'); if (falha) throw new Error('recusado'); return {}; },
+          toast: (msg, tipo) => L.push((tipo === 'erro' ? 'erro:' : 'aviso:') + msg),
+          recarregar: () => { L.push('rele'); return new Promise((s) => { libera = s; }); },
+        };
+        const f = new Function('H', 'AX', 'cod', fCg + '\nreturn chamaGit;')(H, { desenhar: () => {} }, (m) => m.codigo);
+        return { f, L, solta: () => libera && libera() };
+      };
+      registra((async () => {
+        const a = monta(false);
+        const p = a.f('git-justificar', { id: 'i', codigo: 'AX-1' }, { texto: 'x' }, 'Justificativa enviada.');
+        await new Promise((s) => setTimeout(s, 5));
+        const antes = a.L.join(' > ');
+        a.solta();
+        const r = await p;
+        const b = monta(true);
+        const rb = await b.f('git-justificar', { id: 'i', codigo: 'AX-1' }, {}, 'ok');
+        ok(antes === 'selo:Gravando AX-1… > api > tira > aviso:Justificativa enviada. > selo:Atualizando a tela… > rele' &&
+           a.L[a.L.length - 1] === 'tira' && r.ok === true &&
+           b.L.join(' > ') === 'selo:Gravando AX-1… > api > tira > erro:recusado' && rb.ok === false,
+           'justificativa: selo "Gravando…" durante o pedido; o aviso sai quando o servidor grava, ANTES da releitura; a recusa tira o selo, avisa e nao rele',
+           antes + ' || ' + b.L.join(' > '));
+      })());
+    }
+  }
+
   Promise.all(pendentes).then(() => {
     console.log('\n' + (falhas ? falhas + ' INVARIANTE(S) VIOLADA(S)' : 'todas as invariantes de pe'));
     process.exit(falhas ? 1 : 0);

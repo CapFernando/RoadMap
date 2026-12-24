@@ -2933,11 +2933,21 @@
     if (v) return aplicar('solicitante', m, v);
   };
 
+  /* O RETORNO SAI QUANDO O SERVIDOR GRAVA (24/12/2026, AX-2740): antes o aviso
+     esperava tambem a releitura da base inteira, e a caixa fechava sem nada na
+     tela por segundos. Agora o selo "Gravando…" fica no ar durante o pedido, o
+     aviso sai assim que o servidor confirma e a releitura vem depois, com o
+     selo "Atualizando a tela…". A ordem das etapas nao mudou: a funcao so
+     devolve depois da releitura, como antes. */
   async function chamaGit(acao, m, extra, ok) {
+    var solta = H.ocupado ? H.ocupado('Gravando ' + cod(m) + '…') : function () {};
     try { await H.api(acao, Object.assign({ id: m.id }, extra || {})); }
-    catch (e) { H.toast(e.message || 'Não foi possível registrar.', 'erro'); return { ok: false }; }
-    try { await H.recarregar(); } catch (_) { AX.desenhar(true); }
+    catch (e) { solta(); H.toast(e.message || 'Não foi possível registrar.', 'erro'); return { ok: false }; }
+    solta();
     H.toast(ok);
+    solta = H.ocupado ? H.ocupado('Atualizando a tela…') : function () {};
+    try { await H.recarregar(); } catch (_) { AX.desenhar(true); }
+    solta();
     return { ok: true };
   }
 
