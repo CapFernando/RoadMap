@@ -64,20 +64,39 @@
     });
   }
 
+  /* O LOTE (27/12/2026, onda 2 do estudo de desempenho do AXIS): a fila do app
+     mandava uma alteracao por vez, e cada uma lia a base inteira (9,4 MB) e
+     enviava a base inteira. Tres cliques eram tres leituras e tres envios. Com
+     `o.lote` = [{ patch, raiz }], todas entram por cima da MESMA leitura, na
+     ordem, e vao num envio so: o resultado e o mesmo de grava-las uma a uma
+     sem ninguem no meio. O orfao e conferido contra a base JA com os itens
+     anteriores, porque a demanda criada no item 1 existe para o item 2. */
+  /** Base + lote -> { base, orfaos }. Puro. */
+  function aplicarLote(base, lote) {
+    var atual = base, perdidos = [];
+    (lote || []).forEach(function (it) {
+      orfaos(atual, it.patch).forEach(function (id) { if (perdidos.indexOf(id) < 0) perdidos.push(id); });
+      atual = aplicar(atual, it.patch, it.raiz);
+    });
+    return { base: atual, orfaos: perdidos };
+  }
+
   /** Grava. `o`: { ler(): Promise<base>, enviar(corpo, replacer): Promise<{status, corpo}>,
-   *  papel, patch, raiz, credenciais }. Devolve { ok, resp, base, falta, erro, status, itens }. */
+   *  papel, patch, raiz, lote, credenciais }. Devolve { ok, resp, base, falta, erro, status, itens }. */
   async function gravar(o, _tentativa) {
     var tentativa = _tentativa || 1;
     var base = await o.ler();
     if (!base || !Array.isArray(base.melhorias) || !base.melhorias.length) {
       return { ok: false, erro: 'Gravação abortada por segurança: a leitura do servidor veio vazia.' };
     }
-    var perdidos = orfaos(base, o.patch);
+    var lote = Array.isArray(o.lote) && o.lote.length ? o.lote : [{ patch: o.patch, raiz: o.raiz }];
+    var feito = aplicarLote(base, lote);
+    var perdidos = feito.orfaos;
     if (perdidos.length) {
       return { ok: false, erro: 'A demanda foi apagada ou mesclada por outra pessoa enquanto a tela estava aberta.', ids: perdidos };
     }
     var antes = { melhorias: base.melhorias.slice() };
-    var depois = aplicar(base, o.patch, o.raiz);
+    var depois = feito.base;
     var PV = raiz.PREVOO;
     if (PV && PV.primeiro && !o.semPrevoo) {
       var falta = PV.primeiro(depois, antes, {});
@@ -110,7 +129,7 @@
     return { ok: true, resp: resp, base: depois };
   }
 
-  var api = { aplicar: aplicar, orfaos: orfaos, gravar: gravar };
+  var api = { aplicar: aplicar, aplicarLote: aplicarLote, orfaos: orfaos, gravar: gravar };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else raiz.GRAVACAO = api;
 }(typeof window !== 'undefined' ? window : this));

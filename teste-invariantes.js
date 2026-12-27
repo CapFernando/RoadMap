@@ -26277,7 +26277,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
 
     // ── 4dc2aba / bf2d464: a trilha vem do D1 ───────────────────────────
     const APP_SRC = lerTela('axis-app.js');
-    ok(/var j = await hidrata\(await api\('dados'\)\);/.test(APP_SRC) && /H\.api\('dados'\)\.then\(H\.hidrata\)/.test(PKT),
+    // 27/12/2026 (AX-2748 T-03): a primeira leitura vem aos pedacos (`dadosComProgresso`), e continua hidratada.
+    ok(/var j = await hidrata\(primeira \? await dadosComProgresso\(\) : await api\('dados'\)\);/.test(APP_SRC) && /H\.api\('dados'\)\.then\(H\.hidrata\)/.test(PKT),
        'o app hidrata a trilha em toda leitura da base para a tela (carregar e a releitura do poker)');
     /* O historico-cliente.js de verdade faz a busca (a invariante dele esta
        acima); aqui se mede o que o APP passa a ele: o endereco do Worker do app
@@ -28705,7 +28706,10 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const SPC = semComentario(SPT);
     ok(!/admin\.html/.test(SPC) && !/data-sp-admin-aba|linkAntigo/.test(SPC), 'Sprints nao manda mais para o admin: iniciar, repassar e fechar gravam do app');
     // 22/12/2026: a mensagem sai por `gravouCiclo` (so quando o servidor nao reverteu o ciclo), por isso `ok: false`.
-    ok((SPC.match(/H\.gravar\(c\.patch, \{ raiz: c\.raiz, ok: false \}\)/g) || []).length === 2 && (SPC.match(/var base = await baseFresca\(\);/g) || []).length === 3 && /await baseFresca\(\);[\s\S]{0,200}cicloRepassar\(SP\(\), base,/.test(SPC),
+    // 27/12/2026 (AX-2748 T-01): iniciar e fechar gravam por `gravaComSelo`, que so poe o selo em volta do H.gravar.
+    ok((SPC.match(/gravaComSelo\('[^']*' \+ curto\(r\) \+ '…', c\.patch, \{ raiz: c\.raiz, ok: false \}\)/g) || []).length === 2 &&
+       /async function gravaComSelo\(msg, patch, o\) \{\s*var solta = selo\(msg\);\s*try \{ return await H\.gravar\(patch, o\); \} finally \{ solta\(\); \}/.test(SPC) &&
+       (SPC.match(/var base = await baseFresca\(\);/g) || []).length === 3 && /await baseFresca\(\);[\s\S]{0,200}cicloRepassar\(SP\(\), base,/.test(SPC),
        'iniciar, fechar e repassar rodam sobre a base FRESCA do servidor, e iniciar e fechar levam a lista `sprints` na raiz');
     ok(/H\.donoDaSprint\(\)\) \{ H\.toast\('Só a área de produto inicia a sprint\.'/.test(SPC) && /H\.donoDaSprint\(\)\) \{ H\.toast\('Só a área de produto fecha a sprint\.'/.test(SPC) &&
        /H\.donoDaSprint\(\)\) \{ H\.toast\('Só a área de produto repassa demandas para a sprint\.'/.test(SPC),
@@ -31557,6 +31561,237 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        'Nao salvas: reenviar entra na fila antes de sair da lista; descartar pede confirmacao');
   }
 
+  /* GRAVACAO MAIS LEVE (27/12/2026, AX-2747): a fila manda as alteracoes
+     pendentes num envio so, por cima de uma leitura, e a tela fica com a base
+     que a gravacao montou em vez de baixar os 9,4 MB de novo. ESTE BLOCO
+     EXECUTA o gravacao.js, a fila e o adotarBase recortados do axis-app.js. */
+  sec('Gravacao mais leve (AX-2747): fila em lote e sem releitura depois de gravar');
+  {
+    const G = require('./gravacao.js');
+    const base0 = () => ({ atualizado_em: 'T1', melhorias: [{ id: 'a', titulo: 'A', sprint_po: '' }, { id: 'b', titulo: 'B', dev: 'x' }] });
+    // O lote, puro: igual a aplicar um por vez; a demanda criada no item 1 existe para o item 2.
+    const lote = [{ patch: { a: { sprint_po: 'S5' } } }, { patch: { n: { id: 'n', titulo: 'Nova' } } }, { patch: { n: { dev: 'Ana' }, b: { dev: undefined } } }];
+    const umAUm = lote.reduce((b, it) => G.aplicar(b, it.patch, it.raiz), base0());
+    const deUmaVez = G.aplicarLote(base0(), lote);
+    ok(JSON.stringify(deUmaVez.base) === JSON.stringify(umAUm) && !deUmaVez.orfaos.length,
+       'o lote aplicado de uma vez da o mesmo resultado que um por vez, e a demanda nova do item 1 nao e orfa no item 2', JSON.stringify(deUmaVez.orfaos));
+    ok(G.aplicarLote(base0(), [{ patch: { a: { x: 1 } } }, { patch: { sumiu: { dev: 'Ana' } } }]).orfaos.join() === 'sumiu',
+       'demanda apagada por outra pessoa no meio do lote continua sendo acusada');
+    // gravar com lote: UMA leitura e UM envio.
+    let leituras = 0, envios = [];
+    pendentes.push(G.gravar({ papel: 'dev', lote, credenciais: {}, semPrevoo: true,
+      ler: async () => { leituras++; return base0(); },
+      enviar: async (c) => { envios.push(c); return { status: 200, corpo: { codigos: { n: 'AX-9' } } }; } }).then((r) => {
+      const n = r.base && r.base.melhorias.find((m) => m.id === 'n');
+      ok(r.ok && leituras === 1 && envios.length === 1 && envios[0].action === 'dev-publish' && n && n.dev === 'Ana' && n.codigo === 'AX-9' &&
+         envios[0].data.melhorias.find((m) => m.id === 'a').sprint_po === 'S5' && !('dev' in envios[0].data.melhorias.find((m) => m.id === 'b')),
+         'gravar com lote: uma leitura, um envio com todas as alteracoes, e o codigo AX volta para a demanda nova', JSON.stringify({ leituras, envios: envios.length }));
+    }));
+
+    const AXA = require('fs').readFileSync(__dirname + '/axis-app.js', 'utf8');
+    const ini = AXA.indexOf('  var FILA_PREF = '), fim = AXA.indexOf('  async function api(action, extra) {');
+    const montaLote = (respostas, itens) => {
+      const mem = {};
+      const ls = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+      const APP = { token: 't', eu: { login: 'ana' }, papel: 'dev', D: { melhorias: [] } };
+      const enviados = [], avisos = [], adotadas = [];
+      const gravarF = async (p, o) => { enviados.push(o && o.lote ? 'lote:' + o.lote.length : 'um:' + Object.keys(p || {}).join()); return respostas.shift(); };
+      const f = new Function('APP', 'raiz', 'localStorage', 'gravar', 'toast', 'carregar', 'desenhar', 'esc', 'setTimeout', '_sessaoCaiu', 'adotarBase',
+        AXA.slice(ini, fim) + '\nreturn { filaProcessa, filaLer, filaSalvar, naoSalvasLer, filaLote };')(
+        APP, {}, ls, gravarF, (m, t) => avisos.push([m, t]), async () => APP.D, () => {}, (s) => s, () => 0, false, async (r) => { adotadas.push(r); return false; });
+      f.filaSalvar(itens);
+      return Object.assign(f, { enviados, avisos, adotadas });
+    };
+    ok(ini > 0 && fim > ini, 'o trecho da fila foi recortado do axis-app.js');
+    if (ini > 0 && fim > ini) {
+      const agora = new Date().toISOString();
+      const it = (uid, extra) => Object.assign({ uid, patch: { [uid]: { sprint_po: 'S5' } }, raiz: null, ok: '', em: agora, tent: 0 }, extra || {});
+      // Tres pendentes, servidor aceita: um envio so, fila vazia, base adotada sem reler, "Salvo." uma vez.
+      const f3 = montaLote([{ ok: true, resp: {} }], [it('u1'), it('u2'), it('u3')]);
+      pendentes.push(f3.filaProcessa().then(() => {
+        ok(f3.enviados.join() === 'lote:3' && !f3.filaLer().length && f3.adotadas.length === 1 &&
+           f3.avisos.filter(([m]) => m === 'Salvo.').length === 1,
+           'tres alteracoes na fila vao num envio so; a tela adota a base gravada e diz "Salvo." quando o servidor aceita', JSON.stringify({ e: f3.enviados, a: f3.avisos }));
+      }));
+      // Lote recusado por regra: a rodada volta a mandar um por vez e so o culpado vai para Nao salvas.
+      const fR = montaLote([{ ok: false, status: 403, erro: 'regra' }, { ok: true, resp: {} }, { ok: false, status: 403, codigo: 'sem_permissao', erro: 'regra u2' }, { ok: true, resp: {} }],
+                           [it('u1'), it('u2'), it('u3')]);
+      pendentes.push(fR.filaProcessa().then(() => {
+        const ns = fR.naoSalvasLer();
+        ok(fR.enviados.join() === 'lote:3,um:u1,um:u2,um:u3' && !fR.filaLer().length && ns.length === 1 && ns[0].uid === 'u2',
+           'lote recusado por regra: volta a um por vez, as boas entram e so a culpada fica em Nao salvas', JSON.stringify({ e: fR.enviados, ns: ns.map((x) => x.uid) }));
+      }));
+      // Servidor ocupado (429) no lote: nada sai da fila, a tentativa e contada no primeiro.
+      const fQ = montaLote([{ ok: false, status: 429 }], [it('u1'), it('u2')]);
+      pendentes.push(fQ.filaProcessa().then(() => {
+        const l = fQ.filaLer();
+        ok(fQ.enviados.join() === 'lote:2' && l.length === 2 && l[0].tent === 1 && !fQ.naoSalvasLer().length,
+           '429 no lote: as duas alteracoes ficam na fila para reenviar (nada se perde)', JSON.stringify(l.map((x) => [x.uid, x.tent])));
+      }));
+      // Item vencido na frente: vai para Nao salvas sozinho; o resto vai em lote.
+      const velho = new Date(Date.now() - 25 * 3600 * 1000).toISOString();
+      const fV = montaLote([{ ok: true, resp: {} }], [it('u0', { em: velho }), it('u1'), it('u2')]);
+      pendentes.push(fV.filaProcessa().then(() => {
+        ok(fV.enviados.join() === 'lote:2' && fV.naoSalvasLer().length === 1 && fV.naoSalvasLer()[0].uid === 'u0' && !fV.filaLer().length,
+           'o item vencido nao entra no lote: vai para Nao salvas, e os outros vao juntos', JSON.stringify(fV.enviados));
+      }));
+      // Acao gravada calada (`ok: false`, aviso false) continua calada no fim.
+      const fC = montaLote([{ ok: true, resp: {} }], [it('u1', { aviso: false })]);
+      pendentes.push(fC.filaProcessa().then(() => {
+        ok(!fC.avisos.some(([m]) => /Salvo/.test(m)), 'alteracao gravada calada nao ganha "Salvo." no fim');
+      }));
+      // O lote tem teto e para antes do vencido.
+      const fT = montaLote([], []);
+      const muitos = Array.from({ length: 30 }, (_, k) => it('m' + k));
+      ok(fT.filaLote(muitos, Date.now()).length === 25 && fT.filaLote([it('a'), it('b', { em: velho }), it('c')], Date.now()).length === 1,
+         'o lote tem teto de 25 e para antes de um item vencido');
+    }
+
+    // servidorCorrigiu + adotarBase, executados.
+    const linhaRe = (AXA.match(/  var CORRECAO_DO_SERVIDOR = [^\n]+\n/) || [''])[0];
+    const fSC = corpo(AXA, 'function servidorCorrigiu(resp) {'), fAB = corpo(AXA, 'async function adotarBase(r) {');
+    ok(!!linhaRe && !!fSC && !!fAB, 'servidorCorrigiu e adotarBase foram recortados');
+    if (linhaRe && fSC && fAB) {
+      const monta = () => {
+        const APP = { D: null }, est = { releu: 0 };
+        const g = new Function('APP', 'carregar', 'hidrata', 'comFila', linhaRe + fSC + '\n' + fAB + '\nreturn { servidorCorrigiu, adotarBase };')(
+          APP, async () => { est.releu++; APP.D = { relida: true }; }, async (b) => b, (b) => b);
+        return Object.assign(g, { APP, est });
+      };
+      const { servidorCorrigiu } = monta();
+      const casos = [[{ sem_dev: ['AX-1'] }, true], [{ sem_dev: [] }, false], [{ ciclo_revertido: ['S5'] }, true], [{ qa_revertidos: ['AX-2'] }, true],
+                     [{ codigos: { n: 'AX-9' }, espelhos_descartados: ['_x'], git_sem_codigo: ['AX-3'], chaves_preservadas: ['temas'] }, false],
+                     [{ sprints_ancoradas: { a: 'S4' } }, true], [{}, false]];
+      const ruins = casos.filter(([r, e]) => servidorCorrigiu(r) !== e).map(([r]) => JSON.stringify(r));
+      ok(!ruins.length, 'o servidor "corrigiu" so quando reverteu ou consertou algo; codigo AX novo e aviso nao contam', ruins.join('; '));
+      const a1 = monta(), base = { atualizado_em: 'T1', melhorias: [{ id: 'a' }] };
+      pendentes.push(a1.adotarBase({ ok: true, base, resp: { atualizado_em: 'T2' } }).then((releu) => {
+        ok(releu === false && a1.est.releu === 0 && a1.APP.D === base && a1.APP.salvoPorMim === 'T2' && a1.APP.D.atualizado_em === 'T1',
+           'gravou sem correcao: a tela fica com a base gravada, sem baixar de novo, e guarda a versao lida (a releitura de 30 s confere depois)');
+      }));
+      const a2 = monta();
+      pendentes.push(a2.adotarBase({ ok: true, base, resp: { sem_dev: ['AX-1'] } }).then((releu) => {
+        ok(releu === true && a2.est.releu === 1 && a2.APP.D.relida, 'gravou e o servidor corrigiu: a tela rele na hora para nao mostrar o que nao foi gravado');
+      }));
+    }
+    const fGA = corpo(AXA, 'async function gravarAgora(patch, o) {') || '';
+    ok(/if \(r\.ok\) \{\s*try \{ await adotarBase\(r\); \}/.test(fGA) && !/await carregar\(\)/.test(fGA.slice(fGA.indexOf('if (r.ok) {'), fGA.indexOf('} else {', fGA.indexOf('if (r.ok) {')))) && /lote: o\.lote/.test(fGA),
+       'gravarAgora: depois de gravar adota a base em vez de baixa-la, e passa o lote adiante');
+    const fCS = corpo(AXA, 'async function conferirServidor() {') || '';
+    ok(/if \(d === 'aviso' && APP\.salvoPorMim && j\.atualizado_em === APP\.salvoPorMim\) d = 'espera';/.test(fCS) && /APP\.salvoPorMim = '';/.test(fCS),
+       'a releitura de 30 s nao anuncia "mais novo no servidor" para a gravacao da propria tela; rele quando a tela libera');
+  }
+
+  /* MENSAGENS DE ESPERA, ABERTURA E REDESENHO (27/12/2026, AX-2748). */
+  sec('Espera com aviso (AX-2748): selo nas acoes, trava que avisa, abertura com progresso, Salvando ate confirmar, etapa na memoria');
+  {
+    const fs2 = require('fs');
+    const AC = fs2.readFileSync(__dirname + '/axis-acoes.js', 'utf8');
+    const ACs = semComentario(AC);
+    ok(!/H\.toast\('Enviando "/.test(ACs) && (ACs.match(/subirComSelo\(/g) || []).length >= 5,
+       'anexo e evidencia sobem com o selo "Enviando 1 de 3…", e nao com o aviso que some em 3,6 s');
+    ok(!/await H\.api\('(qa-mover|validar-area|qa-pausa|spike-assinar|rascunho-ler)'/.test(ACs) &&
+       (ACs.match(/comSelo\('Gravando ' \+ cod\(m\) \+ '…', function \(\) \{\s*return H\.api\('(qa-mover|validar-area|qa-pausa|spike-assinar)'/g) || []).length === 7,
+       'passo do QA, validar na area, pausar e retomar do QA e o spike esperam o servidor com o selo "Gravando AX-…"');
+    ok((ACs.match(/try \{ await H\.recarregar\(\); \} catch \(_\) \{ AX\.desenhar\(true\); \}/g) || []).length === 3 &&
+       (ACs.match(/await recarregarComSelo\(\);/g) || []).length === 7,
+       'a releitura depois dessas acoes passa por recarregarComSelo (sobram so ela, a do chamaGit e a da exclusao, que ja leva ao Quadro)');
+    ok(/if \(_ocupado\) \{ H\.toast\('Aguarde: a ação anterior ainda está gravando\.'\); return; \}/.test(AC),
+       'clique durante uma acao em curso avisa em vez de sumir calado');
+    const QD = fs2.readFileSync(__dirname + '/axis-tela-quadro.js', 'utf8');
+    ok(/if \(OCUPADO\) \{ H\.toast\('Aguarde: a ação anterior ainda está gravando\.'\); return; \}/.test(QD), 'no Quadro tambem');
+    const PK = fs2.readFileSync(__dirname + '/axis-tela-poker.js', 'utf8');
+    ok(/A\.APP\.D = H\.fila && H\.fila\.comFila \? H\.fila\.comFila\(j\) : j;/.test(PK) && /AX\.APP\.D = H\.fila && H\.fila\.comFila \? H\.fila\.comFila\(lida\) : lida;/.test(AC),
+       'a releitura do Poker e a da mensagem mantem na tela o que ainda esta na fila');
+    const SPT = fs2.readFileSync(__dirname + '/axis-tela-sprints.js', 'utf8');
+    const fBF = corpo(SPT, 'async function baseFresca() {') || '';
+    ok(/var solta = selo\('Lendo a base do servidor…'\);/.test(fBF) && /finally \{ solta\(\); \}/.test(fBF) && !/H\.toast\('Lendo a base/.test(fBF) && /e\.status \? 'O servidor não conseguiu ler a base agora/.test(fBF),
+       'ciclo da sprint: o selo fica no ar durante a leitura, e erro HTTP nao vira "Sem conexao"');
+
+    // Comportamento: comSelo poe e tira o selo, mesmo quando a acao falha.
+    const fCom = corpo(AC, 'async function comSelo(msg, f) {');
+    ok(!!fCom, 'comSelo foi recortado');
+    if (fCom) {
+      const selos = [];
+      const H = { ocupado: (m) => { selos.push('+' + m); return () => selos.push('-' + m); } };
+      const comSelo = new Function('H', fCom + '\nreturn comSelo;')(H);
+      pendentes.push(comSelo('Gravando AX-1…', async () => { throw new Error('x'); }).catch(() => 'falhou').then((r) => {
+        ok(r === 'falhou' && selos.join() === '+Gravando AX-1…,-Gravando AX-1…', 'o selo sai mesmo quando o servidor recusa', selos.join());
+      }));
+    }
+
+    const AXA = fs2.readFileSync(__dirname + '/axis-app.js', 'utf8');
+    // "Salvando…" no clique; "Salvo." so quando a fila confirma.
+    const fEnf = corpo(AXA, 'function enfileira(patch, o) {') || '';
+    ok(/filaEntra\(patch, o\.raiz, typeof o\.ok === 'string' \? o\.ok : '', o\.ok === false\);/.test(fEnf) && /toast\(o\.ok \|\| 'Salvando…'\)/.test(fEnf) && !/'Salvo\.'/.test(fEnf),
+       'o clique diz "Salvando…"; o "Salvo." sai quando o servidor aceita (filaConfirmou)');
+
+    // A etapa na memoria: por objeto e por dia.
+    const fME = corpo(AXA, 'function memoEtapa(m, chave, f) {'), fED = corpo(AXA, 'function etapaDe(m) {'), fCD = corpo(AXA, 'function colunaDe(m) {');
+    ok(!!fME && !!fED && !!fCD, 'memoEtapa, etapaDe e colunaDe foram recortados');
+    if (fME && fED && fCD) {
+      const est = { dia: '2026-12-27', ef: 0, gr: 0 };
+      const raiz = { ETAPA: { efetiva: (m) => { est.ef++; return m.status_planejamento; }, gravada: (m) => { est.gr++; return m.status_planejamento; } } };
+      const g = new Function('raiz', 'hoje', 'var _etapaMemo = new WeakMap();\n' + fME + '\n' + fED + '\n' + fCD + '\nreturn { etapaDe, colunaDe };')(raiz, () => est.dia);
+      const m1 = { status_planejamento: 'em_andamento' };
+      g.etapaDe(m1); g.etapaDe(m1); g.colunaDe(m1); g.colunaDe(m1);
+      const m2 = Object.assign({}, m1, { status_planejamento: 'validacao' });   // o patch troca o objeto
+      const e2 = g.etapaDe(m2);
+      est.dia = '2026-12-28'; g.etapaDe(m1);
+      ok(est.ef === 3 && est.gr === 1 && e2 === 'validacao',
+         'a etapa e calculada uma vez por demanda e por dia; demanda alterada (objeto novo) e a virada do dia recalculam', JSON.stringify(est));
+    }
+
+    // A abertura le aos pedacos e escreve o progresso.
+    const fDP = corpo(AXA, 'async function dadosComProgresso() {'), fCT = corpo(AXA, 'function cargaTexto(n, estimado) {');
+    ok(!!fDP && !!fCT, 'dadosComProgresso e cargaTexto foram recortados');
+    if (fDP && fCT) {
+      const mem = { axis_base_bytes: String(9.4 * 1048576) };
+      const ls = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); } };
+      const txt = JSON.stringify({ atualizado_em: 'T1', melhorias: [{ id: 'a', titulo: 'Ação' }] });
+      const bytes = new TextEncoder().encode(txt);
+      const pedacos = [bytes.slice(0, 7), bytes.slice(7, 20), bytes.slice(20)];
+      const resp = { ok: true, body: { getReader: () => ({ read: async () => (pedacos.length ? { done: false, value: pedacos.shift() } : { done: true }) }) } };
+      const escritos = [];
+      const doc = { getElementById: () => ({ set textContent(v) { escritos.push(v); } }) };
+      let tempo = 0;
+      const mk = (r, lerResp) => new Function('postar', 'credLeitura', 'localStorage', 'lerResposta', 'TextDecoder', 'document', 'TAM_BASE_CHAVE', 'Date',
+        fCT + '\n' + fDP + '\nreturn dadosComProgresso;')(async () => r, () => ({}), ls, lerResp, TextDecoder, doc, 'axis_base_bytes', { now: () => (tempo += 1000) });
+      pendentes.push(mk(resp, async () => { throw new Error('nao devia'); })().then((j) => {
+        ok(j.melhorias[0].titulo === 'Ação' && mem.axis_base_bytes === String(bytes.length) && escritos.length >= 1 && escritos[0] === 'Carregando a base de demandas… 0,0 de ~9,4 MB',
+           'a primeira leitura junta os pedacos (acentos inteiros), escreve o progresso e guarda o tamanho para a proxima abertura', JSON.stringify({ escritos, tam: mem.axis_base_bytes }));
+      }));
+      pendentes.push(mk({ ok: true, body: null }, async () => ({ fallback: true }))().then((j) => {
+        ok(j.fallback === true, 'navegador sem leitura aos pedacos cai na leitura de sempre');
+      }));
+      const fCT2 = new Function(fCT + '\nreturn cargaTexto;')();
+      ok(fCT2(3.2 * 1048576, 9.4 * 1048576) === 'Carregando a base de demandas… 3,2 de ~9,4 MB' && fCT2(12 * 1048576, 9.4 * 1048576) === 'Carregando a base de demandas… 12,0 MB' && fCT2(0) === 'Carregando a base de demandas…',
+         'o texto da abertura: "x de ~y MB" com o tamanho da ultima vez, e so "x MB" quando passou dele');
+    }
+    ok(/'<p id="axcarga" class="note" role="status"/.test(AXA) && /raiz\.HISTCLIENTE\.adianta\(WORKER, credLeitura\(\)\)/.test(AXA),
+       'o esqueleto da abertura tem o texto de progresso, e o historico e pedido junto com a base');
+
+    // historico-cliente: a busca adiantada e usada pelo primeiro hidrata, sem segunda busca.
+    // Uma copia isolada do modulo, com `fetch` proprio: o `fetch` global e de outros blocos que rodam junto.
+    const novoHC = (fetchF) => {
+      const mod = { exports: {} };
+      new Function('fetch', 'module', 'globalThis', fs2.readFileSync(__dirname + '/historico-cliente.js', 'utf8'))(fetchF, mod, {});
+      return mod.exports;
+    };
+    let buscas = 0;
+    const HC = novoHC(async () => { buscas++; return { ok: true, json: async () => ({ itens: { a: [{ e: 1 }] }, ate: 'Z' }) }; });
+    HC.adianta('u', {});
+    pendentes.push(HC.hidrata({ atualizado_em: 'T1', melhorias: [{ id: 'a' }] }, 'u', {}).then((d) => {
+      ok(buscas === 1 && d.melhorias[0].historico.length === 1, 'o historico adiantado na abertura e o que o primeiro hidrata usa: uma busca so', 'buscas=' + buscas);
+    }));
+    let buscas2 = 0;
+    const HC2 = novoHC(async () => { buscas2++; return buscas2 === 1 ? { ok: false, status: 503 } : { ok: true, json: async () => ({ itens: { a: [{ e: 2 }] }, ate: 'Z' }) }; });
+    HC2.adianta('u', {});
+    pendentes.push(HC2.hidrata({ atualizado_em: 'T1', melhorias: [{ id: 'a' }] }, 'u', {}).then((d) => {
+      ok(buscas2 === 2 && d.melhorias[0].historico[0].e === 2, 'a busca adiantada que falha so faz o hidrata buscar como antes', 'buscas=' + buscas2);
+    }));
+  }
+
   /* HORAS POR TEMA NO APP (PRD RF-28): a aba Por tema dos Paineis repete a
      conta de projetos.html (renderPage/calcHorasPlanejadas/getHorasEfetivas). */
   sec('App AXIS: Paineis > Por tema bate com a tela antiga de horas por tema');
@@ -33158,7 +33393,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const fCiclo = corpo(SPT, 'function ciclo(acao, r, b) {');
     ok(!!fCiclo && /H\.toast\('Aguarde: o pedido anterior/.test(fCiclo) && /ha < TRAVA_MAX_MS/.test(fCiclo) && /if \(_ocupado === minha\) _ocupado = 0/.test(fCiclo),
        'o clique na trava avisa, a trava velha se solta e a solta por tempo nao apaga a do clique novo');
-    ok(/gravouCiclo\(await H\.gravar\(c\.patch, \{ raiz: c\.raiz, ok: false \}\), c\.msg\)/.test(SPT) && /ciclo_revertido/.test(SPT),
+    ok(/gravouCiclo\(await gravaComSelo\('Iniciando ' \+ curto\(r\) \+ '…', c\.patch, \{ raiz: c\.raiz, ok: false \}\), c\.msg\)/.test(SPT) && /ciclo_revertido/.test(SPT),
        'iniciar so anuncia "em curso" quando o servidor nao reverteu o ciclo');
   }
 

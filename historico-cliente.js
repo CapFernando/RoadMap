@@ -44,10 +44,34 @@
     return dados;
   }
 
+  /* A TRILHA JUNTO COM A BASE NA ABERTURA (27/12/2026, AX-2748 T-03): a busca
+     do historico so comecava depois de chegarem os 9,4 MB da base — uma espera
+     em serie. `adianta` dispara a busca inteira ja, em paralelo com a leitura
+     da base, e o primeiro `hidrata` usa o que ela trouxer. So vale sem trilha
+     em cache; falhar aqui so faz o `hidrata` buscar como antes. */
+  var _adiantada = null;
+  function adianta(url, credenciais) {
+    if (_itens || _adiantada || typeof fetch !== 'function') return;
+    _adiantada = fetch(url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(Object.assign({ action: 'historico' }, credenciais || {}))
+    }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+  }
+
   async function hidrata(dados, url, credenciais) {
     if (!dados || !Array.isArray(dados.melhorias) || baseTemTrilha(dados)) return dados;
     var versao = dados.atualizado_em || '';
     if (_itens && _versao === versao) return aplica(dados, _itens);
+    if (_adiantada && !_itens) {
+      var pronta = await _adiantada;
+      _adiantada = null;
+      if (pronta && pronta.itens) {
+        _itens = pronta.itens;
+        if (typeof pronta.ate === 'string' && pronta.ate) _ate = pronta.ate;
+        _versao = versao;
+        return aplica(dados, _itens);
+      }
+    }
     try {
       var r = await fetch(url, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -70,7 +94,7 @@
     return _itens ? aplica(dados, _itens) : dados;
   }
 
-  var api = { hidrata: hidrata, baseTemTrilha: baseTemTrilha, aplica: aplica };
+  var api = { hidrata: hidrata, adianta: adianta, baseTemTrilha: baseTemTrilha, aplica: aplica };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else raiz.HISTCLIENTE = api;
 }(typeof globalThis !== 'undefined' ? globalThis : this));

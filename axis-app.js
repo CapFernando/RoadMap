@@ -534,13 +534,23 @@
   function temNovaSemCodigo() {
     return ((APP.D || {}).melhorias || []).some(function (m) { return m && m._salvando; });
   }
-  function filaEntra(patch, raizTopo, okMsg) {
+  function filaEntra(patch, raizTopo, okMsg, calado) {
     var l = filaLer();
     l.push({ uid: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), patch: filaCodifica(patch),
-             raiz: raizTopo || null, ok: okMsg || '', em: new Date().toISOString(), tent: 0 });
+             raiz: raizTopo || null, ok: okMsg || '', em: new Date().toISOString(), tent: 0, aviso: !calado });
     filaSalvar(l);
     filaPinta();
     setTimeout(filaProcessa, 0);
+  }
+  /* "SALVANDO…" ATE O SERVIDOR CONFIRMAR (27/12/2026, AX-2748 T-04): o "Salvo."
+     saia no clique, antes de o servidor aceitar; se ele recusasse depois, o
+     card "voltava". Agora o clique diz "Salvando…" (ou a frase da propria
+     acao) e o "Salvo." sai aqui, quando a fila esvazia com o servidor tendo
+     aceitado. Acao gravada calada (`ok: false`) continua calada. */
+  function filaConfirmou(lote) {
+    var l = lote || [];
+    if (!l.some(function (x) { return x && x.aviso !== false; })) return;
+    toast(l.some(function (x) { return x && x.tent; }) ? 'Alterações salvas no servidor.' : 'Salvo.');
   }
   /* ═══ "GRAVANDO…" ENQUANTO O SERVIDOR RESPONDE (24/12/2026, AX-2740) ═══════
      As acoes que o servidor valida antes de aceitar (justificativa do git, a
@@ -669,11 +679,28 @@
     }
     el.textContent = '⟳ Salvando ' + n + (n === 1 ? ' alteração…' : ' alterações…');
   }
+  /* A FILA VAI EM LOTE (27/12/2026, AX-2747 T-01): as alteracoes pendentes, na
+     ordem, entram por cima de UMA leitura da base e vao num envio so
+     (`GRAVACAO.gravar` com `lote`). O lote para antes de um item vencido (ele
+     tem caminho proprio) e tem teto, para um envio nao crescer sem fim. Queda,
+     sessao e conflito valem para o lote inteiro (contados no primeiro item).
+     Recusa de REGRA no lote nao diz qual item foi: a rodada volta a mandar um
+     por vez (`umPorVez`), e so o culpado vai para "Nao salvas". */
+  var FILA_LOTE_MAX = 25;
+  function filaLote(l, agora) {
+    var lote = [];
+    for (var k = 0; k < l.length && lote.length < FILA_LOTE_MAX; k++) {
+      if (filaVencido(l[k], agora)) break;
+      lote.push(l[k]);
+    }
+    return lote;
+  }
   async function filaProcessa() {
     if (_filaRodando || !APP.token || _sessaoCaiu) return;
     var l = filaLer();
     if (!l.length) { filaPinta(); return; }
     _filaRodando = true;
+    var umPorVez = false;
     try {
       while (l.length) {
         var it = l[0];
@@ -684,23 +711,29 @@
           try { await carregar(); desenhar(true); } catch (_) {}
           continue;
         }
-        var r = await gravar(filaDecodifica(it.patch), { raiz: it.raiz || undefined, daFila: true });
+        var lote = umPorVez ? [it] : filaLote(l, Date.now());
+        var r = lote.length > 1
+          ? await gravar(null, { lote: lote.map(function (x) { return { patch: filaDecodifica(x.patch), raiz: x.raiz || undefined }; }), daFila: true })
+          : await gravar(filaDecodifica(it.patch), { raiz: it.raiz || undefined, daFila: true });
         l = filaLer();
         var i = l.findIndex(function (x) { return x.uid === it.uid; });
         var destino = filaDestino(r, i >= 0 ? l[i] : it);
         if (destino === 'ok') {
-          if (i >= 0) { l.splice(i, 1); filaSalvar(l); }
+          var foram = lote.map(function (x) { return x.uid; });
+          l = l.filter(function (x) { return foram.indexOf(x.uid) < 0; });
+          filaSalvar(l);
           try { if (raiz.AXIS_ACOES && raiz.AXIS_ACOES.avisaRevertidos) raiz.AXIS_ACOES.avisaRevertidos(r); } catch (_) {}
-          if (l.length && temNovaSemCodigo()) { try { await carregar(); desenhar(true); } catch (_) {} }
+          // Demanda nova ganhou o numero AX: a tela o mostra ja, sem baixar a base (AX-2747 T-02).
+          if (l.length && temNovaSemCodigo()) { try { await adotarBase(r); desenhar(true); } catch (_) {} }
           if (!l.length) {
-            try { await carregar(); desenhar(true); } catch (_) {}
-            // So avisa quando demorou: no caminho normal o "Salvo." ja saiu na hora.
-            if (it.tent) toast('Alterações salvas no servidor.');
+            try { await adotarBase(r); desenhar(true); } catch (_) {}
+            filaConfirmou(lote);
           }
           continue;
         }
         // Outra aba ja tirou este item da fila (enviou ou descartou): nada a decidir aqui.
         if (i < 0) continue;
+        if (lote.length > 1 && destino === 'nao_salva') { umPorVez = true; continue; }
         if (destino === 'sessao' || destino === 'repete') {
           var tent = l[i].tent = (l[i].tent || 0) + 1;
           filaSalvar(l);
@@ -738,7 +771,10 @@
 
   async function api(action, extra) {
     var corpo = Object.assign({ action: action }, APP.token ? { token: APP.token } : APP.visao && chaveVisao() ? { chave: chaveVisao() } : {}, extra || {});
-    var r = await postar(corpo);
+    return lerResposta(await postar(corpo));
+  }
+  /** O corpo JSON da resposta, ou o erro com status e codigo (o mesmo de `api`). */
+  async function lerResposta(r) {
     var j = await r.json().catch(function () { return {}; });
     if (!r.ok) {
       var e = new Error(j.detail || j.error || ('HTTP ' + r.status));
@@ -775,11 +811,81 @@
     return raiz.HISTCLIENTE ? raiz.HISTCLIENTE.hidrata(j, WORKER, APP.token ? { token: APP.token } : APP.visao && chaveVisao() ? { chave: chaveVisao() } : {}) : Promise.resolve(j);
   }
 
+  /* A ABERTURA DIZ O QUE ESTA FAZENDO (27/12/2026, AX-2748 T-03): a primeira
+     leitura (9,4 MB) deixava a tela no esqueleto mudo, sem texto nem
+     progresso. Agora ela le a resposta aos pedacos e escreve no esqueleto
+     "Carregando a base de demandas… 3,2 de ~9,4 MB" (o total e o tamanho da
+     ultima abertura, guardado no navegador; na primeira vez, so o que chegou).
+     O historico e pedido junto, em paralelo (`HISTCLIENTE.adianta`). Sem
+     leitura aos pedacos no navegador, cai no `api('dados')` de sempre. */
+  var TAM_BASE_CHAVE = 'axis_base_bytes';
+  function credLeitura() {
+    return APP.token ? { token: APP.token } : APP.visao && chaveVisao() ? { chave: chaveVisao() } : {};
+  }
+  function cargaTexto(n, estimado) {
+    var mb = function (b) { return (b / 1048576).toFixed(1).replace('.', ','); };
+    if (!n) return 'Carregando a base de demandas…';
+    return 'Carregando a base de demandas… ' + mb(n) + (estimado && n <= estimado * 1.1 ? ' de ~' + mb(estimado) : '') + ' MB';
+  }
+  async function dadosComProgresso() {
+    var r = await postar(Object.assign({ action: 'dados' }, credLeitura()));
+    if (!r.ok || !r.body || typeof r.body.getReader !== 'function' || typeof TextDecoder === 'undefined') return lerResposta(r);
+    var estimado = 0;
+    try { estimado = Number(localStorage.getItem(TAM_BASE_CHAVE)) || 0; } catch (_) {}
+    var leitor = r.body.getReader(), partes = [], n = 0, ultimo = 0;
+    for (;;) {
+      var p = await leitor.read();
+      if (p.done) break;
+      partes.push(p.value);
+      n += p.value.length;
+      var agora = Date.now();
+      if (agora - ultimo > 250) {
+        ultimo = agora;
+        var el = typeof document !== 'undefined' && document.getElementById('axcarga');
+        if (el) el.textContent = cargaTexto(n, estimado);
+      }
+    }
+    var tudo = new Uint8Array(n), pos = 0;
+    partes.forEach(function (x) { tudo.set(x, pos); pos += x.length; });
+    try { localStorage.setItem(TAM_BASE_CHAVE, String(n)); } catch (_) {}
+    return JSON.parse(new TextDecoder('utf-8').decode(tudo));
+  }
   async function carregar() {
-    var j = await hidrata(await api('dados'));
+    var primeira = !APP.D;
+    if (primeira && raiz.HISTCLIENTE && raiz.HISTCLIENTE.adianta) raiz.HISTCLIENTE.adianta(WORKER, credLeitura());
+    var j = await hidrata(primeira ? await dadosComProgresso() : await api('dados'));
     APP.D = comFila(j);
     APP.carregadoEm = Date.now();
     return APP.D;
+  }
+
+  /* SEM BAIXAR A BASE DE NOVO DEPOIS DE GRAVAR (27/12/2026, AX-2747 T-02): a
+     gravacao ja leu a base fresca, aplicou a alteracao e recebeu do servidor os
+     codigos AX novos (`GRAVACAO.gravar` devolve isso em `r.base`). Reler ali
+     eram mais 9,4 MB, e a releitura de 30 s ainda baixava a mesma versao outra
+     vez. Agora a tela fica com `r.base` e:
+       - se o servidor CORRIGIU algo (revertidas, sem dev, sem projeto, sprint
+         ancorada...), a tela mostraria o que nao foi gravado: rele na hora;
+       - senao, a base guarda o `atualizado_em` da LEITURA, e a releitura de
+         30 s ve a versao gravada como nova e a baixa uma vez, em segundo plano,
+         sem o aviso de "mais novo no servidor" (`APP.salvoPorMim`). E ela que
+         traz o que o servidor normaliza e a trilha nova do historico.
+     Devolve true quando releu. */
+  var CORRECAO_DO_SERVIDOR = /_revertid[oa]s?$|^sem_dev$|^sem_projeto$|^devs_removidos$|^nascidas_no_backlog$|^sustentacao_na_sprint$|^sprints_ancoradas$/;
+  function servidorCorrigiu(resp) {
+    return Object.keys(resp || {}).some(function (k) {
+      if (!CORRECAO_DO_SERVIDOR.test(k)) return false;
+      var v = resp[k];
+      return Array.isArray(v) ? v.length > 0 : v && typeof v === 'object' ? Object.keys(v).length > 0 : !!v;
+    });
+  }
+  async function adotarBase(r) {
+    var resp = (r && r.resp) || {};
+    if (!r || !r.base || !Array.isArray(r.base.melhorias) || servidorCorrigiu(resp)) { await carregar(); return true; }
+    APP.D = comFila(await hidrata(r.base));
+    APP.carregadoEm = Date.now();
+    if (resp.atualizado_em) APP.salvoPorMim = resp.atualizado_em;
+    return false;
   }
 
   // ── Gravar (gravacao.js) ──────────────────────────────────────────────
@@ -831,7 +937,7 @@
     var r;
     try {
       r = await raiz.GRAVACAO.gravar({
-        papel: APP.papel, patch: patch, raiz: o.raiz, semPrevoo: !!o.semPrevoo,
+        papel: APP.papel, patch: patch, raiz: o.raiz, lote: o.lote, semPrevoo: !!o.semPrevoo,
         credenciais: APP.token ? { token: APP.token } : {},
         ler: function () { return api('dados'); },
         enviar: async function (corpo, replacer) {
@@ -858,8 +964,7 @@
     if (!r.ok && r.queda && !calado) return enfileira(patch, o);
     if (calado) return r;
     if (r.ok) {
-      APP.D = r.base;
-      try { await carregar(); } catch (_) {}
+      try { await adotarBase(r); } catch (_) { APP.D = r.base; }
       desenhar(true);
       if (o.ok !== false) toast(o.ok || 'Salvo.');
       var rs = r.resp || {};
@@ -878,12 +983,13 @@
 
   /** Guarda a alteracao na fila e ja a mostra na tela, como se tivesse gravado. */
   function enfileira(patch, o) {
-    filaEntra(patch, o.raiz, typeof o.ok === 'string' ? o.ok : '');
+    filaEntra(patch, o.raiz, typeof o.ok === 'string' ? o.ok : '', o.ok === false);
     try {
       if (APP.D && raiz.GRAVACAO && raiz.GRAVACAO.aplicar) APP.D = marcaSalvando(raiz.GRAVACAO.aplicar(APP.D, patch, o.raiz));
     } catch (_) {}
     desenhar(true);
-    if (o.ok !== false) toast(o.ok || 'Salvo.');
+    // O "Salvo." sai quando o servidor aceita (`filaConfirmou`, AX-2748 T-04).
+    if (o.ok !== false) toast(o.ok || 'Salvando…');
     return { ok: true, enfileirado: true, base: APP.D, resp: {} };
   }
 
@@ -892,12 +998,30 @@
   function visiveis() {
     return ((APP.D || {}).melhorias || []).filter(function (m) { return m && !m.oculto && !m.mesclado_em; });
   }
+  /* A ETAPA FICA NA MEMORIA POR DEMANDA E POR DIA (27/12/2026, AX-2748 T-04):
+     cada desenho perguntava a etapa das ~2.700 demandas varias vezes (o sino,
+     os filtros, as colunas), e a efetiva passa pelas contas de prazo. A
+     resposta so depende dos campos da demanda e do dia — e toda alteracao
+     (patch, fila, releitura) troca o OBJETO da demanda, nunca o edita no
+     lugar. Entao a memoria e por objeto (WeakMap: some junto com ele) e cai na
+     virada do dia. Sem ETAPA carregado, nada e guardado. */
+  var _etapaMemo = typeof WeakMap === 'function' ? new WeakMap() : null;
+  function memoEtapa(m, chave, f) {
+    if (!_etapaMemo || !m || typeof m !== 'object') return f();
+    var dia = hoje();
+    var e = _etapaMemo.get(m);
+    if (!e || e.dia !== dia) { e = { dia: dia }; _etapaMemo.set(m, e); }
+    if (!(chave in e)) e[chave] = f();
+    return e[chave];
+  }
   function etapaDe(m) {
-    return raiz.ETAPA ? raiz.ETAPA.efetiva(m, hoje()) : String(m.status_planejamento || 'backlog');
+    if (!raiz.ETAPA) return String(m.status_planejamento || 'backlog');
+    return memoEtapa(m, 'efetiva', function () { return raiz.ETAPA.efetiva(m, hoje()); });
   }
   /** A etapa sem a leitura de atraso: em que coluna o card mora. */
   function colunaDe(m) {
-    return raiz.ETAPA ? raiz.ETAPA.gravada(m, hoje()) : String(m.status_planejamento || 'backlog');
+    if (!raiz.ETAPA) return String(m.status_planejamento || 'backlog');
+    return memoEtapa(m, 'gravada', function () { return raiz.ETAPA.gravada(m, hoje()); });
   }
   function pausada(m) { return raiz.ETAPA ? raiz.ETAPA.pausada(m) : !!m.pausado_em; }
   function prazoDe(m) { return raiz.PRAZO ? raiz.PRAZO.prazoEfetivo(m, hoje()) : (m.entrega || ''); }
@@ -1686,6 +1810,7 @@
     if (_noVinculo) return;
     if (!APP.D) {
       raizEl.innerHTML = '<div class="app"><nav class="sb" aria-label="Menu principal">' + htmlMenu('') + '</nav><main class="main">' +
+        '<p id="axcarga" class="note" role="status" style="margin:0 0 4px">' + cargaTexto(0) + '</p>' +
         '<div class="sk" style="height:40px;width:420px;max-width:100%"></div><div class="sk" style="height:34px;width:260px"></div>' +
         '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr))">' + '<div class="sk" style="height:96px"></div>'.repeat(4) + '</div>' +
         '<div class="sk" style="height:320px"></div></main>' + htmlBarra('') + '</div>';
@@ -1855,12 +1980,20 @@
       if (!sha || sha !== APP.shaVisto) {
         var j = await api('dados');
         var d = decisaoDaReleitura((APP.D || {}).atualizado_em, j.atualizado_em, telaOcupada());
+        /* A VERSAO NOVA E A GRAVACAO DESTA TELA (AX-2747 T-02): a tela ja mostra o
+           que gravou (`adotarBase`); com algo aberto, espera a proxima volta em
+           vez de anunciar "mais novo no servidor" — sem gravar o sha, ela rele
+           assim que a tela liberar. */
+        if (d === 'aviso' && APP.salvoPorMim && j.atualizado_em === APP.salvoPorMim) d = 'espera';
         if (d === 'rele' && !_naFila && (APP.token || APP.visao)) {
           APP.D = comFila(await hidrata(j));
           APP.carregadoEm = Date.now();
           _novoNoServidor = false;
+          APP.salvoPorMim = '';
           if (sha) APP.shaVisto = sha;
           desenhar(true);
+        } else if (d === 'espera') {
+          /* nada: a proxima volta rele */
         } else {
           avisaNovo(d === 'aviso');
           if (sha && d === 'nada') APP.shaVisto = sha;

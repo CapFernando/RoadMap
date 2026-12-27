@@ -1329,7 +1329,8 @@
       else if (r.campo === 'homologacao' || r.campo === 'solicitante') abrirItem(m);
       return;
     }
-    if (OCUPADO) return;
+    // O clique na trava avisa em vez de sumir calado (AX-2748 T-02).
+    if (OCUPADO) { H.toast('Aguarde: a ação anterior ainda está gravando.'); return; }
     OCUPADO = true;
     try {
       if (r.via === 'mover') {
