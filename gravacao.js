@@ -81,15 +81,101 @@
     return { base: atual, orfaos: perdidos };
   }
 
+  /* ═══ SO A ALTERACAO NO FIO (27/12/2026) ═══════════════════════════════════
+     Ler a base e manda-la de volta eram 10 MB em cada sentido (15 s ou mais numa
+     conexao comum). Com `o.tela()` — a base do servidor que a tela ja tem, SEM
+     as alteracoes pendentes —, vai so o lote, e o servidor faz a mesma soma
+     sobre a base fresca DELE (acoes `publish-lote`/`dev-publish-lote`).
+
+     O CAMINHO DE SEMPRE E A RESERVA. `null` aqui = "grave como antes":
+       - a tela nao tem a base, ou o lote nao cabe nela (a leitura fresca decide);
+       - o pre-voo acusou algo na base da tela, que pode estar velha: quem
+         confirma e o pre-voo sobre a base fresca;
+       - o Worker ainda nao conhece a acao (`acao_invalida`).
+     Falha do servidor (5xx) volta como hoje, para a fila repetir, e as proximas
+     tentativas usam o caminho de sempre por um tempo. */
+  var LOTE_PAUSA_MS = 5 * 60 * 1000;
+  var _semLoteAte = 0;
+  function agoraMs() { return Date.now(); }
+  /** Lote da tela -> lote do fio: o `undefined`, que apaga o campo, vira `apaga`. */
+  function loteNoFio(lote) {
+    return (lote || []).map(function (it) {
+      var patch = {}, apaga = {};
+      Object.keys(it.patch || {}).forEach(function (id) {
+        var p = it.patch[id], fora = [];
+        patch[id] = p;
+        Object.keys(p || {}).forEach(function (k) { if (p[k] === undefined) fora.push(k); });
+        if (fora.length) apaga[id] = fora;
+      });
+      var saida = { patch: patch };
+      if (Object.keys(apaga).length) saida.apaga = apaga;
+      if (it.raiz) saida.raiz = it.raiz;
+      return saida;
+    });
+  }
+  function semTrilhaNaTela(base) {
+    return Object.assign({}, base, { melhorias: base.melhorias.map(function (m) {
+      if (!m || !('historico' in m)) return m;
+      var n = Object.assign({}, m); delete n.historico; return n;
+    }) });
+  }
+  function resultado(resp, depois) {
+    // Codigo AX- que o servidor deu a demanda nova volta para a base local.
+    Object.keys(resp.codigos || {}).forEach(function (id) {
+      var m = depois.melhorias.find(function (x) { return x.id === id; });
+      if (m && !m.codigo) m.codigo = resp.codigos[id];
+    });
+    Object.keys(resp.codigos_projeto || {}).forEach(function (id) {
+      var p = (depois.projetos || []).find(function (x) { return x.id === id; });
+      if (p && !p.codigo) p.codigo = resp.codigos_projeto[id];
+    });
+    return { ok: true, resp: resp, base: depois };
+  }
+  function recusado(r) {
+    var c = r.corpo || {};
+    return { ok: false, status: r.status, erro: c.detail || c.error || ('HTTP ' + r.status),
+             codigo: c.error || '', itens: Array.isArray(c.itens) ? c.itens : [] };
+  }
+  async function gravarLote(o, lote) {
+    if (typeof o.tela !== 'function' || agoraMs() < _semLoteAte) return null;
+    var base = o.tela();
+    if (!base || !Array.isArray(base.melhorias) || !base.melhorias.length) return null;
+    if (lote.some(function (it) { return it.raiz && 'melhorias' in it.raiz; })) return null;
+    var feito = aplicarLote(semTrilhaNaTela(base), lote);
+    if (feito.orfaos.length) return null;
+    var PV = raiz.PREVOO;
+    if (PV && PV.primeiro && !o.semPrevoo && PV.primeiro(feito.base, { melhorias: base.melhorias }, {})) return null;
+    var corpo = Object.assign({ action: o.papel === 'admin' ? 'publish-lote' : 'dev-publish-lote',
+                                lote: loteNoFio(lote), sem_trilha: true }, o.credenciais || {});
+    var replacer = raiz.PUBLICACAO ? raiz.PUBLICACAO.semTrilha : undefined;
+    var r;
+    for (var vez = 1; vez <= 2; vez++) {
+      r = await o.enviar(corpo, replacer);
+      if (!(r.status === 409 && r.corpo && r.corpo.error === 'conflito')) break;
+    }
+    var cod = (r.corpo || {}).error || '';
+    if (r.status === 400 && cod === 'acao_invalida') { _semLoteAte = agoraMs() + LOTE_PAUSA_MS; return null; }
+    if (r.status === 409 && cod === 'demanda_sumiu') return { ok: false, erro: r.corpo.detail, ids: r.corpo.ids || [] };
+    if (r.status < 200 || r.status >= 300) {
+      if (r.status >= 500) _semLoteAte = agoraMs() + LOTE_PAUSA_MS;
+      return recusado(r);
+    }
+    return resultado(r.corpo || {}, feito.base);
+  }
+
   /** Grava. `o`: { ler(): Promise<base>, enviar(corpo, replacer): Promise<{status, corpo}>,
-   *  papel, patch, raiz, lote, credenciais }. Devolve { ok, resp, base, falta, erro, status, itens }. */
+   *  papel, patch, raiz, lote, credenciais, tela()? }. Devolve { ok, resp, base, falta, erro, status, itens }. */
   async function gravar(o, _tentativa) {
     var tentativa = _tentativa || 1;
+    var lote = Array.isArray(o.lote) && o.lote.length ? o.lote : [{ patch: o.patch, raiz: o.raiz }];
+    if (tentativa === 1) {
+      var direto = await gravarLote(o, lote);
+      if (direto) return direto;
+    }
     var base = await o.ler();
     if (!base || !Array.isArray(base.melhorias) || !base.melhorias.length) {
       return { ok: false, erro: 'Gravação abortada por segurança: a leitura do servidor veio vazia.' };
     }
-    var lote = Array.isArray(o.lote) && o.lote.length ? o.lote : [{ patch: o.patch, raiz: o.raiz }];
     var feito = aplicarLote(base, lote);
     var perdidos = feito.orfaos;
     if (perdidos.length) {
@@ -112,24 +198,12 @@
       return gravar(o, 2);
     }
     if (r.status < 200 || r.status >= 300) {
-      var c = r.corpo || {};
-      return { ok: false, status: r.status, erro: c.detail || c.error || ('HTTP ' + r.status),
-               codigo: c.error || '', itens: Array.isArray(c.itens) ? c.itens : [] };
+      return recusado(r);
     }
-    var resp = r.corpo || {};
-    // Codigo AX- que o servidor deu a demanda nova volta para a base local.
-    Object.keys(resp.codigos || {}).forEach(function (id) {
-      var m = depois.melhorias.find(function (x) { return x.id === id; });
-      if (m && !m.codigo) m.codigo = resp.codigos[id];
-    });
-    Object.keys(resp.codigos_projeto || {}).forEach(function (id) {
-      var p = (depois.projetos || []).find(function (x) { return x.id === id; });
-      if (p && !p.codigo) p.codigo = resp.codigos_projeto[id];
-    });
-    return { ok: true, resp: resp, base: depois };
+    return resultado(r.corpo || {}, depois);
   }
 
-  var api = { aplicar: aplicar, aplicarLote: aplicarLote, orfaos: orfaos, gravar: gravar };
+  var api = { aplicar: aplicar, aplicarLote: aplicarLote, orfaos: orfaos, loteNoFio: loteNoFio, gravar: gravar };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else raiz.GRAVACAO = api;
 }(typeof window !== 'undefined' ? window : this));

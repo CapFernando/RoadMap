@@ -18,6 +18,8 @@
 //   • { action:'auth', senha }            → valida a senha (login do Admin)
 //   • { action:'publish', senha, data }   → grava o estado completo (Admin)
 //   • { action:'dev-publish', senha, data } → grava o estado completo (Painel Dev)
+//   • { action:'publish-lote' | 'dev-publish-lote', token, lote } → as MESMAS duas rotas,
+//     recebendo so as alteracoes: o servidor monta o estado completo (ver `loteParaCorpo`)
 //   • { action:'poker-*', ... }           → planning poker (D1: binding POKER_DB)
 //        poker-estado leva `participante` como sinal de vida; poker-sair remove
 //   • { melhoria, novosTemas }            → sugestão pública (dash) — só adiciona no Backlog
@@ -1432,6 +1434,7 @@ async function espelhoUltima(db) {
  * valer; recusou: a proxima leitura busca o atual (as rotas que releem e
  * reaplicam continuam funcionando). Leitura com `ref=` e pasta passam direto. */
 function ghFixo(cru) {
+  let umaVez = null;   // { sha, buf }: o blob lido com `guarda: true`, entregue de novo UMA vez nesta requisicao
   const base = new Map();   // caminho -> metadados do arquivo (com o sha) lidos nesta requisicao
   const caminhoDe = (path) => {
     const m = /^contents\/([^?]+)(?:\?(.*))?$/.exec(String(path || ''));
@@ -1468,6 +1471,21 @@ function ghFixo(cru) {
       /* O BLOB GUARDADO (`BLOB_MEMO`, AX-2740): so quem pede `memo: true` — a
          rota `dados` — le e guarda. O `typeof` deixa esta funcao rodar sozinha
          nas invariantes, onde a memoria nao existe. */
+      /* `guarda: true` (gravacao em lote): a rota monta o corpo com esta leitura e
+         logo em seguida le a base de novo para conferir. O sha e o mesmo, entao o
+         conteudo tambem: a segunda leitura sai daqui, sem outra ida ao GitHub. */
+      if (umaVez && umaVez.sha === meta.sha) {
+        const b = umaVez.buf;
+        umaVez = null;
+        return new Response(b, { status: 200, headers: { 'Content-Type': 'application/vnd.github.raw; charset=utf-8' } });
+      }
+      if (opts.guarda === true) {
+        const rg = await cru('git/blobs/' + meta.sha, { headers: { Accept: 'application/vnd.github.raw' } });
+        if (!rg.ok) return rg;
+        const bg = await rg.arrayBuffer();
+        umaVez = { sha: meta.sha, buf: bg };
+        return new Response(bg, { status: 200, headers: { 'Content-Type': 'application/vnd.github.raw; charset=utf-8' } });
+      }
       const memo = opts.memo === true && typeof BLOB_MEMO !== 'undefined' ? BLOB_MEMO : null;
       if (memo && memo.has(meta.sha)) return blobResp(memo.get(meta.sha));
       const optsCru = Object.assign({}, opts, { headers: Object.assign({}, opts.headers || {}, { Accept: 'application/vnd.github.raw' }) });
@@ -6551,6 +6569,81 @@ function baseMudou(shaLido, shaAgora) {
   return !!shaLido && !!shaAgora && String(shaLido) !== String(shaAgora);
 }
 
+/* ═══ A GRAVACAO QUE RECEBE SO A ALTERACAO (27/12/2026) ════════════════════
+ *
+ * MEDIDO em 27/12/2026: a tela levava 2 a 3 s para baixar a base e 12 a 14 s
+ * para manda-la de volta (10 MB) a cada campo alterado. O envio era a maior
+ * parte do "Salvando…".
+ *
+ * NENHUMA REGRA MORA AQUI. A tela fazia base fresca + alteracoes = `data`, e
+ * mandava `data` para `publish`/`dev-publish`. Agora quem faz essa soma e o
+ * servidor, e o corpo resultante entra NA MESMA ROTA, com as mesmas travas, a
+ * mesma resposta e a mesma mensagem de commit. `publish` e `dev-publish`
+ * seguem aceitando o estado completo, como sempre.
+ *
+ * `lote` = [{ patch: { id: { campo: valor } }, apaga: { id: [campo] }, raiz: { chave: valor } }].
+ * `apaga` existe porque o JSON perde o `undefined`, que no patch da tela apaga
+ * o campo. A soma e a do `aplicarLote` do gravacao.js (o Worker nao importa
+ * nada); a suite executa as duas lado a lado. */
+const ACOES_LOTE = { 'publish-lote': 'publish', 'dev-publish-lote': 'dev-publish' };
+const LOTE_MAX = 200;
+function loteValido(lote) {
+  const obj = x => x == null || (typeof x === 'object' && !Array.isArray(x));
+  return Array.isArray(lote) && lote.length > 0 && lote.length <= LOTE_MAX &&
+    lote.every(it => it && typeof it === 'object' && obj(it.patch) && obj(it.apaga) && obj(it.raiz));
+}
+/** Base + lote -> { data, orfaos }. Troca a lista de demandas da `base` recebida. */
+function aplicaLoteNaBase(base, lote) {
+  const onde = new Map();
+  const lista = (base.melhorias || []).slice();
+  lista.forEach((m, i) => { if (m && m.id != null) { const k = String(m.id); if (!onde.has(k)) onde.set(k, []); onde.get(k).push(i); } });
+  const orfaos = [];
+  let data = Object.assign({}, base, { melhorias: lista });
+  for (const it of lote) {
+    const patch = it.patch || {}, apaga = it.apaga || {};
+    const ids = [...new Set(Object.keys(patch).concat(Object.keys(apaga)))];
+    for (const id of ids) {
+      const p = patch[id], fora = Array.isArray(apaga[id]) ? apaga[id] : [];
+      if (onde.has(id)) {
+        for (const i of onde.get(id)) {
+          const novo = Object.assign({}, data.melhorias[i], p);
+          fora.forEach(k => { delete novo[k]; });
+          data.melhorias[i] = novo;
+        }
+      } else if (p && p.id === id && typeof p.titulo === 'string' && p.titulo.trim()) {
+        onde.set(id, [data.melhorias.length]);
+        data.melhorias.push(Object.assign({}, p));
+      } else if (!orfaos.includes(id)) orfaos.push(id);
+    }
+    if (it.raiz) {
+      const lst = data.melhorias;
+      data = Object.assign({}, data, it.raiz);
+      if (data.melhorias !== lst) return { data, orfaos, invalido: true };   // a lista de demandas nao se troca por aqui
+    }
+  }
+  return { data, orfaos };
+}
+/** Le a base e transforma o corpo do lote no corpo da rota de sempre.
+ *  Devolve a recusa pronta, ou null quando `body` ja pode seguir. */
+async function loteParaCorpo(gh, body, headers) {
+  if (!loteValido(body.lote)) return json({ error: 'dados invalidos' }, 400, headers);
+  const res = await gh('contents/' + FILE_PATH + '?raw=' + Date.now(), { headers: { Accept: 'application/vnd.github.raw' }, guarda: true });
+  if (!res.ok) return json({ error: 'Falha ao ler dados' }, 502, headers);
+  const base = JSON.parse(await res.text());
+  if (!base || !Array.isArray(base.melhorias) || !base.melhorias.length) return json({ error: 'Falha ao ler dados' }, 502, headers);
+  const feito = aplicaLoteNaBase(base, body.lote);
+  if (feito.invalido) return json({ error: 'dados invalidos' }, 400, headers);
+  if (feito.orfaos.length) {
+    return json({ error: 'demanda_sumiu', ids: feito.orfaos,
+                  detail: 'A demanda foi apagada ou mesclada por outra pessoa enquanto a tela estava aberta.' }, 409, headers);
+  }
+  body.data = feito.data;
+  body.base = base.atualizado_em || null;
+  body.action = ACOES_LOTE[body.action];
+  delete body.lote;
+  return null;
+}
+
 async function gravaTexto(gh, caminho, texto, mensagem) {
   const erro = (etapa, r, corpo) => ({
     ok: false, etapa,
@@ -6559,14 +6652,18 @@ async function gravaTexto(gh, caminho, texto, mensagem) {
 
   // O ramo padrao do repositorio, e nao 'main' chutado: repo de dados criado
   // antes de 2020 ainda se chama 'master', e o chute falharia so em producao.
-  const infoRes = await gh('');
+  /* O ramo e o blob nao dependem um do outro: vao juntos. A ponta do ramo segue
+     lida DEPOIS do envio do blob, que e o demorado — le-la antes alargaria a
+     janela em que outra gravacao entra e vira conflito. */
+  const [infoRes, blobRes] = await Promise.all([
+    gh(''),
+    gh('git/blobs', {
+      method: 'POST',
+      body: JSON.stringify({ content: texto, encoding: 'utf-8' }),
+    }),
+  ]);
   if (!infoRes.ok) return erro('repo', infoRes, await infoRes.text());
   const ramo = (await infoRes.json()).default_branch || 'main';
-
-  const blobRes = await gh('git/blobs', {
-    method: 'POST',
-    body: JSON.stringify({ content: texto, encoding: 'utf-8' }),
-  });
   if (!blobRes.ok) return erro('blob', blobRes, await blobRes.text());
   const blobSha = (await blobRes.json()).sha;
 
@@ -6574,7 +6671,12 @@ async function gravaTexto(gh, caminho, texto, mensagem) {
   if (!refRes.ok) return erro('ref', refRes, await refRes.text());
   const commitAtual = (await refRes.json()).object.sha;
 
-  const commitRes = await gh('git/commits/' + commitAtual);
+  // O commit da ponta e o arquivo nele: duas leituras do mesmo commit, juntas.
+  const lido = gh.base && gh.base.get(caminho);
+  const [commitRes, agoraRes] = await Promise.all([
+    gh('git/commits/' + commitAtual),
+    lido && lido.sha ? gh('contents/' + caminho + '?ref=' + commitAtual) : null,
+  ]);
   if (!commitRes.ok) return erro('commit-atual', commitRes, await commitRes.text());
   const treeAtual = (await commitRes.json()).tree.sha;
 
@@ -6582,9 +6684,7 @@ async function gravaTexto(gh, caminho, texto, mensagem) {
      conferiu e mesclou e o do `sha` lido; se no commit da ponta o arquivo e
      outro, gravar por cima apagaria o que entrou no meio. Vira conflito, o
      mesmo desfecho do "not a fast forward" abaixo. */
-  const lido = gh.base && gh.base.get(caminho);
-  if (lido && lido.sha) {
-    const agoraRes = await gh('contents/' + caminho + '?ref=' + commitAtual);
+  if (agoraRes) {
     if (!agoraRes.ok) return erro('base', agoraRes, await agoraRes.text());
     const agora = await agoraRes.json();
     if (baseMudou(lido.sha, agora && agora.sha)) {
@@ -7727,7 +7827,7 @@ async function rotear(request, env, _histFila) {
      * novo de graca. Os dois juntos: cada pessoa com o seu, e o conjunto com um
      * teto que so uma coleta em massa alcanca. */
     const ip = request.headers.get('CF-Connecting-IP') || 'sem-ip';
-    const acaoLim = body.action || 'sugestao';
+    const acaoLim = ACOES_LOTE[body.action] || body.action || 'sugestao';   // o lote divide o freio com a rota dele
     const tk = String(body.token || '');
     const chaveLim = tk ? 'u:' + tk.slice(0, 32) : 'ip:' + ip;
     if (await limiteExcedido(env, chaveLim, acaoLim)) {
@@ -12639,6 +12739,14 @@ async function rotear(request, env, _histFila) {
     }
 
     // ── Publicação do Admin (estado completo) ──
+    /* SO A ALTERACAO NO CORPO: monta o estado completo e segue na rota de sempre,
+       logo abaixo. A credencial vem antes de ler a base. */
+    if (Object.prototype.hasOwnProperty.call(ACOES_LOTE, body.action)) {
+      if (!(await (body.action === 'publish-lote' ? ehAdmin() : ehDev()))) return json({ error: 'senha' }, 401, headers);
+      const recusaLote = await loteParaCorpo(gh, body, headers);
+      if (recusaLote) return recusaLote;
+    }
+
     if (body.action === 'publish') {
       // admin por conta (token) ou pela senha compartilhada, durante a transicao
       if (!(await ehAdmin())) return json({ error: 'senha' }, 401, headers);

@@ -34018,6 +34018,134 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     }
   }
 
+  /* SO A ALTERACAO NO FIO (27/12/2026): `publish-lote`/`dev-publish-lote` tem de
+     dar EXATAMENTE o que `publish`/`dev-publish` dao. ESTE BLOCO EXECUTA o
+     worker.js inteiro contra um GitHub simulado, pelos dois caminhos, e compara
+     o arquivo gravado, a mensagem do commit, a resposta e o que a tela recebe.
+     Com `BASE_REAL=<melhorias.json>` roda sobre uma copia da base de verdade. */
+  sec('Gravacao so com a alteracao: mesmo resultado do estado completo');
+  {
+    const G = require('./gravacao.js');
+    const fonteW = lerTela('cloudflare-worker/worker.js');
+    ok((fonteW.match(/^export default \{/gm) || []).length === 1, 'o Worker tem um export default so (o recorte do teste depende disso)');
+    const T0 = Date.parse('2026-12-28T13:00:00.000Z');
+    class DataFixa extends Date { constructor(...a) { if (a.length) super(...a); else super(T0); } static now() { return T0; } }
+    const carregaWorker = (fetchF) => new Function('fetch', 'Date', 'console', fonteW.replace(/^export default \{/m, 'return {'))(
+      fetchF, DataFixa, { log() {}, warn() {}, error() {} });
+    const semente = () => JSON.stringify({ atualizado_em: '2026-12-27T10:00:00.000Z',
+      temas: [{ id: 't1', nome: 'AXCred' }], projetos: [{ id: 'p1', codigo: 'EP-001', nome: 'P' }], sprints: [], desenvolvedores: ['Ana', 'Bia'], feriados: [],
+      melhorias: Array.from({ length: 30 }, (_, i) => ({ id: 'm' + i, codigo: 'AX-' + String(i + 1).padStart(3, '0'), titulo: 'Demanda ' + i, tema_id: 't1', dev: 'Ana',
+        solicitante: 'Caio', tipo: 'evolucao', status: 'recebida', status_planejamento: 'backlog', criado_em: '2026-12-01T10:00:00.000Z', observacao: 'obs ' + i })) });
+    const BASE = process.env.BASE_REAL ? fs.readFileSync(process.env.BASE_REAL, 'utf8') : semente();
+    /** GitHub de mentira: um arquivo, com sha, blob, arvore e ponta do ramo. */
+    const mundo = (op = {}) => {
+      const g = { texto: BASE, sha: 's0', ponta: 'c0', blobs: { s0: BASE }, commits: [], idas: [], n: 0 };
+      const r = (o, status = 200) => new Response(typeof o === 'string' ? o : JSON.stringify(o), { status });
+      const entra = () => { const b = JSON.parse(g.texto); op.intruso(b); b.atualizado_em = '2026-12-28T12:59:59.000Z'; g.texto = JSON.stringify(b); g.sha = 'sX'; g.blobs.sX = g.texto; g.ponta = 'cX'; };
+      g.worker = carregaWorker(async (url, o = {}) => {
+        const p = String(url).replace(/^https:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+\/?/, ''), met = String(o.method || 'GET');
+        g.idas.push(met + ' ' + p.split('?')[0]);
+        if (p === '') return r({ default_branch: 'main' });
+        if (/^contents\/data\/melhorias\.json/.test(p)) return r({ type: 'file', sha: g.sha });
+        if (/^contents\//.test(p)) return r({ message: 'Not Found' }, 404);
+        if (met === 'POST' && p === 'git/blobs') { const s = 'b' + (++g.n); g.blobs[s] = JSON.parse(o.body).content; if (op.intruso && !g.jaEntrou) { g.jaEntrou = true; entra(); } return r({ sha: s }, 201); }
+        if (/^git\/blobs\//.test(p)) return r(g.blobs[p.slice(10)]);
+        if (/^git\/ref\//.test(p)) return r({ object: { sha: g.ponta } });
+        if (met === 'POST' && p === 'git/trees') { g.arvore = JSON.parse(o.body).tree[0].sha; return r({ sha: 'arv' }, 201); }
+        if (met === 'POST' && p === 'git/commits') { g.msg = JSON.parse(o.body).message; return r({ sha: 'c' + (++g.n) }, 201); }
+        if (/^git\/commits\//.test(p)) return r({ tree: { sha: 'arv0' } });
+        if (met === 'PATCH') { g.sha = g.arvore; g.texto = g.blobs[g.sha]; g.commits.push(g.msg); g.ponta = JSON.parse(o.body).sha; return r({}); }
+        return r({ message: 'rota ' + met + ' ' + p }, 500);
+      });
+      g.chama = async (corpo, replacer) => {
+        const txt = JSON.stringify(corpo, replacer);
+        const resp = await g.worker.fetch(new Request('https://w.test/', { method: 'POST', body: txt, headers: { 'Content-Type': 'application/json', 'content-length': String(Buffer.byteLength(txt)) } }),
+          { ADMIN_SENHA: 'adm', DEV_SENHA: 'dev', GH_TOKEN: 'x' }, {});
+        return { status: resp.status, corpo: await resp.json().catch(() => ({})), bytes: txt.length };
+      };
+      return g;
+    };
+    const grava = async (papel, lote, op = {}) => {
+      const g = mundo(op), env = [];
+      const cred = { senha: op.senha || (papel === 'admin' ? 'adm' : 'dev') };
+      const o = { papel, lote, credenciais: cred, ler: async () => { env.push('dados'); return JSON.parse(g.texto); },
+                  enviar: async (c, rep) => { const r = await g.chama(op.velho && /-lote$/.test(c.action) ? { action: 'nao-existe' } : c, rep); env.push(c.action + ':' + r.status); g.bytes = r.bytes; return r; } };
+      if (op.direto) o.tela = () => JSON.parse(op.tela || BASE);
+      const r = await G.gravar(o);
+      return { r, g, env };
+    };
+    const v = JSON.parse(BASE).melhorias.filter((m) => m && !m.oculto && !m.mesclado_em && !m.parent_id);
+    const deB = v.filter((m) => m.status_planejamento === 'backlog'), a = deB[0].id, b = deB[1].id, c = v[v.length - 1].id;
+    const nova = { id: 'nova1', titulo: 'Demanda nova do teste de lote', tema_id: JSON.parse(BASE).temas[0].id, solicitante: 'Caio', status_planejamento: 'backlog', status: 'recebida', dev: '', criado_em: '2026-12-28T13:00:00.000Z', vazio: undefined };
+    const CASOS = [
+      ['campo simples', [{ patch: { [a]: { observacao: 'mudou "aspas" ção 🙂' } } }]],
+      ['campo apagado (undefined)', [{ patch: { [a]: { observacao: undefined, titulo: 'Título novo do teste' } } }]],
+      ['demanda nova e outra alteracao nela, no mesmo lote', [{ patch: { nova1: nova } }, { patch: { nova1: { dev: 'Ana', prioridade: 'alta' }, [b]: { impacto: 'alto' } } }]],
+      ['chave do topo', [{ patch: {}, raiz: { ausencias: [{ dev: 'Ana', de: '2026-12-28' }] } }]],
+      ['varias demandas e o mesmo campo duas vezes', [{ patch: { [a]: { prioridade: 'baixa' } } }, { patch: { [a]: { prioridade: 'alta' }, [c]: { observacao: 'x' } } }]],
+      ['planejar sem sprint (o admin pode, o dev nao)', [{ patch: { [a]: { status_planejamento: 'planejado', sprint_po: '' } } }]],
+      ['recusa de regra: concluir sem horas', [{ patch: { [a]: { status_planejamento: 'concluido' } } }]],
+      ['titulo repetido', [{ patch: { nova1: Object.assign({}, nova, { titulo: v[0].titulo }) } }]],
+      ['demanda que sumiu', [{ patch: { nao_existe: { dev: 'Ana' } } }]],
+    ];
+    const igual = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+    registra((async () => {
+      let gravados = 0, recusados = 0;
+      for (const papel of ['admin', 'dev']) for (const [nome, lote] of CASOS) {
+        const velho = await grava(papel, lote), novo = await grava(papel, lote, { direto: true });
+        const dif = [];
+        if (velho.g.texto !== novo.g.texto) dif.push('arquivo');
+        if (!igual(velho.g.commits, novo.g.commits)) dif.push('commit');
+        if (!igual(velho.r.resp, novo.r.resp)) dif.push('resposta');
+        ['ok', 'status', 'codigo', 'erro', 'itens', 'ids', 'falta'].forEach((k) => { if (!igual(velho.r[k], novo.r[k])) dif.push(k); });
+        if (!igual(velho.r.base, novo.r.base)) dif.push('base da tela');
+        if (velho.g.commits.length) gravados++; else recusados++;
+        ok(!dif.length, papel + ': ' + nome + ' — os dois caminhos dao o mesmo', dif.length ? dif.join(', ') + ' ' + JSON.stringify([velho.r.erro, novo.r.erro, velho.env, novo.env]).slice(0, 500) : (velho.r.ok ? 'gravou' : 'recusou: ' + String(velho.r.erro).slice(0, 60)));
+      }
+      ok(gravados >= 8 && recusados >= 6, 'os casos cobrem gravacao e recusa', gravados + ' gravados, ' + recusados + ' recusados');
+      const leve = await grava('dev', CASOS[0][1], { direto: true });
+      ok(leve.env.join() === 'dev-publish-lote:200' && leve.g.bytes < 1000 && leve.g.idas.filter((x) => /^GET git\/blobs\//.test(x)).length === 1,
+         'o caminho novo nao baixa a base, envia so a alteracao, e o Worker busca o conteudo uma vez so', leve.g.bytes + ' bytes; ' + leve.env.join());
+      // Worker antigo no ar: cai no caminho de sempre e grava.
+      const antigo = await grava('dev', CASOS[0][1], { direto: true, velho: true });
+      ok(antigo.r.ok && antigo.env.join() === 'dev-publish-lote:400,dados,dev-publish:200', 'Worker que nao conhece a acao: a tela grava pelo caminho de sempre', antigo.env.join());
+      const seguinte = await grava('dev', CASOS[0][1], { direto: true });
+      ok(seguinte.env.join() === 'dados,dev-publish:200', 'e nao insiste na acao nova a cada gravacao', seguinte.env.join());
+    })().then(async () => {
+      // gravacao.js recarregado (a pausa acima e por pagina) para os casos de corrida, credencial e tela velha.
+      delete require.cache[require.resolve('./gravacao.js')];
+      const G2 = require('./gravacao.js');
+      const envia = (g, env) => async (corpoF, rep) => { const r = await g.chama(corpoF, rep); env.push(corpoF.action + ':' + r.status); return r; };
+      // Outra pessoa grava OUTRA demanda no meio: as duas alteracoes ficam.
+      const g = mundo({ intruso: (x) => { x.melhorias.find((m) => m.id === b).observacao = 'do outro'; } }), env = [];
+      const r = await G2.gravar({ papel: 'dev', patch: { [a]: { observacao: 'meu' } }, credenciais: { senha: 'dev' }, tela: () => JSON.parse(BASE), ler: async () => JSON.parse(g.texto), enviar: envia(g, env) });
+      const fim = JSON.parse(g.texto).melhorias;
+      ok(r.ok && fim.find((m) => m.id === a).observacao === 'meu' && fim.find((m) => m.id === b).observacao === 'do outro', 'corrida: outra gravacao no meio nao e apagada, e a minha entra', env.join());
+      // Tela velha: o que outra pessoa ja tinha gravado antes nao volta atras.
+      const g3 = mundo(), env3 = [], velha = JSON.parse(BASE);
+      velha.melhorias.find((m) => m.id === b).observacao = 'valor velho da tela';
+      const r3 = await G2.gravar({ papel: 'dev', patch: { [a]: { observacao: 'meu' } }, credenciais: { senha: 'dev' }, tela: () => velha, ler: async () => JSON.parse(g3.texto), enviar: envia(g3, env3) });
+      ok(r3.ok && JSON.parse(g3.texto).melhorias.find((m) => m.id === b).observacao === JSON.parse(BASE).melhorias.find((m) => m.id === b).observacao, 'tela desatualizada: so o campo alterado vai ao servidor, nada velho e regravado');
+      // Credencial e corpo invalido: recusa sem ler a base; dev nao usa a acao do admin.
+      const g4 = mundo();
+      const semCred = await g4.chama({ action: 'dev-publish-lote', senha: 'errada', lote: [{ patch: {} }] });
+      const devAdm = await g4.chama({ action: 'publish-lote', senha: 'dev', lote: [{ patch: {} }] });
+      const ruins = [];
+      for (const l of [undefined, [], 'x', [null], [{ patch: [] }], [{ patch: 1 }], Array(201).fill({ patch: {} })]) ruins.push((await g4.chama({ action: 'publish-lote', senha: 'adm', lote: l })).status);
+      ok(semCred.status === 401 && devAdm.status === 401 && ruins.every((s) => s === 400) && !g4.idas.length, 'lote: credencial conferida e corpo invalido recusado antes de ir ao GitHub', JSON.stringify([semCred.status, devAdm.status, ruins, g4.idas]));
+      const troca = await g4.chama({ action: 'publish-lote', senha: 'adm', lote: [{ patch: {}, raiz: { melhorias: [] } }] });
+      ok(troca.status === 400 && !g4.commits.length, 'lote: a lista de demandas nao se troca pela chave do topo');
+      // Servidor fora: volta como falha do servidor (a fila repete) e a proxima usa o caminho de sempre.
+      const env5 = [], falha = { papel: 'dev', patch: { [a]: { observacao: 'z' } }, credenciais: {}, tela: () => JSON.parse(BASE), ler: async () => { env5.push('dados'); return JSON.parse(BASE); },
+        enviar: async (x) => { env5.push(x.action); return { status: 503, corpo: {} }; } };
+      const f1 = await G2.gravar(falha), f2 = await G2.gravar(falha);
+      ok(!f1.ok && f1.status === 503 && !f2.ok && env5.join() === 'dev-publish-lote,dados,dev-publish', 'servidor fora: a falha volta com o status, e a tentativa seguinte vai pelo caminho de sempre', env5.join());
+    }));
+    const AXL = fs.readFileSync(__dirname + '/axis-app.js', 'utf8');
+    ok(/APP\.servidor = D;/.test(corpo(AXL, 'function comFila(D) {') || '') && /tela: function \(\) \{ return APP\.D \? APP\.servidor : null; \}/.test(AXL),
+       'a tela guarda a base do servidor sem a fila por cima, e e ela que serve de "antes" no pre-voo');
+  }
+
   Promise.all(pendentes).then(() => {
     console.log('\n' + (falhas ? falhas + ' INVARIANTE(S) VIOLADA(S)' : 'todas as invariantes de pe'));
     process.exit(falhas ? 1 : 0);
