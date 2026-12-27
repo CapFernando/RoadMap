@@ -31408,7 +31408,9 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       }));
     }
     const AC = require('fs').readFileSync(__dirname + '/axis-acoes.js', 'utf8');
-    ok(!/fetch\((AX\.)?WORKER/.test(AXA.replace(fP || '', '')) && !/fetch\(AX\.WORKER/.test(AC),
+    // O registro de erros (AX-2751) fica de fora DE PROPOSITO: vai por tras, uma vez, sem repetir.
+    const fRegErro = corpo(AXA, 'function registraErro(o) {') || '';
+    ok(!/fetch\((AX\.)?WORKER/.test(AXA.replace(fP || '', '').replace(fRegErro, '')) && !/fetch\(AX\.WORKER/.test(AC),
        'nenhuma chamada do app ao servidor fica de fora da repeticao');
   }
 
@@ -31554,7 +31556,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(/addEventListener\('beforeunload', function \(e\) \{\s*if \(!APP\.token \|\| !filaLer\(\)\.length\) return;\s*e\.preventDefault\(\);/.test(AXA),
        'fechar a aba com alteracao na fila pede confirmacao do navegador');
     // A rolagem nao volta ao topo depois de cada acao.
-    ok(AXA.includes('recarregar: function () { return carregar().then(function () { desenhar(true); }); }') && !AXA.includes('carregar().then(desenhar)'),
+    ok(AXA.includes('recarregar: recarregarTela,') && /function recarregarTela\(\) \{\s*return carregar\(\)\.then\(function \(\) \{ desenhar\(true\); \}/.test(AXA) && !AXA.includes('carregar().then(desenhar)'),
        'recarregar redesenha mantendo a rolagem (desenhar(true), nao a base como argumento)');
     // A lista Nao salvas tem saida: reenviar volta para a fila ANTES de sair da lista.
     const fAb = corpo(AXA, 'function abrirNaoSalvas() {') || '';
@@ -33368,6 +33370,106 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const ACx = fs.readFileSync(__dirname + '/axis-acoes.js', 'utf8');
     ok(/function semCodigoNoGit\(/.test(ACx) && /rotulo: 'Justificativa sem PR'/.test(ACx) && /rs\.git_sem_codigo/.test(ACx),
        'a tela do dev mostra o alerta na entrega, aceita a justificativa junto e avisa depois de gravar');
+  }
+
+  /* ═══ ONDA 4: ERROS QUE SE EXPLICAM E NADA ESCONDIDO (27/12/2026) ════════
+   * AX-2751: sessao vencida responde 401 (e nao 403) nas 25 rotas do
+   * exigePapel; mensagens em portugues no lugar de "HTTP 502"; registro de
+   * erros no D1 com o codigo curto. AX-2752: a releitura que falha avisa; as
+   * alteracoes de outra sessao aparecem com reenviar ou descartar; e o --tx4
+   * passa de 4,5:1 nos dois temas. */
+  sec('Onda 4: erros que se explicam e nada escondido');
+  {
+    const W4 = fs.readFileSync(__dirname + '/cloudflare-worker/worker.js', 'utf8');
+    const A4 = fs.readFileSync(__dirname + '/axis-app.js', 'utf8');
+    const fEP = corpo(W4, 'async function exigePapel(env, body, papeis, headers) {'), fSV = corpo(W4, 'async function sessaoVencida(env, body) {');
+    ok(!!fEP && !!fSV, 'o exigePapel e o sessaoVencida foram recortados do Worker');
+    if (fEP && fSV) {
+      const json = (o, st) => ({ st, o });
+      const mk = (ident) => new Function('identifica', 'json', fSV + '\n' + fEP + '\nreturn exigePapel;')(async () => ident, json);
+      const db = (linha, quebra) => ({ prepare: () => ({ bind: () => ({ first: async () => { if (quebra) throw new Error('D1 fora'); return linha; } }) }) });
+      const amanha = new Date(Date.now() + 864e5).toISOString(), ontem = new Date(Date.now() - 864e5).toISOString();
+      const casos = [
+        ['token que sumiu', null, { POKER_DB: db(null) }, { token: 't' }, 401],
+        ['token vencido', null, { POKER_DB: db({ expira_em: ontem, ativo: 1 }) }, { token: 't' }, 401],
+        ['conta desativada', null, { POKER_DB: db({ expira_em: amanha, ativo: 0 }) }, { token: 't' }, 401],
+        ['banco fora do ar', null, { POKER_DB: db(null, true) }, { token: 't' }, 403],
+        ['sem token', null, { POKER_DB: db(null) }, {}, 403],
+        ['papel errado com sessao valida', { papel: 'consulta' }, { POKER_DB: db({ expira_em: amanha, ativo: 1 }) }, { token: 't' }, 403],
+      ];
+      pendentes.push(Promise.all(casos.map(([nome, ident, env, body, esp]) => mk(ident)(env, body, ['admin', 'dev'], {}).then((r) => {
+        const st = r.recusa ? r.recusa.st : 200;
+        const cod = r.recusa ? r.recusa.o.error : '';
+        return st === esp && (esp !== 401 || cod === 'sessao') ? '' : nome + ': ' + st + ' ' + cod;
+      }))).then((div) => {
+        div = div.filter(Boolean);
+        ok(!div.length, 'sessao vencida (sumiu, venceu, conta desativada) = 401 "sessao"; banco fora, sem token e papel errado seguem 403', div.join(' | '));
+      }));
+      pendentes.push(mk({ papel: 'admin' })({}, {}, ['admin'], {}).then((r) => ok(r.ident && !r.recusa, 'sessao valida com o papel certo passa')));
+    }
+    ok(/'erro-registrar': \{ max: \d+/.test(W4) && /body\.action === 'erro-listar'[\s\S]{0,200}exigePapel\(env, body, \['admin'\], headers\)/.test(W4) &&
+       /CREATE TABLE IF NOT EXISTS erro_tela/.test(W4), 'registro de erros: rota com freio, tabela no D1 e leitura so do admin');
+    // As mensagens em portugues.
+    const ini = A4.indexOf('  var FRASE_DO_CODIGO = {'), fim = A4.indexOf('  /* ═══ O REGISTRO DE ERROS (AX-2751)');
+    ok(ini > 0 && fim > ini, 'o dicionario de mensagens foi recortado do app');
+    if (ini > 0 && fim > ini) {
+      const regs = [];
+      const frase = new Function('registraErro', A4.slice(ini, fim) + '\nreturn fraseDoErro;')((o) => { regs.push(o); return 'E-AB12'; });
+      const f1 = frase(409, { error: 'titulo_repetido', detail: 'Já existe uma demanda com este título.' });
+      const f2 = frase(502, { error: 'Falha ao salvar', detail: '{"message":"is at 1a2b3c4d but expected 9f8e7d6c"}' });
+      const f3 = frase(502, {});
+      const f4 = frase(403, { error: 'sem_permissao' });
+      const f5 = frase(429, { error: 'muitas_tentativas', detail: 'Muitas requisicoes suas em pouco tempo. Aguarde um minuto.' });
+      ok(f1 === 'Já existe uma demanda com este título.', 'o detail que o Worker escreveu para gente continua');
+      ok(/^O servidor não conseguiu gravar agora/.test(f2) && /\(código E-AB12\)$/.test(f2) && !/is at|message/.test(f2) && regs.some((r) => /is at/.test(r.detalhe)),
+         'erro tecnico (Falha ao salvar com o JSON do GitHub): frase do dicionario com o codigo, e o JSON so no registro');
+      ok(/^O servidor falhou ao responder/.test(f3) && /código E-AB12/.test(f3) && !/HTTP 502/.test(f3), '502 sem corpo: nada de "HTTP 502", frase com o codigo');
+      ok(/^Seu perfil não pode fazer isso/.test(f4) && !/código/.test(f4), '403 sem detail: a frase do perfil, sem codigo (nao e falha)');
+      ok(f5 === 'Muitas requisicoes suas em pouco tempo. Aguarde um minuto.', 'o 429 com o detail do Worker segue o detail');
+    }
+    const fRE = corpo(A4, 'function registraErro(o) {'), fCE = corpo(A4, 'function codigoDeErro() {');
+    ok(!!fRE && !!fCE, 'o registraErro foi recortado do app');
+    if (fRE && fCE) {
+      const env = [];
+      const raiz = { navigator: { sendBeacon: (u, c) => { env.push(JSON.parse(c)); return true; } } };
+      const reg = new Function('raiz', 'APP', 'WORKER', 'location', 'var _errosEnviados = 0, _errosVistos = {};\n' + fCE + '\n' + fRE + '\nreturn registraErro;')(
+        raiz, { token: 'tk' }, 'w', { pathname: '/axis.html', hash: '#item/AX-1' });
+      const c1 = reg({ tipo: 'tela', mensagem: 'x is not a function' }), c2 = reg({ tipo: 'tela', mensagem: 'x is not a function' });
+      for (let i = 0; i < 30; i++) reg({ tipo: 'tela', mensagem: 'erro ' + i });
+      ok(/^E-[0-9A-F]{4}$/.test(c1) && c1 === c2 && env[0].codigo === c1 && env[0].action === 'erro-registrar' && env[0].token === 'tk' && env[0].tela === '/axis.html#item/AX-1',
+         'registro: codigo E-XXXX nasce na tela e vai junto, com a tela e a sessao; o mesmo erro vai uma vez so');
+      ok(env.length === 20, 'registro: no maximo 20 envios por carga da pagina (' + env.length + ')');
+    }
+    ok(/function vigiaErros\(\)/.test(A4) && /addEventListener\('unhandledrejection'/.test(A4) && /function ligar\(\) \{\s*vigiaErros\(\);/.test(A4),
+       'erros de tela e promessas sem tratamento vao para o registro desde a abertura');
+    // A releitura que falha avisa.
+    const fRT = corpo(A4, 'function recarregarTela() {') || '';
+    ok(/if \(!\(e && e\.status === 401\)\) faixaRele\(e\);\s*throw e;/.test(fRT) && /tiraFaixaRele\(\);\s*if \(primeira\) setTimeout\(outrasSessoes, 0\);/.test(A4) &&
+       /Não consegui atualizar a tela/.test(A4) && /data-rele-tenta/.test(A4),
+       'releitura que falha mostra a faixa com "Tentar de novo" (a sessao vencida fica com o login) e a proxima leitura boa a tira');
+    // Alteracoes de outra sessao.
+    const fCO = corpo(A4, 'function chavesDeOutraSessao() {');
+    ok(!!fCO, 'chavesDeOutraSessao foi recortada');
+    if (fCO) {
+      const ls = { 'axis_fila_v1:ana': '[{"uid":"a"}]', 'axis_fila_v1:bia': '[{"uid":"b"},{"uid":"c"}]', 'axis_naosalvas_v1:bia': '[{"uid":"d"}]',
+                   'axis_fila_v1:_': '[]', 'axis_naosalvas_v1:ana': '[{"uid":"e"}]', 'outra_coisa': '[1]' };
+      const local = { get length() { return Object.keys(ls).length; }, key: (i) => Object.keys(ls)[i], getItem: (k) => ls[k] };
+      const ch = new Function('localStorage', 'filaChave', 'naoSalvasChave', 'FILA_PREF', 'NAOSALVAS_PREF', fCO + '\nreturn chavesDeOutraSessao;')(
+        local, () => 'axis_fila_v1:ana', () => 'axis_naosalvas_v1:ana', 'axis_fila_v1:', 'axis_naosalvas_v1:')();
+      ok(ch.length === 2 && ch.every((c) => c.login === 'bia') && ch.reduce((a, c) => a + c.itens.length, 0) === 3,
+         'outra sessao: conta so as filas e nao salvas de OUTRAS contas, nao vazias (3 da bia; as da ana e a vazia ficam de fora)');
+    }
+    ok(/data-outra="reenvia"/.test(A4) && /data-confirma/.test(A4) && /filaSalvar\(fila\);/.test(corpo(A4, 'function outrasSessoes() {') || ''),
+       'outra sessao: reenviar poe na fila da conta atual; descartar pede confirmacao');
+    // Contraste do --tx4 nos dois temas.
+    const CSS = fs.readFileSync(__dirname + '/axis.css', 'utf8');
+    const lum = (h) => { const c = parseInt(h.slice(1), 16); const r = [c >> 16 & 255, c >> 8 & 255, c & 255].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * r[0] + 0.7152 * r[1] + 0.0722 * r[2]; };
+    const contraste = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    const tx4 = [...CSS.matchAll(/--tx4:\s*(#[0-9A-Fa-f]{6})/g)].map((m) => m[1]);
+    const fundos = (bloco) => ['--bg0', '--sf', '--sf2', '--sf3', '--sf4', '--sf5'].map((v) => (new RegExp(v + ':\\s*(#[0-9A-Fa-f]{6})').exec(bloco) || [])[1]).filter(Boolean);
+    const blocos = CSS.split('--tx4:');
+    const piores = tx4.map((c, i) => Math.min(...fundos(blocos[i]).map((b) => contraste(c, b))));
+    ok(tx4.length === 2 && piores.every((x) => x >= 4.5), 'o --tx4 passa de 4,5:1 contra todos os fundos, nos dois temas (pior: ' + piores.map((x) => x.toFixed(2)).join(' e ') + ')');
   }
 
   /* ═══ ONDA 3: A TELA DA TASK MAIS ENXUTA E SEM ESPERA (27/12/2026) ═══════

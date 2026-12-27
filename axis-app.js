@@ -777,7 +777,7 @@
   async function lerResposta(r) {
     var j = await r.json().catch(function () { return {}; });
     if (!r.ok) {
-      var e = new Error(j.detail || j.error || ('HTTP ' + r.status));
+      var e = new Error(fraseDoErro(r.status, j));
       e.status = r.status;
       // O codigo do erro (`conflito`, `titulo_repetido`...) e o corpo inteiro:
       // dois 409 com motivos diferentes pedem respostas diferentes da tela.
@@ -786,6 +786,98 @@
       throw e;
     }
     return j;
+  }
+
+  /* ═══ ERROS QUE SE EXPLICAM (AX-2751, 27/12/2026) ══════════════════════════
+   * A tela mostrava `detail || error || 'HTTP ' + status`: "HTTP 502", "Falha ao
+   * salvar" e o JSON do GitHub chegavam crus. Agora: o `detail` que o Worker
+   * escreveu para gente continua (ja e frase em portugues); codigo tecnico e
+   * status viram a frase do dicionario, que diz o que aconteceu e o que fazer;
+   * e o que nao tem explicacao (5xx, codigo desconhecido) vai para o registro,
+   * com o codigo curto na mensagem para o suporte achar. */
+  var FRASE_DO_CODIGO = {
+    'Falha ao ler dados': 'O servidor não conseguiu ler a base agora. Tente de novo em instantes.',
+    'Falha ao salvar': 'O servidor não conseguiu gravar agora. O que você fez fica guardado; tente de novo em instantes.',
+    'JSON invalido': 'O pedido chegou incompleto ao servidor. Recarregue a página e tente de novo.',
+    muitas_tentativas: 'Muitas tentativas seguidas. Espere um minuto e tente de novo.',
+    sessao: 'Sua sessão expirou. Entre de novo.',
+    token: 'Sua sessão expirou. Entre de novo.',
+    credencial: 'Sua sessão expirou ou a senha não confere. Entre de novo.',
+    sem_permissao: 'Seu perfil não pode fazer isso. Se precisar, fale com o PM/PO.',
+    nao_encontrada: 'Não encontrei esta demanda: ela pode ter sido excluída ou mesclada. Recarregue a tela.',
+    conflito: 'Outra pessoa gravou ao mesmo tempo. Tente de novo.',
+    sem_banco: 'O banco do servidor está fora do ar agora. Tente de novo em instantes.'
+  };
+  var FRASE_DO_STATUS = {
+    400: 'O servidor recusou o pedido. Confira os campos e tente de novo.',
+    401: 'Sua sessão expirou. Entre de novo.',
+    403: 'Seu perfil não pode fazer isso. Se precisar, fale com o PM/PO.',
+    404: 'Não encontrei o que foi pedido. Recarregue a tela.',
+    409: 'Outra pessoa mudou isto ao mesmo tempo. Recarregue e tente de novo.',
+    413: 'O arquivo ou o pedido é grande demais para o servidor.',
+    429: 'Muitas tentativas seguidas. Espere um minuto e tente de novo.'
+  };
+  // Codigos que sao do servidor, nao para gente: a frase do dicionario manda, nunca o `detail`.
+  var CODIGOS_TECNICOS = ['Falha ao ler dados', 'Falha ao salvar', 'JSON invalido', 'sem_banco'];
+  function pareceTecnico(t) {
+    return /^\s*[{\[]|HTTP \d{3}|is at [0-9a-f]{6,}|sha|github|stack|undefined|TypeError|SyntaxError/i.test(String(t || ''));
+  }
+  function fraseDoErro(status, j) {
+    j = j || {};
+    var cod = String(j.error || ''), det = String(j.detail || '').trim();
+    var tecnico = CODIGOS_TECNICOS.indexOf(cod) >= 0;
+    if (det && !tecnico && !pareceTecnico(det)) return det;
+    var frase = FRASE_DO_CODIGO[cod] || FRASE_DO_STATUS[status] ||
+      (status >= 500 ? 'O servidor falhou ao responder. Tente de novo em instantes.' : 'O servidor recusou o pedido.');
+    // Sem explicacao para a pessoa: vai para o registro, com o codigo na mensagem.
+    if (status >= 500 || tecnico || (!FRASE_DO_CODIGO[cod] && !FRASE_DO_STATUS[status])) {
+      frase += ' (código ' + registraErro({ tipo: 'servidor', status: status, mensagem: cod || ('HTTP ' + status), detalhe: det }) + ')';
+    }
+    return frase;
+  }
+
+  /* ═══ O REGISTRO DE ERROS (AX-2751) ════════════════════════════════════════
+   * O codigo curto nasce AQUI, para a mensagem ja sair com ele sem esperar o
+   * servidor; o envio vai por tras (sendBeacon). O mesmo erro na mesma pagina
+   * vai uma vez so, e no maximo 20 por carga da pagina. */
+  var _errosEnviados = 0, _errosVistos = {};
+  function codigoDeErro() { return 'E-' + (Math.random().toString(16).slice(2) + '0000').slice(0, 4).toUpperCase(); }
+  function registraErro(o) {
+    o = o || {};
+    var chave = (o.tipo || '') + '|' + (o.status || '') + '|' + String(o.mensagem || '').slice(0, 200);
+    if (_errosVistos[chave]) return _errosVistos[chave];
+    var codigo = codigoDeErro();
+    _errosVistos[chave] = codigo;
+    if (_errosEnviados >= 20) return codigo;
+    _errosEnviados++;
+    try {
+      var corpo = JSON.stringify(Object.assign({ action: 'erro-registrar', codigo: codigo,
+        tela: typeof location !== 'undefined' ? String(location.pathname + location.hash).slice(0, 200) : '',
+        tipo: o.tipo || '', status: o.status || 0, mensagem: String(o.mensagem || '').slice(0, 500), detalhe: String(o.detalhe || '').slice(0, 2000) },
+        APP.token ? { token: APP.token } : {}));
+      var nav = raiz.navigator;
+      if (nav && nav.sendBeacon && nav.sendBeacon(WORKER, corpo)) return codigo;
+      if (raiz.fetch) raiz.fetch(WORKER, { method: 'POST', body: corpo, keepalive: true }).catch(function () {});
+    } catch (_) {}
+    return codigo;
+  }
+  /* Erro de tela e promessa sem tratamento: so o registro, sem aviso na tela
+     (quem quebrou nao precisa de mais um alerta; o suporte ve). */
+  function vigiaErros() {
+    if (raiz.__axVigiaErros || !raiz.addEventListener) return;
+    raiz.__axVigiaErros = true;
+    var ignora = /ResizeObserver loop|^Script error\.?$/;
+    raiz.addEventListener('error', function (e) {
+      var msg = (e && e.message) || '';
+      if (!msg || ignora.test(msg)) return;
+      registraErro({ tipo: 'tela', mensagem: msg, detalhe: ((e.filename || '') + ':' + (e.lineno || '') + ':' + (e.colno || '') + '\n' + ((e.error && e.error.stack) || '')).slice(0, 2000) });
+    });
+    raiz.addEventListener('unhandledrejection', function (e) {
+      var r = e && e.reason;
+      var msg = (r && r.message) || String(r || '');
+      if (!msg || ignora.test(msg)) return;
+      registraErro({ tipo: 'promessa', status: (r && r.status) || 0, mensagem: msg, detalhe: ((r && r.stack) || '').slice(0, 2000) });
+    });
   }
 
   async function entrar(login, senha) {
@@ -856,7 +948,106 @@
     var j = await hidrata(primeira ? await dadosComProgresso() : await api('dados'));
     APP.D = comFila(j);
     APP.carregadoEm = Date.now();
+    tiraFaixaRele();
+    if (primeira) setTimeout(outrasSessoes, 0);
     return APP.D;
+  }
+
+  /* ═══ A RELEITURA QUE FALHA AVISA (AX-2752, 27/12/2026) ════════════════════
+   * Depois de uma acao a tela rele a base (`recarregar`); se a leitura falhava,
+   * varias acoes engoliam o erro e a tela seguia com dado velho sem dizer nada.
+   * Agora fica uma faixa fixa, "Não consegui atualizar a tela", com "Tentar de
+   * novo"; ela sai sozinha na proxima leitura que der certo. */
+  function faixaRele(e) {
+    if (typeof document === 'undefined' || !document.body) return;
+    var f = document.getElementById('axrele');
+    if (!f) {
+      f = document.createElement('div');
+      f.id = 'axrele';
+      f.className = 'toast';
+      f.setAttribute('role', 'alert');
+      f.style.cssText = 'top:16px;bottom:auto;border-color:rgba(var(--wn-rgb),.55)';
+      f.innerHTML = ico('alert') + '<span style="flex:1" data-rele-txt></span>' +
+        '<button type="button" class="btn" data-rele-tenta style="flex:none;min-height:32px;padding:4px 10px">Tentar de novo</button>';
+      f.querySelector('[data-rele-tenta]').addEventListener('click', function () {
+        var b = this; b.disabled = true; b.textContent = 'Atualizando…';
+        recarregarTela().catch(function () {}).then(function () { if (b.isConnected) { b.disabled = false; b.textContent = 'Tentar de novo'; } });
+      });
+      document.body.appendChild(f);
+    }
+    f.querySelector('[data-rele-txt]').textContent = 'Não consegui atualizar a tela: ela pode estar mostrando dados antigos.' +
+      (e && e.message ? ' ' + e.message : '');
+  }
+  function tiraFaixaRele() {
+    var f = typeof document !== 'undefined' && document.getElementById && document.getElementById('axrele');
+    if (f) f.remove();
+  }
+  function recarregarTela() {
+    return carregar().then(function () { desenhar(true); }, function (e) {
+      if (!(e && e.status === 401)) faixaRele(e);
+      throw e;
+    });
+  }
+
+  /* ═══ ALTERACOES DE OUTRA SESSAO (AX-2752) ═════════════════════════════════
+   * A fila e as "nao salvas" ficam no navegador por login (`axis_fila_v1:<login>`).
+   * Quem entrava com outra conta deixava as da anterior esquecidas ali. Ao
+   * entrar, a tela conta o que ha de OUTRAS contas e oferece reenviar com a
+   * conta atual (o servidor confere a permissao de novo) ou descartar. Item com
+   * mais de 24 h segue a regra da fila: vai para "Alterações não salvas". */
+  function chavesDeOutraSessao() {
+    var minhas = [filaChave(), naoSalvasChave()], out = [];
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (!k || minhas.indexOf(k) >= 0 || (k.indexOf(FILA_PREF) !== 0 && k.indexOf(NAOSALVAS_PREF) !== 0)) continue;
+        var l = []; try { l = JSON.parse(localStorage.getItem(k) || '[]'); } catch (_) {}
+        if (Array.isArray(l) && l.length) out.push({ chave: k, itens: l, login: k.slice(k.indexOf(':') + 1) });
+      }
+    } catch (_) {}
+    return out;
+  }
+  function outrasSessoes() {
+    if (!APP.eu || APP.visao || typeof document === 'undefined' || document.getElementById('axoutra')) return;
+    var cs = chavesDeOutraSessao();
+    var n = cs.reduce(function (a, c) { return a + c.itens.length; }, 0);
+    if (!n) return;
+    var quem = cs.map(function (c) { return c.login === '_' ? 'sem conta' : c.login; }).filter(function (x, i, a) { return a.indexOf(x) === i; }).join(', ');
+    var f = document.createElement('div');
+    f.id = 'axoutra';
+    f.className = 'toast';
+    f.setAttribute('role', 'alert');
+    f.style.cssText = 'top:16px;bottom:auto;flex-wrap:wrap;border-color:rgba(var(--wn-rgb),.55)';
+    f.innerHTML = ico('alert') + '<span style="flex:1;min-width:220px">' + esc((n === 1 ? 'Há 1 alteração guardada' : 'Há ' + n + ' alterações guardadas') +
+      ' de outra sessão (' + quem + ') que não chegaram ao servidor.') + '</span>' +
+      '<button type="button" class="btn" data-outra="reenvia" style="flex:none;min-height:32px;padding:4px 10px">Reenviar com a minha conta</button>' +
+      '<button type="button" class="btn perigo" data-outra="descarta" style="flex:none;min-height:32px;padding:4px 10px">Descartar</button>';
+    f.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-outra]');
+      if (!b) return;
+      var q = b.getAttribute('data-outra');
+      if (q === 'descarta' && b.getAttribute('data-confirma') !== '1') {
+        b.setAttribute('data-confirma', '1'); b.textContent = 'Confirmar descarte (não há como desfazer)'; return;
+      }
+      var atuais = chavesDeOutraSessao();
+      if (q === 'reenvia') {
+        var fila = filaLer();
+        atuais.forEach(function (c) {
+          c.itens.forEach(function (it) {
+            if (it && it.patch && !fila.some(function (x) { return x.uid === it.uid; })) {
+              fila.push({ uid: it.uid || (Date.now().toString(36) + Math.random().toString(36).slice(2, 7)), patch: it.patch, raiz: it.raiz || null,
+                          ok: it.ok || '', em: it.em || new Date().toISOString(), tent: 0, aviso: true });
+            }
+          });
+        });
+        filaSalvar(fila);
+      }
+      atuais.forEach(function (c) { try { localStorage.removeItem(c.chave); } catch (_) {} });
+      f.remove();
+      if (q === 'reenvia') { filaPinta(); setTimeout(filaProcessa, 0); toast('Reenviando as alterações com a sua conta…'); }
+      else toast('Alterações da outra sessão descartadas.');
+    });
+    document.body.appendChild(f);
   }
 
   /* SEM BAIXAR A BASE DE NOVO DEPOIS DE GRAVAR (27/12/2026, AX-2747 T-02): a
@@ -2132,6 +2323,7 @@
   }
 
   function ligar() {
+    vigiaErros();
     if (raiz.fetch && !raiz.fetch.__vigiaSessao) {
       raiz.fetch = vigiaSessao(raiz.fetch, WORKER, sessaoExpirou);
       raiz.fetch.__vigiaSessao = true;
@@ -2208,7 +2400,7 @@
     prazoTxt: prazoTxt, vazio: vazio, linkAdmin: linkAdmin, gravar: gravar, ocupado: ocupado, kpi: kpi, toast: toast, ir: ir, api: api, postar: postar, fila: { ler: filaLer, codifica: filaCodifica, decodifica: filaDecodifica, comFila: comFila, processa: filaProcessa, destino: filaDestino, naoSalvas: naoSalvasLer, abrirNaoSalvas: abrirNaoSalvas },
     /* `desenhar` so mantem a rolagem com `true` exato; `.then(desenhar)` passava
        a base e a tela voltava ao topo depois de cada acao (AX-2744). */
-    recarregar: function () { return carregar().then(function () { desenhar(true); }); },
+    recarregar: recarregarTela,
     filtros: filtros, filtrosN: filtrosN, gaveta: gaveta, celula: celula, pintaFaixas: pintaFaixas, vincular: pedirVinculo
   };
 

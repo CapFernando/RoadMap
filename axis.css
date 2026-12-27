@@ -49,7 +49,7 @@
   --tx2:    #C9D3E3;
   --tx2b:   #DCE3EE;
   --tx3:    #8C9AB3;
-  --tx4:    #5F6E88;
+  --tx4:    #8391AA;   /* AX-2752: 4,86:1 ou mais sobre todos os fundos escuros (era #5F6E88, 3,0 a 3,9:1) */
   --tx5:    #3E4C66;
 
   /* Estados. Cada um tem a cor cheia (borda, barra, ponto) e o tom de TEXTO,
@@ -96,7 +96,7 @@
   --tx2:    #334155;
   --tx2b:   #1E293B;
   --tx3:    #5B6B85;
-  --tx4:    #7C8AA0;
+  --tx4:    #5B6878;   /* AX-2752: 4,61:1 ou mais sobre todos os fundos claros (era #7C8AA0, 2,8 a 3,5:1) */
   --tx5:    #A9B4C4;
 
   --ok: #16A34A;  --ok-t: #15803D;  --ok-rgb: 22,163,74;   --ok-xl: #166534;

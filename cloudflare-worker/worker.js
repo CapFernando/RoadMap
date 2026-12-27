@@ -241,6 +241,7 @@ const LIMITES = {
   'publish':        { max: 40,  janela: 60 },
   'dev-publish':    { max: 40,  janela: 60 },
   'git-justificar': { max: 10,  janela: 60 },
+  'erro-registrar': { max: 20,  janela: 60 },   // registro de erros da tela (AX-2751)
   'qa-mover':       { max: 30,  janela: 60 },   // esteira de QA (EP-035)
   'qa-pausa':       { max: 20,  janela: 60 },   // QA pausa e retoma direto (23/12/2026)
   'git-justificativa-decidir': { max: 30, janela: 60 },
@@ -1609,6 +1610,17 @@ async function guardaHistorico(env, novos) {
 // nao decide mais o texto nem o status: um lugar erra ou acerta para todos.
 async function exigePapel(env, body, papeis, headers) {
   const ident = await identifica(env, body);
+  /* SESSAO VENCIDA E 401, NAO 403 (AX-2751, 27/12/2026). Com o token vencido
+     estas 25 rotas respondiam 403 "sem_permissao", e a tela nao levava ao
+     login: a pessoa seguia clicando e nada gravava. 401 `sessao` e o que o
+     `vigiaSessao` do app reconhece. So quando o BANCO CONFIRMA que o token
+     nao vale mais: uma falha do D1 continua no caminho de antes, para um
+     soluco do banco nao derrubar a sessao de todo mundo. Papel errado com
+     sessao valida segue 403. */
+  if (!ident && await sessaoVencida(env, body)) {
+    return { recusa: json({ error: 'sessao',
+      detail: 'Sua sessão expirou. Entre de novo; o que você fez na tela fica guardado.' }, 401, headers) };
+  }
   if (!ident || !papeis.includes(ident.papel)) {
     return { recusa: json({ error: 'sem_permissao',
       detail: 'Informe token de sessao ou a senha de ' +
@@ -6282,6 +6294,19 @@ function atribuiCodigos(data) {
  * de novo — que e exatamente o que se quer. */
 let _migrouContas = false;
 
+let _migrouErros = false;
+async function errosMigrar(db) {
+  if (_migrouErros) return;
+  await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS erro_tela (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, codigo TEXT NOT NULL, em TEXT NOT NULL,
+      login TEXT, tela TEXT, tipo TEXT, status INTEGER, mensagem TEXT, detalhe TEXT, navegador TEXT)`),
+    db.prepare('CREATE INDEX IF NOT EXISTS erro_tela_codigo ON erro_tela (codigo)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS erro_tela_em ON erro_tela (em)'),
+  ]);
+  _migrouErros = true;
+}
+
 async function contasMigrar(db) {
   if (_migrouContas) return;
   _migrouContas = true;
@@ -6425,6 +6450,20 @@ function igualSeguro(a, b) {
 //   1. token de sessao (contas novas)
 //   2. senha compartilhada (admin/dev/leitura) — para nao trancar ninguem fora
 //      enquanto as contas nao existem. Sai depois que todos entrarem uma vez.
+/** O token veio e o banco confirma que ele nao vale mais (sumiu, venceu ou a
+ *  conta foi desativada). Qualquer falha de leitura responde `false`. */
+async function sessaoVencida(env, body) {
+  const db = env && env.POKER_DB;
+  if (!db || !body || !body.token) return false;
+  try {
+    const r = await db.prepare(
+      `SELECT s.expira_em, u.ativo FROM sessao s LEFT JOIN usuario u ON u.id = s.usuario_id WHERE s.token = ?`)
+      .bind(String(body.token)).first();
+    if (!r) return true;
+    return !r.ativo || !(new Date(r.expira_em) > new Date());
+  } catch (_) { return false; }
+}
+
 async function identifica(env, body) {
   const db = env.POKER_DB;
   if (db && body.token) {
@@ -12044,6 +12083,42 @@ async function rotear(request, env, _histFila) {
     /* QUEM PODE ASSINAR SPIKE. Rota propria, e nao um extra do `dados`: a tela
        pede UMA vez ao carregar, e uma falha aqui nao pode derrubar a leitura da
        base. Nao roda migracao — ver a nota em `spikeAprovadores`. */
+    /* ═══ O REGISTRO DE ERROS DA TELA (AX-2751, 27/12/2026) ═════════════════
+     * Ninguem ficava sabendo do erro que aconteceu na tela de alguem: so quem
+     * viu o aviso. A tela manda o erro por tras (sendBeacon, sem esperar) com
+     * um codigo curto que ela mesma gerou e ja mostrou na mensagem ("E-7F3A"),
+     * e o suporte acha o registro por ele. Sem autenticacao (o erro pode ser a
+     * propria sessao), com o freio por IP do LIMITES e tudo cortado no tamanho;
+     * com sessao, o login vai junto. Quem le e so o admin (`erro-listar`). */
+    if (body.action === 'erro-registrar' || body.action === 'erro-listar') {
+      const dbE = env.POKER_DB;
+      if (!dbE) return json({ error: 'sem_banco' }, 503, headers);
+      await errosMigrar(dbE);
+      if (body.action === 'erro-listar') {
+        const permE = await exigePapel(env, body, ['admin'], headers);
+        if (permE.recusa) return permE.recusa;
+        const limE = Math.min(Math.max(parseInt(body.limite, 10) || 100, 1), 500);
+        const codE = String(body.codigo || '').trim().toUpperCase().slice(0, 12);
+        const rsE = codE
+          ? await dbE.prepare('SELECT * FROM erro_tela WHERE codigo = ? ORDER BY em DESC LIMIT ?').bind(codE, limE).all()
+          : await dbE.prepare('SELECT * FROM erro_tela ORDER BY em DESC LIMIT ?').bind(limE).all();
+        return json({ ok: true, erros: rsE.results || [] }, 200, headers);
+      }
+      const corta = (v, n) => String(v == null ? '' : v).slice(0, n);
+      const codigoE = /^E-[0-9A-F]{4,8}$/.test(String(body.codigo || '')) ? String(body.codigo) : 'E-' + Math.random().toString(16).slice(2, 6).toUpperCase();
+      const identE = body.token ? await identifica(env, body).catch(() => null) : null;
+      const loginE = (identE && identE.usuario && identE.usuario.login) || (identE ? identE.papel : '');
+      try {
+        await dbE.prepare('INSERT INTO erro_tela (codigo, em, login, tela, tipo, status, mensagem, detalhe, navegador) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .bind(codigoE, new Date().toISOString(), corta(loginE, 80), corta(body.tela, 200), corta(body.tipo, 40),
+                parseInt(body.status, 10) || null, corta(body.mensagem, 500), corta(body.detalhe, 2000),
+                corta(request.headers.get('User-Agent'), 300)).run();
+        // Arrumacao de vez em quando: o registro guarda 30 dias.
+        if (Math.random() < 0.02) await dbE.prepare('DELETE FROM erro_tela WHERE em < ?').bind(new Date(Date.now() - 30 * 864e5).toISOString()).run();
+      } catch (e) { return json({ error: 'falha_registro' }, 500, headers); }
+      return json({ ok: true, codigo: codigoE }, 200, headers);
+    }
+
     if (body.action === 'spike-aprovadores') {
       if (!(await leituraLiberadaAsync(body))) return json({ error: 'credencial' }, 401, headers);
       return json({ ok: true, aprovadores: await spikeAprovadores(env),
