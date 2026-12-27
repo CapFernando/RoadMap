@@ -517,6 +517,7 @@
   }
   /** A base com as alteracoes ainda na fila por cima: a tela nao "desfaz". */
   function comFila(D) {
+    APP.servidor = D;   // a base do servidor SEM a fila por cima: o "antes" da gravacao que manda so a alteracao
     var l = filaLer();
     if (!l.length || !D || !raiz.GRAVACAO || !raiz.GRAVACAO.aplicar) return D;
     l.forEach(function (it) {
@@ -1131,6 +1132,7 @@
         papel: APP.papel, patch: patch, raiz: o.raiz, lote: o.lote, semPrevoo: !!o.semPrevoo,
         credenciais: APP.token ? { token: APP.token } : {},
         ler: function () { return api('dados'); },
+        tela: function () { return APP.D ? APP.servidor : null; },   // vai so a alteracao; `ler` fica de reserva (gravacao.js)
         enviar: async function (corpo, replacer) {
           // Tentativas rapidas e caladas; o que nao entrar vai para a fila.
           var res = await postar(corpo, replacer, null, { max: calado ? 2 : 4, calado: true });
