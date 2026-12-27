@@ -265,7 +265,8 @@
   /* A base do app tambem muda quando a sala grava: rele em silencio, sem
      redesenhar a sala (o resumo e as sessoes leem dela). */
   function releBase() {
-    H.api('dados').then(H.hidrata).then(function (j) { A.APP.D = j; A.APP.carregadoEm = Date.now(); }).catch(function () {});
+    // Com `comFila`: o que ainda esta na fila nao some da tela (AX-2748 T-04).
+    H.api('dados').then(H.hidrata).then(function (j) { A.APP.D = H.fila && H.fila.comFila ? H.fila.comFila(j) : j; A.APP.carregadoEm = Date.now(); }).catch(function () {});
   }
 
   function filaMelhorias() { return (S.fila && S.fila.melhorias) || []; }

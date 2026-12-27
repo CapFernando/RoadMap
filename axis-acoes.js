@@ -2116,12 +2116,12 @@
     if (arquivos.length) {
       corpo.evidencias = [];
       for (var i = 0; i < arquivos.length; i++) {
-        try { H.toast('Enviando "' + arquivos[i].name + '"…'); corpo.evidencias.push(await subirAnexo(arquivos[i])); }
+        try { corpo.evidencias.push(await subirComSelo(arquivos[i], i, arquivos.length)); }
         catch (exA) { H.toast((exA && exA.message) || 'Não foi possível enviar o anexo.', 'erro'); return; }
       }
     }
     try {
-      var rq = await H.api('qa-mover', corpo);
+      var rq = await comSelo('Gravando ' + cod(m) + '…', function () { return H.api('qa-mover', corpo); });
       if (rq && rq.release) H.toast('Release ' + (rq.release.versao || rq.release.id) + ': relatório com ' + rq.release.cards + ' card(s); GitHub ' + rq.release.git + '.',
                                     /^publicado/.test(rq.release.git) ? '' : 'erro');
       var pz = rq && rq.parcial;
@@ -2129,7 +2129,7 @@
         (pz ? 'Aberta(s) na ' + pz.sprint + ': ' + pz.tasks.map(function (t) { return t.codigo || t.titulo; }).join(', ') + '.' : ''));
       else H.toast(cod(m) + ': ' + (tipo === 'reprovar' ? 'reprovado no release; aberta a Sustentação ' + ((rq && rq.sustentacao && rq.sustentacao.codigo) || '') + '.'
         : tipo === 'negar' ? 'negado — voltou ao dev (Em andamento).' : 'aprovado — agora em ' + rotEtapa(e.proximo) + '.'));
-      try { await H.recarregar(); } catch (_) { AX.desenhar(true); }
+      await recarregarComSelo();
     } catch (ex) { H.toast(ex.message || 'Não foi possível gravar.', 'erro'); }
   }
 
@@ -2211,19 +2211,19 @@
       if ((v.evidencias || []).length) {
         corpo.evidencias = [];
         for (var iE = 0; iE < v.evidencias.length; iE++) {
-          try { H.toast('Enviando "' + v.evidencias[iE].name + '"…'); corpo.evidencias.push(await subirAnexo(v.evidencias[iE])); }
+          try { corpo.evidencias.push(await subirComSelo(v.evidencias[iE], iE, v.evidencias.length)); }
           catch (exE) { H.toast((exE && exE.message) || 'Não foi possível enviar a evidência.', 'erro'); return; }
         }
       }
       try {
-        var rq = await H.api('qa-mover', corpo);
+        var rq = await comSelo('Gravando ' + cod(m) + '…', function () { return H.api('qa-mover', corpo); });
         // A RELEASE DOCUMENTADA (AX-2655): o relatorio e o GitHub, refeitos a cada card.
         if (rq && rq.release) H.toast('Release ' + (rq.release.versao || rq.release.id) + ': relatório com ' + rq.release.cards + ' card(s); GitHub ' + rq.release.git + '.',
                                       /^publicado/.test(rq.release.git) ? '' : 'erro');
         if (reprova) H.toast(cod(m) + ': reprovado no release; aberta a Sustentação ' + ((rq && rq.sustentacao && rq.sustentacao.codigo) || '') + '.');
         else H.toast(cod(m) + ': ' + (!v.destino ? 'o teste agora é de ' + (txt(v.qa) || 'ninguém') + '.'
           : v.destino === 'em_andamento' ? 'devolvida ao dev.' : 'agora em ' + rotEtapa(v.destino) + '.'));
-        try { await H.recarregar(); } catch (_) { AX.desenhar(true); }
+        await recarregarComSelo();
       } catch (e) {
         H.toast(e.message || 'Não foi possível.', 'erro');
       }
@@ -2239,9 +2239,9 @@
     /* INICIAR TESTE (AX-2653): marca o inicio da passagem aberta. */
     iniciarTeste: async function (m) {
       try {
-        await H.api('qa-mover', { id: m.id, codigo: m.codigo || '', iniciar: true });
+        await comSelo('Gravando ' + cod(m) + '…', function () { return H.api('qa-mover', { id: m.id, codigo: m.codigo || '', iniciar: true }); });
         H.toast(cod(m) + ': teste iniciado.');
-        try { await H.recarregar(); } catch (_) { AX.desenhar(true); }
+        await recarregarComSelo();
       } catch (e) { H.toast(e.message || 'Não foi possível.', 'erro'); }
     },
 
@@ -2345,13 +2345,13 @@
       }
       var corpo = { id: m.id, codigo: m.codigo || '', texto: texto, evidencias: [] };
       for (var i = 0; i < arquivos.length; i++) {
-        try { H.toast('Enviando "' + arquivos[i].name + '"…'); corpo.evidencias.push(await subirAnexo(arquivos[i])); }
+        try { corpo.evidencias.push(await subirComSelo(arquivos[i], i, arquivos.length)); }
         catch (exA) { H.toast((exA && exA.message) || 'Não foi possível enviar a evidência.', 'erro'); return; }
       }
       try {
-        await H.api('validar-area', corpo);
+        await comSelo('Gravando ' + cod(m) + '…', function () { return H.api('validar-area', corpo); });
         H.toast(cod(m) + ': validado — agora em ' + rotEtapa('validacao') + '.');
-        try { await H.recarregar(); } catch (_) { AX.desenhar(true); }
+        await recarregarComSelo();
       } catch (e) { H.toast(e.message || 'Não foi possível validar.', 'erro'); }
     },
 
@@ -2394,19 +2394,21 @@
         ok: 'Pausar' });
       if (!v) return;
       try {
-        await H.api('qa-pausa', { id: m.id, codigo: m.codigo || '', op: 'pausar', motivo: txt(v.motivo),
-                                  terceiro: txt(v.terceiro), contato: txt(v.contato), retorno: txt(v.retorno) });
+        await comSelo('Gravando ' + cod(m) + '…', function () {
+          return H.api('qa-pausa', { id: m.id, codigo: m.codigo || '', op: 'pausar', motivo: txt(v.motivo),
+                                     terceiro: txt(v.terceiro), contato: txt(v.contato), retorno: txt(v.retorno) });
+        });
         H.toast(cod(m) + ': pausada.');
-        try { await H.recarregar(); } catch (_) { AX.desenhar(true); }
+        await recarregarComSelo();
       } catch (e) { H.toast(e.message || 'Não foi possível pausar.', 'erro'); }
     },
     qaRetomar: async function (m) {
       var v = await caixa({ titulo: 'Retomar ' + cod(m), texto: 'A demanda volta a correr agora; os dias parados somam à entrega.', ok: 'Retomar' });
       if (!v) return;
       try {
-        await H.api('qa-pausa', { id: m.id, codigo: m.codigo || '', op: 'retomar' });
+        await comSelo('Gravando ' + cod(m) + '…', function () { return H.api('qa-pausa', { id: m.id, codigo: m.codigo || '', op: 'retomar' }); });
         H.toast(cod(m) + ': retomada.');
-        try { await H.recarregar(); } catch (_) { AX.desenhar(true); }
+        await recarregarComSelo();
       } catch (e) { H.toast(e.message || 'Não foi possível retomar.', 'erro'); }
     },
 
@@ -2581,7 +2583,7 @@
       /* O RASCUNHO DA ENTREGA (PRD RF-09): o que o dev foi escrevendo no Item
          preenche a caixa. Sem rede, segue sem ele — nunca trava a entrega. */
       var rasc = null;
-      try { rasc = await H.api('rascunho-ler', { id: m.id }); } catch (_) { rasc = null; }
+      try { rasc = await comSelo('Abrindo a entrega de ' + cod(m) + '…', function () { return H.api('rascunho-ler', { id: m.id }); }); } catch (_) { rasc = null; }
       var hp = horasPlanejadas(m.inicio, m.entrega, (c.D || {}).feriados);
       campos.push({ nome: 'horas', rotulo: 'Horas de desenvolvimento', tipo: 'numero', passo: '0.25', valor: hz.horas, obrig: true,
         nota: [hz.somado ? 'Somado de ' + hz.n + (hz.n === 1 ? ' passo' : ' passos') + ' das subtarefas.' : '',
@@ -2776,7 +2778,7 @@
     if (!pre.ok) { recusa(m, pre); return pre; }
     var novos = [];
     for (var i = 0; i < l.length; i++) {
-      try { H.toast('Enviando "' + l[i].name + '"…'); novos.push(await subirAnexo(l[i])); }
+      try { novos.push(await subirComSelo(l[i], i, l.length)); }
       catch (e) { H.toast('Anexo "' + l[i].name + '" não subiu: ' + (e.message || e), 'erro'); }
     }
     return novos.length ? aplicar('anexar', m, { novos: novos }) : null;
@@ -2798,7 +2800,9 @@
     try { await H.api('mensagem-nova', r.corpo); }
     catch (e) { return { ok: false, erro: e.status === 401 ? 'Sessão expirada — saia e entre de novo.' : (e.message || String(e)) }; }
     try {
-      AX.APP.D = await H.hidrata(await H.api('dados'));
+      // Com `comFila`: o que ainda esta na fila nao some da tela ate a proxima releitura (AX-2748 T-04).
+      var lida = await H.hidrata(await H.api('dados'));
+      AX.APP.D = H.fila && H.fila.comFila ? H.fila.comFila(lida) : lida;
       AX.APP.carregadoEm = Date.now();
     } catch (_) { /* a mensagem foi; a releitura volta no proximo foco */ }
     AX.desenhar(true);
@@ -2939,6 +2943,26 @@
      aviso sai assim que o servidor confirma e a releitura vem depois, com o
      selo "Atualizando a tela…". A ordem das etapas nao mudou: a funcao so
      devolve depois da releitura, como antes. */
+  /* O SELO EM TODA ESPERA PELO SERVIDOR (27/12/2026, AX-2748 T-01): o passo do
+     QA, a validacao na area, a pausa do QA, o spike e a leitura do rascunho da
+     entrega esperavam calados — a caixa fechava e nada mudava por segundos.
+     `comSelo` mostra o selo "Gravando…" do AX-2740 enquanto a promessa corre;
+     `recarregarComSelo` faz a releitura com "Atualizando a tela…"; `subirComSelo`
+     sobe um anexo dizendo qual e quantos faltam (o aviso de 3,6 s sumia com o
+     envio ainda em curso). So aviso: nenhuma regra muda. */
+  async function comSelo(msg, f) {
+    var solta = H.ocupado ? H.ocupado(msg) : function () {};
+    try { return await f(); } finally { solta(); }
+  }
+  function recarregarComSelo() {
+    return comSelo('Atualizando a tela…', async function () {
+      try { await H.recarregar(); } catch (_) { AX.desenhar(true); }
+    });
+  }
+  function subirComSelo(arquivo, i, n) {
+    return comSelo('Enviando ' + (n > 1 ? (i + 1) + ' de ' + n + ': ' : '') + '"' + arquivo.name + '"…', function () { return subirAnexo(arquivo); });
+  }
+
   async function chamaGit(acao, m, extra, ok) {
     var solta = H.ocupado ? H.ocupado('Gravando ' + cod(m) + '…') : function () {};
     try { await H.api(acao, Object.assign({ id: m.id }, extra || {})); }
@@ -2953,9 +2977,9 @@
 
   async function assinaSpike(m, assinar) {
     var corpo;
-    try { corpo = await H.api('spike-assinar', { id: m.id, retirar: !assinar }); }
+    try { corpo = await comSelo('Gravando ' + cod(m) + '…', function () { return H.api('spike-assinar', { id: m.id, retirar: !assinar }); }); }
     catch (e) { H.toast(e.message || 'Não foi possível registrar a aprovação.', 'erro'); return { ok: false }; }
-    try { await H.recarregar(); } catch (_) { AX.desenhar(true); }
+    await recarregarComSelo();
     var faltam = (corpo && corpo.faltam) || 0;
     H.toast(assinar ? (faltam ? 'Aprovado. Ainda faltam ' + faltam + '.' : 'Aprovado — o spike já pode concluir.') : 'Sua aprovação foi retirada.');
     return { ok: true };
@@ -3045,7 +3069,10 @@
     if (!m) { H.toast('Demanda não encontrada na base carregada. Recarregue a tela.', 'erro'); return; }
     if (b.hasAttribute('data-axa-anexo')) { abrirAnexo(m, +b.getAttribute('data-axa-anexo')); return; }
     var g = GESTOS[b.getAttribute('data-axa-acao')];
-    if (!g || _ocupado) return;
+    if (!g) return;
+    /* O CLIQUE NA TRAVA AVISA (27/12/2026, AX-2748 T-02): era ignorado calado, e
+       a pessoa clicava de novo achando que o botao nao pegou. */
+    if (_ocupado) { H.toast('Aguarde: a ação anterior ainda está gravando.'); return; }
     _ocupado = true;
     b.disabled = true;
     Promise.resolve().then(function () { return g(m, b); })

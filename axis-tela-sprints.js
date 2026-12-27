@@ -2115,10 +2115,23 @@
       ico('rocket') + ' Iniciar sprint</button>';
   }
   /** A base FRESCA do servidor, para o ato rodar sobre ela. */
+  /* O SELO NA ESPERA (27/12/2026, AX-2748 T-01): o aviso "Lendo a base…" sumia
+     em 3,6 s, e a gravacao do ciclo dura bem mais. Agora o selo fica no ar
+     durante a leitura (`baseFresca`) e durante a gravacao (`gravaComSelo`). */
+  function selo(msg) { return H.ocupado ? H.ocupado(msg) : function () {}; }
   async function baseFresca() {
-    H.toast('Lendo a base do servidor…');
+    var solta = selo('Lendo a base do servidor…');
     try { return await H.api('dados'); }
-    catch (e) { H.toast(e.status === 401 ? 'Sessão expirada — saia e entre de novo.' : 'Sem conexão com o servidor: ' + (e.message || e), 'erro'); return null; }
+    catch (e) {
+      H.toast(e.status === 401 ? 'Sessão expirada — saia e entre de novo.'
+        : e.status ? 'O servidor não conseguiu ler a base agora (' + e.status + '). Tente de novo em instantes.'
+        : 'Sem conexão com o servidor: ' + (e.message || e), 'erro');
+      return null;
+    } finally { solta(); }
+  }
+  async function gravaComSelo(msg, patch, o) {
+    var solta = selo(msg);
+    try { return await H.gravar(patch, o); } finally { solta(); }
   }
   function caixa(o) {
     if (raiz.AXIS_ACOES && raiz.AXIS_ACOES.caixa) return raiz.AXIS_ACOES.caixa(o);
@@ -2151,7 +2164,7 @@
     if (!base) return;
     var c = cicloIniciar(SP(), base, r, quemGrava(), H.hoje(), optsIniciar());
     if (!c.ok) { H.toast(c.erro, 'erro'); return; }
-    gravouCiclo(await H.gravar(c.patch, { raiz: c.raiz, ok: false }), c.msg);
+    gravouCiclo(await gravaComSelo('Iniciando ' + curto(r) + '…', c.patch, { raiz: c.raiz, ok: false }), c.msg);
   }
 
   /* FECHAR. As decisoes vivem aqui enquanto a aba Encerrar esta aberta (o
@@ -2192,7 +2205,7 @@
     if (!base) return;
     var c = cicloFechar(SP(), base, r, quemGrava(), H.hoje(), dec, H.colunaDe);
     if (!c.ok) { H.toast(c.erro, 'erro'); return; }
-    var out = await H.gravar(c.patch, { raiz: c.raiz, ok: false });
+    var out = await gravaComSelo('Fechando ' + curto(r) + '…', c.patch, { raiz: c.raiz, ok: false });
     if (gravouCiclo(out, c.msg)) delete _fech[r];
   }
 
