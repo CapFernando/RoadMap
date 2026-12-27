@@ -1718,6 +1718,7 @@
     STATUS_ADMIN: STATUS_ADMIN, STATUS_DEV: STATUS_DEV, ETAPAS_DO_DEV: ETAPAS_DO_DEV, rotulo: rotulo,
     etapasDoSeletor: etapasDoSeletor, horasDaEntrega: horasDaEntrega, sprintOpcoes: sprintOpcoes,
     // Esteira de QA (EP-035): os tempos de cada card, para o item e o painel de QA.
+    semCodigoNoGit: semCodigoNoGit,
     temposQa: temposQa, passagemAbertaQa: passagemAbertaQa, espacoQa: espacoQa, podeNegar: podeNegar, caminhoQa: caminhoQa, painelQa: painelQa, releasesDe: releasesDe, qaDecideJustificativa: qaDecideJustificativa
   };
   Object.assign(REGRAS, REGRAS_DO_DEV);
@@ -1756,7 +1757,16 @@
       '.axa .axc-op{display:flex;gap:10px;align-items:flex-start;padding:11px 13px;border-radius:12px;border:1px solid var(--bd2);background:var(--sf2);cursor:pointer;font-size:13px;line-height:19px}',
       '.axa .axc-op input{accent-color:var(--ac);margin-top:3px}',
       '.axa .axc-op:has(input:checked){border-color:rgba(var(--ac-rgb),.55);background:rgba(var(--ac-rgb),.08)}',
-      '.axa .axc-op .d{display:block;font-size:12px;color:var(--tx3)}'
+      '.axa .axc-op .d{display:block;font-size:12px;color:var(--tx3)}',
+      /* A CAIXA SEGURA (onda 3, 27/12/2026): o asterisco do obrigatorio, o erro
+         do campo ao sair dele e a pergunta antes de descartar o que foi escrito. */
+      '.axa .axc-ast{color:var(--dg-t);margin-left:3px}',
+      '.axa .axc-ferr{font-size:12.5px;line-height:18px;color:var(--dg-t)}',
+      '.axa .axc-ferr:empty{display:none}',
+      '.axa .axc-f .in[aria-invalid="true"]{border-color:var(--dg)}',
+      '.axa .axc-desc{display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:12px;border:1px solid rgba(var(--wn-rgb),.4);background:rgba(var(--wn-rgb),.08)}',
+      '.axa .axc-desc[hidden],.axa .axc-pe[hidden],.axa .axc-f[hidden]{display:none}',
+      '.axa .axc-desc b{color:var(--wn-t)}'
     ].join('\n');
     document.head.appendChild(s);
   }
@@ -1810,15 +1820,23 @@
             (dl ? ' list="' + dl + '"' : '') + ' value="' + H.esc(v) + '" placeholder="' + H.esc(f.dica || '') + '" autocomplete="off">' +
             (dl ? '<datalist id="' + dl + '">' + f.sugestoes.map(function (x) { return '<option value="' + H.esc(x) + '">'; }).join('') + '</datalist>' : '');
         }
-        return '<div class="axc-f">' + (f.rotulo ? (f.tipo === 'opcoes' ? '<span style="font-size:12.5px;font-weight:700;color:var(--tx2)">' + H.esc(f.rotulo) + '</span>' : '<label for="' + id + '">' + H.esc(f.rotulo) + '</label>') : '') +
-          ctl + (f.nota ? '<span class="note">' + H.esc(f.nota) + '</span>' : '') + '</div>';
+        var ast = f.obrig ? '<span class="axc-ast" aria-hidden="true">*</span>' : '';
+        if (f.obrig && f.tipo !== 'opcoes' && f.tipo !== 'arquivos') ctl = ctl.replace(/^<(textarea|input|select) /, '<$1 required aria-describedby="axc-e-' + H.esc(f.nome) + '" ');
+        // `quando` ({ campo, v }): o campo so aparece (e so obriga) com aquela opcao marcada.
+        var cond = f.quando ? ' data-axc-quando="' + H.esc(f.quando.campo) + '" data-axc-v="' + H.esc(f.quando.v) + '"' : '';
+        return '<div class="axc-f"' + cond + '>' + (f.rotulo ? (f.tipo === 'opcoes' ? '<span style="font-size:12.5px;font-weight:700;color:var(--tx2)">' + H.esc(f.rotulo) + ast + '</span>' : '<label for="' + id + '">' + H.esc(f.rotulo) + ast + '</label>') : '') +
+          ctl + (f.nota ? '<span class="note">' + H.esc(f.nota) + '</span>' : '') +
+          (f.obrig ? '<span class="axc-ferr" id="axc-e-' + H.esc(f.nome) + '"></span>' : '') + '</div>';
       }).join('');
       ov.innerHTML = '<div class="dlg axc" role="dialog" aria-modal="true" aria-labelledby="axc-t">' +
         '<button type="button" class="dlg-x" data-axc="nao" aria-label="Fechar">' + H.ico('x') + '</button>' +
         '<h2 class="axc-t" id="axc-t">' + H.esc(o.titulo || '') + '</h2>' +
         (o.texto ? '<div class="axc-sub">' + H.esc(o.texto) + '</div>' : '') + campos +
         '<div class="axc-erro" id="axc-erro" role="alert"></div>' +
-        '<div class="axc-pe"><button type="button" class="btn" data-axc="nao">Cancelar</button>' +
+        '<div class="axc-desc" id="axc-desc" role="alert" hidden><b>Descartar o que você escreveu?</b>' +
+        '<div class="axc-pe" style="padding:0"><button type="button" class="btn" data-axc="continua">Continuar escrevendo</button>' +
+        '<button type="button" class="btn perigo" data-axc="descarta">Descartar</button></div></div>' +
+        '<div class="axc-pe" id="axc-pe"><button type="button" class="btn" data-axc="nao">Cancelar</button>' +
         '<button type="button" class="btnp' + (o.perigo ? ' perigo' : o.verde ? ' ok' : '') + '" data-axc="sim">' + H.esc(o.ok || 'Confirmar') + '</button></div></div>';
       document.body.appendChild(ov);
       var erro = ov.querySelector('#axc-erro');
@@ -1829,6 +1847,46 @@
         .map(function (f) { return ov.querySelector('#axc-' + f.nome); }).filter(Boolean);
       arqs.forEach(ligaArquivos);
       if (arqs.length) colarNoBloco(ov.querySelector('.dlg') || ov, arqs[0]);
+      function visivel(f) {
+        if (!f.quando) return true;
+        var r = ov.querySelector('input[name="axc-' + f.quando.campo + '"]:checked');
+        return !!r && r.value === String(f.quando.v);
+      }
+      function mostraCondicionais() {
+        (o.campos || []).forEach(function (f) {
+          if (!f.quando) return;
+          var el = ov.querySelector('#axc-' + f.nome);
+          var caixaF = el && el.closest('.axc-f');
+          if (caixaF) caixaF.hidden = !visivel(f);
+        });
+      }
+      function marca(f, msg) {
+        var el = ov.querySelector('#axc-' + f.nome), fe = ov.querySelector('#axc-e-' + f.nome);
+        if (el && f.tipo !== 'opcoes') el.setAttribute('aria-invalid', msg ? 'true' : 'false');
+        if (fe) fe.textContent = msg || '';
+      }
+      function faltaDe(f, v) { return f.obrig && visivel(f) && !v[f.nome] ? 'Preencha: ' + (f.rotulo || f.nome) + '.' : ''; }
+      // O QUE FOI ESCRITO: so texto que a pessoa digitou conta (nao a opcao marcada nem o valor que ja veio).
+      var iniciais = {};
+      (o.campos || []).forEach(function (f) { if (f.tipo !== 'opcoes' && f.tipo !== 'arquivos' && f.tipo !== 'lista') iniciais[f.nome] = f.valor == null ? '' : String(f.valor).trim(); });
+      function escreveu() {
+        var v = ler();
+        return Object.keys(iniciais).some(function (k) { return String(v[k] || '') !== iniciais[k]; });
+      }
+      var desc = ov.querySelector('#axc-desc'), pe = ov.querySelector('#axc-pe');
+      function tentaFechar() {
+        if (desc.hidden && escreveu()) {
+          desc.hidden = false; pe.hidden = true;
+          setTimeout(function () { var b = desc.querySelector('[data-axc="continua"]'); if (b) b.focus(); }, 0);
+          return;
+        }
+        fecha(null);
+      }
+      function continua() {
+        desc.hidden = true; pe.hidden = false;
+        var el = ov.querySelector('.axc-f:not([hidden]) .in');
+        if (el) el.focus();
+      }
       function ler() {
         var v = {};
         (o.campos || []).forEach(function (f) {
@@ -1841,8 +1899,10 @@
       function fecha(r) { ov.remove(); try { if (antes && antes.focus) antes.focus(); } catch (_) {} resolve(r); }
       function confirma() {
         var v = ler();
-        var falta = (o.campos || []).find(function (f) { return f.obrig && !v[f.nome]; });
-        if (falta) { erro.textContent = 'Preencha: ' + (falta.rotulo || falta.nome) + '.'; var el = ov.querySelector('#axc-' + falta.nome); if (el) el.focus(); return; }
+        (o.campos || []).forEach(function (f) { if (!visivel(f)) delete v[f.nome]; });
+        var faltas = (o.campos || []).filter(function (f) { var m = faltaDe(f, v); marca(f, m); return !!m; });
+        var falta = faltas[0];
+        if (falta) { erro.textContent = 'Preencha: ' + faltas.map(function (f) { return f.rotulo || f.nome; }).join(', ') + '.'; var el = ov.querySelector('#axc-' + falta.nome); if (el) el.focus(); return; }
         var msg = typeof o.valida === 'function' ? o.valida(v) : '';
         if (msg) {
           erro.textContent = msg.erro || msg;
@@ -1853,16 +1913,41 @@
         fecha(v);
       }
       ov.addEventListener('click', function (e) {
-        if (e.target === ov) { fecha(null); return; }
+        if (e.target === ov) { tentaFechar(); return; }
         var b = e.target.closest('[data-axc]');
         if (!b) return;
-        if (b.getAttribute('data-axc') === 'sim') confirma(); else fecha(null);
+        var q = b.getAttribute('data-axc');
+        if (q === 'sim') confirma();
+        else if (q === 'continua') continua();
+        else if (q === 'descarta') fecha(null);
+        else tentaFechar();
+      });
+      ov.addEventListener('change', function (e) { if (e.target.type === 'radio') mostraCondicionais(); });
+      // O ERRO DO CAMPO AO SAIR DELE (e some quando a pessoa preenche).
+      ov.addEventListener('focusout', function (e) {
+        var f = (o.campos || []).find(function (x) { return e.target.id === 'axc-' + x.nome; });
+        if (f && f.obrig) marca(f, faltaDe(f, ler()));
+      });
+      ov.addEventListener('input', function (e) {
+        var f = (o.campos || []).find(function (x) { return e.target.id === 'axc-' + x.nome; });
+        if (f && f.obrig && e.target.getAttribute('aria-invalid') === 'true' && String(e.target.value || '').trim()) marca(f, '');
       });
       ov.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape') { e.preventDefault(); fecha(null); }
-        else if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type !== 'radio') { e.preventDefault(); confirma(); }
+        if (e.key === 'Escape') { e.preventDefault(); if (!desc.hidden) continua(); else tentaFechar(); }
+        else if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type !== 'radio' && e.target.type !== 'file') { e.preventDefault(); confirma(); }
+        else if (e.key === 'Tab') {
+          // O FOCO FICA NA CAIXA: do ultimo volta ao primeiro, e ao contrario.
+          var fs = Array.prototype.filter.call(ov.querySelectorAll('button, input, textarea, select, a[href]'), function (x) {
+            return !x.disabled && x.offsetParent !== null && !(x.type === 'radio' && !x.checked);
+          });
+          if (!fs.length) return;
+          var pri = fs[0], ult = fs[fs.length - 1];
+          if (e.shiftKey && document.activeElement === pri) { e.preventDefault(); ult.focus(); }
+          else if (!e.shiftKey && document.activeElement === ult) { e.preventDefault(); pri.focus(); }
+        }
       });
-      var prim = ov.querySelector('.in, input[type="radio"]:checked') || ov.querySelector('[data-axc="sim"]');
+      mostraCondicionais();
+      var prim = ov.querySelector('.axc-f:not([hidden]) .in, .axc-f:not([hidden]) input[type="radio"]:checked') || ov.querySelector('[data-axc="sim"]');
       setTimeout(function () { if (prim) prim.focus(); }, 0);
     });
   }
@@ -2582,8 +2667,7 @@
       var hz = horasDaEntrega(m, c);
       /* O RASCUNHO DA ENTREGA (PRD RF-09): o que o dev foi escrevendo no Item
          preenche a caixa. Sem rede, segue sem ele — nunca trava a entrega. */
-      var rasc = null;
-      try { rasc = await comSelo('Abrindo a entrega de ' + cod(m) + '…', function () { return H.api('rascunho-ler', { id: m.id }); }); } catch (_) { rasc = null; }
+      var rasc = await rascunhoSemEspera(m);
       var hp = horasPlanejadas(m.inicio, m.entrega, (c.D || {}).feriados);
       campos.push({ nome: 'horas', rotulo: 'Horas de desenvolvimento', tipo: 'numero', passo: '0.25', valor: hz.horas, obrig: true,
         nota: [hz.somado ? 'Somado de ' + hz.n + (hz.n === 1 ? ' passo' : ' passos') + ' das subtarefas.' : '',
@@ -2596,28 +2680,56 @@
       /* SEM CODIGO NO GIT, SO O ALERTA (22/12/2026): o dev entrega; quem decide
          e o QA, que so avanca com o codigo na homolog ou com a justificativa
          aprovada. O campo da justificativa ja vai junto, se ele quiser. */
+      /* SEM PR, A JUSTIFICATIVA (onda 3, 27/12/2026). Sem codigo na homolog, a
+         caixa pergunta: o PR existe (o QA confere no git) ou nao ha PR — e ai a
+         justificativa e obrigatoria ali mesmo, com os 20 caracteres que o Worker
+         pede, para nao descobrir depois da entrega que ela nao foi. */
       var semGit = semCodigoNoGit(m, c) && ds.some(function (d) { return d === 'analise_qa' || d === 'validacao_area'; });
       if (semGit) {
-        campos.push({ nome: 'justificativa', rotulo: 'Justificativa sem código no git (opcional agora)', tipo: 'area', linhas: 3,
-          dica: 'Ex.: estudo sem código; configuração feita direto no painel',
-          nota: 'Não encontramos o código de ' + cod(m) + ' na homolog. Você pode entregar, mas o QA só avança o card com o código no git ou aprovando esta justificativa. Se ele recusar, o card volta para você.' });
+        campos.push({ nome: 'git', rotulo: 'Código no git', tipo: 'opcoes', valor: 'tem_pr', obrig: true,
+          opcoes: [{ v: 'tem_pr', r: 'Tem PR', d: 'O código ainda não apareceu na homolog; o QA confere no git antes de avançar.' },
+                   { v: 'sem_pr', r: 'Não tem PR: vou justificar', d: 'Ex.: estudo sem código, configuração feita direto no painel. O QA (ou a área de produto) aprova a justificativa.' }] });
+        campos.push({ nome: 'justificativa', rotulo: 'Justificativa sem PR', tipo: 'area', linhas: 3, obrig: true, quando: { campo: 'git', v: 'sem_pr' },
+          dica: 'Por que esta entrega não tem código no git (pelo menos 20 caracteres)',
+          nota: 'Se o QA recusar, o card volta para você.' });
       }
-      var v = await caixa({ titulo: 'Registrar entrega de ' + cod(m), campos: campos, ok: 'Registrar entrega', valida: validaCom('entregar', m, fixo),
-                            texto: semGit ? '⚠ Sem código no git: a entrega segue, e o QA decide.' : '' });
+      var validaEntrega = validaCom('entregar', m, fixo);
+      var v = await caixa({ titulo: 'Registrar entrega de ' + cod(m), campos: campos, ok: 'Registrar entrega',
+                            valida: function (x) {
+                              if (semGit && x.git === 'sem_pr' && txt(x.justificativa).length < 20) return { erro: 'A justificativa precisa de pelo menos 20 caracteres.', campo: 'justificativa' };
+                              var y = Object.assign({}, x); delete y.git; delete y.justificativa;
+                              return validaEntrega(y);
+                            },
+                            texto: semGit ? 'Não encontramos o código de ' + cod(m) + ' na homolog. Diga se tem PR ou justifique.' : '' });
       if (!v) return;
-      var justGit = txt(v.justificativa); delete v.justificativa;
+      var justGit = v.git === 'sem_pr' ? txt(v.justificativa) : ''; delete v.justificativa; delete v.git;
       var out = await aplicar('entregar', m, Object.assign({ destino: fixo.destino }, v));
+      /* SEM ESPERA: a entrega ja voltou; a justificativa e o rascunho seguem
+         por tras, e a tela fica livre. So o resultado da justificativa avisa. */
       if (out && out.ok !== false && justGit.length >= 20) {
-        try { await H.api('git-justificar', { id: m.id, texto: justGit }); H.toast('Justificativa enviada: o QA decide.'); }
-        catch (e) { H.toast('A entrega foi registrada, mas a justificativa não: ' + (e.message || 'tente pelo card.'), 'erro'); }
-      } else if (out && out.ok !== false && justGit) {
-        H.toast('A entrega foi registrada. A justificativa precisa de pelo menos 20 caracteres: envie pelo card ("Justificar entrega sem código").', 'erro');
+        H.api('git-justificar', { id: m.id, texto: justGit }).then(function () { H.toast('Justificativa enviada: o QA decide.'); },
+          function (e) { H.toast('A entrega foi registrada, mas a justificativa não: ' + (e.message || 'tente pelo card.'), 'erro'); });
       }
       // Entregue, o rascunho cumpriu o papel: sai do servidor.
-      if (out && out.ok !== false && rasc && rasc.texto) H.api('rascunho-gravar', { id: m.id, texto: '' }).catch(function () {});
+      if (out && out.ok !== false && rasc && rasc.texto) { esqueceRascunho(m.id); H.api('rascunho-gravar', { id: m.id, texto: '' }).catch(function () {}); }
       return out;
     }
   };
+
+  /* O RASCUNHO SEM ESPERA (onda 3, 27/12/2026): a caixa de entregar abria so
+     depois de `rascunho-ler` voltar do servidor. Agora vem do campo do Item
+     (o texto mais novo, ja na tela), da memoria do que o Item leu ou salvou,
+     ou do servidor com no maximo 1,2 s de espera — sem ele, a caixa abre vazia. */
+  var RASCUNHOS = {};
+  function lembraRascunho(id, texto) { if (id) RASCUNHOS[id] = { texto: String(texto || '') }; }
+  function esqueceRascunho(id) { delete RASCUNHOS[id]; }
+  function rascunhoSemEspera(m) {
+    var ta = typeof document !== 'undefined' && document.getElementById('it-rasc');
+    if (ta && ta.getAttribute('data-id') === m.id) return Promise.resolve({ texto: ta.value || '' });
+    if (RASCUNHOS[m.id]) return Promise.resolve(RASCUNHOS[m.id]);
+    var lendo = H.api('rascunho-ler', { id: m.id }).then(function (j) { lembraRascunho(m.id, j && j.texto); return j; }, function () { return null; });
+    return Promise.race([lendo, new Promise(function (ok) { setTimeout(function () { ok(null); }, 1200); })]);
+  }
 
   /* AS HORAS PLANEJADAS (PRD RF-11) — a mesma conta do `calcHorasPlanejadas`
      do admin.html: dias uteis (sem fim de semana e sem feriado) de `inicio` a
@@ -3084,6 +3196,7 @@
     caixa: caixa, aplicar: aplicar, disponiveis: disponiveis, botao: botao, podeEditar: podeEditar,
     contexto: contexto, avisaRevertidos: avisaRevertidos, abrirAnexo: abrirAnexo, GESTOS: GESTOS, textoCasoUso: textoCasoUso,
     subirAnexo: subirAnexo, anexarArquivos: anexarArquivos, ligaEvidencias: ligaEvidencias, arquivosDe: arquivosDe, enviarMensagem: enviarMensagem,
-    marcaDono: marcaDono, botaoPegar: botaoPegar, permite: permite, times: times
+    marcaDono: marcaDono, botaoPegar: botaoPegar, permite: permite, times: times,
+    lembraRascunho: lembraRascunho, esqueceRascunho: esqueceRascunho
   });
 }(typeof window !== 'undefined' ? window : globalThis));

@@ -29703,7 +29703,9 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
 
     // ── Comecar a partir de qualquer etapa antes do andamento ────────────
     const tsb = corpo(DEV, 'function travaSprintBarra(id, colKey) {');
-    const fnsAc = ['function podeAgir(m, papel) {', 'function permite(acao, m, a) {', 'function podeEntregar(m) {', 'function acoes(m, ctx, tv) {'].map((a) => corpo(ITM, a));
+    const fnsAc = ['function podeAgir(m, papel) {', 'function permite(acao, m, a) {', 'function podeEntregar(m) {', 'function acoes(m, ctx, tv) {',
+                   // As acoes enxutas (onda 3): onde cada botao fica.
+                   'function acaoDoBotao(h) {', 'function enxuto(m, b) {', 'function comQuem(m) {', 'function faixaVez(m, prim) {'].map((a) => corpo(ITM, a));
     const antes = (ITM.match(/var ANTES_DE_COMECAR = [^\n]+/) || [''])[0];
     ok(!!tsb && fnsAc.every(Boolean) && !!antes, 'a trava de sprint do dev (travaSprintBarra) e o acoes do Item foram recortados');
     if (tsb && fnsAc.every(Boolean) && antes) {
@@ -29721,7 +29723,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
         disponiveis: () => [], contexto: () => cD, botaoPegar: () => '',
         permite: (acao, m, a) => { const r = AC.REGRAS[acao](m, a || {}, cD); return !!(r.ok || r.campo); } });
       const acoesDe = (minha) => new Function('H', 'window', 'rotEtapa', antes + '\n' + fnsAc.join('\n') + '\nreturn acoes;')(
-        { colunaDe: gravada, minha: () => minha, pontosDe: () => 0, pode: () => false, hoje: () => HOJE },
+        { colunaDe: gravada, minha: () => minha, pontosDe: () => 0, pode: () => false, hoje: () => HOJE, esc: (x) => String(x), ico: (n) => '<i class="axi-' + n + '"></i>' },
         { AXIS_ACOES: ACX, HOMOLOGACAO: HOM }, (k) => k);
       const comecar = (h) => { const x = /<button data-axa-acao="mover"( disabled)?>Começar<\/button>/.exec(h); return x ? (x[1] ? 'travado' : 'livre') : 'sem botao'; };
       const ETS = ['backlog', 'levantar_req', 'planning', 'planejado'];
@@ -33364,8 +33366,72 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        /alvoJ\.status_planejamento = 'em_andamento'[\s\S]{0,300}travaMovimentosQa\(\{ melhorias: \[alvoJ\] \}, baseJ/.test(W),
        'justificativa recusada na etapa do QA: o card volta ao dev como devolucao');
     const ACx = fs.readFileSync(__dirname + '/axis-acoes.js', 'utf8');
-    ok(/function semCodigoNoGit\(/.test(ACx) && /Justificativa sem código no git \(opcional agora\)/.test(ACx) && /rs\.git_sem_codigo/.test(ACx),
+    ok(/function semCodigoNoGit\(/.test(ACx) && /rotulo: 'Justificativa sem PR'/.test(ACx) && /rs\.git_sem_codigo/.test(ACx),
        'a tela do dev mostra o alerta na entrega, aceita a justificativa junto e avisa depois de gravar');
+  }
+
+  /* ═══ ONDA 3: A TELA DA TASK MAIS ENXUTA E SEM ESPERA (27/12/2026) ═══════
+   * Um principal, ate dois secundarios, o resto no "Mais" com a zona de risco;
+   * a caixa segura (obrigatorio marcado, erro ao sair, pergunta antes de
+   * descartar, foco preso); a entrega sem PR com justificativa obrigatoria; e
+   * nada de esperar o servidor para abrir a caixa ou para enviar a justificativa. */
+  sec('Onda 3: tela da Task enxuta e sem espera');
+  {
+    const ITo = fs.readFileSync(__dirname + '/axis-tela-item.js', 'utf8');
+    const ACo = fs.readFileSync(__dirname + '/axis-acoes.js', 'utf8');
+    const fns = ['function acaoDoBotao(h) {', 'function enxuto(m, b) {', 'function comQuem(m) {', 'function faixaVez(m, prim) {'].map((a) => corpo(ITo, a));
+    ok(fns.every(Boolean), 'as acoes enxutas foram recortadas do Item');
+    if (fns.every(Boolean)) {
+      const Hm = { esc: (x) => String(x), ico: (n) => '<i class="axi axi-' + n + '"></i>', colunaDe: (m) => m.status_planejamento };
+      const enx = new Function('H', fns.join('\n') + '\nreturn enxuto;')(Hm);
+      const bt = (a, rot, cls, extra) => '<button type="button" class="' + cls + '" data-axa-acao="' + a + '" data-axa-id="i"' + (extra || '') + '>' + rot + '</button>';
+      // O pior caso de hoje: o PM/PO numa task da esteira de QA, 11 botoes e 3 principais.
+      const onze = [bt('editar', 'Editar', 'btn'), bt('pausar', 'Pausar', 'btn'), bt('moverPara', 'Mover para…', 'btn'), bt('negar', 'Negar', 'btn perigo'),
+        bt('validarArea', 'Validado', 'btnp'), bt('andarQa', 'Esteira de QA…', 'btn'), bt('iniciarTeste', 'Iniciar teste', 'btnp'),
+        bt('mesclar', 'Mesclar outra nesta', 'btn'), bt('excluir', 'Excluir', 'btn perigo'), bt('devolver', 'Devolver com motivo', 'btn perigo'), bt('validar', 'Aprovar', 'btnp ok')];
+      const h = enx({ status_planejamento: 'validacao_area', qa: 'Marina' }, onze);
+      const topo = h.split('<details')[0], menu = (h.split('<details')[1] || '');
+      const noTopo = (topo.match(/data-axa-acao="/g) || []).length;
+      const acoesTodas = onze.map((x) => /data-axa-acao="([^"]+)"/.exec(x)[1]);
+      ok((h.match(/class="btnp/g) || []).length === 1 && /class="btnp"[^>]*data-axa-acao="iniciarTeste"/.test(h),
+         'um principal so: dos tres (Validado, Iniciar teste, Aprovar), o primeiro passo do fluxo — Iniciar teste');
+      ok(noTopo === 3, 'no topo, o principal e no maximo dois secundarios (' + noTopo + ' botoes)');
+      ok(acoesTodas.every((a) => h.includes('data-axa-acao="' + a + '"')) && (h.match(/data-axa-acao="/g) || []).length === 11,
+         'nenhuma acao some: as 11 seguem na tela, so mudam de lugar');
+      const zona = menu.split('Zona de risco');
+      ok(zona.length === 2 && /data-axa-acao="negar"/.test(zona[1]) && /data-axa-acao="excluir"/.test(zona[1]) && !/data-axa-acao="(negar|excluir)"/.test(zona[0]) && !/data-axa-acao="(negar|excluir)"/.test(topo),
+         'Negar e Excluir ficam na zona de risco do menu, longe de Editar');
+      ok(/Sua vez: <b>Iniciar teste<\/b>/.test(h), 'a faixa diz de quem e a vez: "Sua vez: Iniciar teste"');
+      const travado = enx({ status_planejamento: 'em_andamento', dev: 'Ana' }, [bt('editar', 'Editar', 'btn'), bt('entregar', 'Registrar entrega', 'btnp', ' title="Falta a sprint" disabled')]);
+      ok(/class="it-motivo"[^>]*>[\s\S]*Falta a sprint[\s\S]*href="#it-trava"/.test(travado), 'principal travado: o motivo aparece junto do botao, com o link para o que falta');
+      const so = enx({ status_planejamento: 'em_andamento', dev: 'Ana' }, [bt('editar', 'Editar', 'btn')]);
+      ok(!/<details/.test(so) && /Com quem está: <b>Ana \(dev\)<\/b>/.test(so), 'sem passo para quem ve: "Com quem está", e sem menu vazio');
+      const fx = new Function('H', fns.join('\n') + '\nreturn faixaVez;')(Hm);
+      ok(fx({ status_planejamento: 'validacao' }, null).includes('o PM/PO') && fx({ status_planejamento: 'concluido' }, null) === '',
+         'com quem esta: o PM/PO na validacao; concluida, nada');
+    }
+    // A caixa segura.
+    const cx = corpo(ACo, 'function caixa(o) {') || '';
+    ok(/class="axc-ast" aria-hidden="true">\*/.test(cx) && /<\$1 required aria-describedby="axc-e-/.test(cx) && /setAttribute\('aria-invalid'/.test(cx),
+       'caixa: obrigatorio com asterisco, required e aria-invalid');
+    ok(/addEventListener\('focusout'/.test(cx) && /marca\(f, faltaDe\(f, ler\(\)\)\)/.test(cx), 'caixa: o erro do campo aparece ao sair dele vazio');
+    ok(/Descartar o que você escreveu\?/.test(cx) && /if \(e\.target === ov\) \{ tentaFechar\(\); return; \}/.test(cx) &&
+       /'Escape'\) \{ e\.preventDefault\(\); if \(!desc\.hidden\) continua\(\); else tentaFechar\(\);/.test(cx) && /else tentaFechar\(\);\r?\n/.test(cx),
+       'caixa: clique fora, Esc, Cancelar e o X perguntam antes de descartar o que foi escrito');
+    ok(/e\.key === 'Tab'/.test(cx) && /ult\.focus\(\)/.test(cx) && /pri\.focus\(\)/.test(cx), 'caixa: o Tab fica dentro da caixa');
+    ok(/f\.obrig && visivel\(f\) && !v\[f\.nome\]/.test(cx) && /if \(!visivel\(f\)\) delete v\[f\.nome\]/.test(cx), 'caixa: o campo condicional so obriga (e so volta) quando aparece');
+    // A entrega sem PR e sem espera.
+    const ent = corpo(ACo, 'entregar: async function (m, el) {') || '';
+    ok(/v: 'sem_pr', r: 'Não tem PR: vou justificar'/.test(ent) && /obrig: true, quando: \{ campo: 'git', v: 'sem_pr' \}/.test(ent) &&
+       /x\.git === 'sem_pr' && txt\(x\.justificativa\)\.length < 20/.test(ent),
+       'entrega sem PR: a opcao existe e a justificativa e obrigatoria, com os 20 caracteres do Worker, antes de gravar');
+    ok(!/await H\.api\('git-justificar'/.test(ent) && /H\.api\('git-justificar', \{ id: m\.id, texto: justGit \}\)\.then\(/.test(ent),
+       'a justificativa segue por tras: a tela nao espera o segundo envio');
+    ok(/var rasc = await rascunhoSemEspera\(m\);/.test(ent) && !/Abrindo a entrega de/.test(ent), 'a caixa de entregar nao espera o servidor para abrir');
+    const rse = corpo(ACo, 'function rascunhoSemEspera(m) {') || '';
+    ok(/setTimeout\(function \(\) \{ ok\(null\); \}, 1200\)/.test(rse) && /getElementById\('it-rasc'\)/.test(rse) && /RASCUNHOS\[m\.id\]/.test(rse),
+       'o rascunho vem do campo na tela, da memoria ou, no maximo em 1,2 s, do servidor');
+    ok(/AXIS_ACOES\.lembraRascunho\(id, ta\.value\)/.test(ITo) && /AXIS_ACOES\.lembraRascunho\(id, v\)/.test(ITo), 'o Item guarda o rascunho que leu e o que salvou');
   }
 
   /* ═══ INICIAR SPRINT NAO FICA MUDO (22/12/2026) ═══════════════════════════
