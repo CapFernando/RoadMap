@@ -83,7 +83,22 @@
       '.axa .it-passo.neg{background:rgba(var(--dg-rgb),.14);color:var(--dg-t);box-shadow:inset 0 0 0 1px rgba(var(--dg-rgb),.45)}',
       '.axa .it-seta{color:var(--tx5)}',
       '.axa .it-trava{font-size:13px;line-height:19px;color:var(--wn-c)}',
+      /* ONDA 3: a faixa "Sua vez", o menu "Mais" com a zona de risco e o motivo do bloqueio. */
+      '.axa .it-acoes-c{display:flex;flex-direction:column;align-items:flex-end;gap:8px;min-width:0}',
+      '.axa .it-vez{font-size:12.5px;font-weight:700;letter-spacing:.02em;padding:3px 10px;border-radius:999px;background:var(--sf4);color:var(--tx2)}',
+      '.axa .it-vez.sua{background:rgba(var(--ac-rgb),.14);color:var(--ac-t)}',
+      '.axa .it-mais{position:relative}',
+      '.axa .it-mais > summary{list-style:none;cursor:pointer}',
+      '.axa .it-mais > summary::-webkit-details-marker{display:none}',
+      '.axa .it-mais-l{position:absolute;right:0;top:calc(100% + 6px);z-index:30;min-width:230px;display:flex;flex-direction:column;gap:2px;padding:6px;border-radius:12px;border:1px solid var(--bd2);background:var(--sf2);box-shadow:0 16px 40px var(--shadow)}',
+      '.axa .it-mais-l > .btn,.axa .it-mais-l > .btnp{justify-content:flex-start;width:100%;min-height:40px;border-color:transparent;background:transparent}',
+      '.axa .it-mais-l > .btn:hover{background:var(--sf4)}',
+      '.axa .it-risco{margin:6px 4px 0;padding:6px 8px 2px;border-top:1px solid var(--bd2);font-size:11.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--dg-t)}',
+      '.axa .it-motivo{display:flex;flex-wrap:wrap;gap:6px;align-items:center;max-width:460px;font-size:13px;line-height:19px;color:var(--wn-c);text-align:right;justify-content:flex-end}',
+      '.axa .it-motivo a{color:inherit;font-weight:700}',
       '.axa .it-trava.dg{color:var(--dg-t)}',
+      '.axa .it-trava{display:flex;gap:6px;align-items:baseline}',
+      '.axa .it-trava > .axi{flex:none;transform:translateY(2px)}',
       '.axa .it-trava.ok{color:var(--tx3)}',
       '.axa .it-desc{margin:0;font-size:14px;line-height:22px;color:var(--tx2);white-space:pre-wrap;overflow-wrap:anywhere}',
       '.axa .it-desc b{color:var(--tx);font-weight:800}',
@@ -514,6 +529,7 @@
     var hora = function (iso) { var d = new Date(iso); return isNaN(d) ? '' : String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
     H.api('rascunho-ler', { id: id }).then(function (j) {
       if (document.activeElement !== ta || !ta.value) { ta.value = (j && j.texto) || ''; ultimo = ta.value; }
+      if (window.AXIS_ACOES && AXIS_ACOES.lembraRascunho) AXIS_ACOES.lembraRascunho(id, ta.value);
       st.textContent = j && j.atualizado_em ? 'Salvo às ' + hora(j.atualizado_em) + '.' : 'Nada escrito ainda.';
     }).catch(function () { st.textContent = 'Não foi possível ler o rascunho agora.'; });
     var salva = function () {
@@ -522,6 +538,7 @@
       st.textContent = 'Salvando…';
       H.api('rascunho-gravar', { id: id, texto: v }).then(function (j) {
         ultimo = v;
+        if (window.AXIS_ACOES && AXIS_ACOES.lembraRascunho) AXIS_ACOES.lembraRascunho(id, v);
         st.textContent = j && j.apagado ? 'Rascunho apagado.' : 'Salvo às ' + hora(j && j.atualizado_em) + '.';
       }).catch(function () { st.textContent = 'Não foi possível salvar. O texto continua aqui; tente de novo.'; });
     };
@@ -602,7 +619,7 @@
   }
 
   function acoes(m, ctx, tv) {
-    if (!podeAgir(m, ctx.papel)) return '';
+    if (!podeAgir(m, ctx.papel)) return faixaVez(m, null);
     var AC = window.AXIS_ACOES;
     if (!AC) return '';
     var col = H.colunaDe(m);
@@ -644,7 +661,80 @@
     } else if (tv.prox && ctx.papel !== 'dev') {
       b.push(AC.botao('mover', m, 'Mover para ' + rotEtapa(tv.prox), 'btnp', Object.assign({ dados: { destino: tv.prox } }, trava)));
     }
-    return '<div class="it-acoes" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">' + b.join('') + '</div>';
+    return enxuto(m, b);
+  }
+
+  /* ═══ AS ACOES ENXUTAS (onda 3, 27/12/2026) ══════════════════════════════
+   * O pior caso tinha 11 botoes no topo, 3 deles com cara de principal, e Negar
+   * e Excluir ao lado de Editar. Agora: UM principal (o proximo passo de quem
+   * esta vendo), ate DOIS secundarios e o resto no menu "Mais", com Negar e
+   * Excluir numa zona de risco separada. Os botoes sao os mesmos (mesmo
+   * `data-axa-acao`, mesma trava): so muda onde cada um fica. */
+  function acaoDoBotao(h) {
+    var a = /data-axa-acao="([^"]+)"/.exec(h);
+    if (a) return a[1];
+    return /href="#poker"/.test(h) ? 'poker' : '';
+  }
+  function enxuto(m, b) {
+    var PRINCIPAL_PRIORIDADE = ['iniciarTeste', 'validarArea', 'validar', 'entregar', 'pegar', 'mover'];
+    var SECUNDARIO_PRIORIDADE = ['devolver', 'poker', 'aprovarPausa', 'recusarPausa', 'retomar', 'qaRetomar', 'andarQa', 'salvarEntrega',
+                                 'editar', 'pedirPausa', 'qaPausar', 'pausar', 'desistirPausa'];
+    var ACOES_DE_RISCO = ['negar', 'excluir'];
+    var itens = b.filter(Boolean).map(function (h, i) { return { h: h, a: acaoDoBotao(h), i: i, p: /class="btnp/.test(h) }; });
+    var cand = itens.filter(function (x) { return x.p; });
+    cand.sort(function (x, y) {
+      var px = PRINCIPAL_PRIORIDADE.indexOf(x.a), py = PRINCIPAL_PRIORIDADE.indexOf(y.a);
+      return (px < 0 ? 99 : px) - (py < 0 ? 99 : py) || x.i - y.i;
+    });
+    var prim = cand[0] || null;
+    var resto = itens.filter(function (x) { return x !== prim; }).map(function (x) {
+      // Os outros "principais" viram botoes comuns: um so chama a atencao.
+      return x.p ? Object.assign({}, x, { h: x.h.replace(/class="btnp(?: ok| perigo)?/, 'class="btn') }) : x;
+    });
+    var risco = resto.filter(function (x) { return ACOES_DE_RISCO.indexOf(x.a) >= 0; });
+    var comuns = resto.filter(function (x) { return ACOES_DE_RISCO.indexOf(x.a) < 0; });
+    comuns.sort(function (x, y) {
+      var px = SECUNDARIO_PRIORIDADE.indexOf(x.a), py = SECUNDARIO_PRIORIDADE.indexOf(y.a);
+      return (px < 0 ? 99 : px) - (py < 0 ? 99 : py) || x.i - y.i;
+    });
+    var sec = comuns.slice(0, 2), mais = comuns.slice(2);
+    var menu = '';
+    if (mais.length || risco.length) {
+      menu = '<details class="it-mais"><summary class="btn" aria-label="Mais ações">' + H.ico('menu') + ' Mais</summary>' +
+        '<div class="it-mais-l">' + mais.map(function (x) { return x.h; }).join('') +
+        (risco.length ? '<span class="it-risco" role="presentation">Zona de risco</span>' + risco.map(function (x) { return x.h; }).join('') : '') +
+        '</div></details>';
+    }
+    // O MOTIVO DO BLOQUEIO A VISTA, junto do botao (e nao so no title).
+    var motivo = '';
+    if (prim && / disabled/.test(prim.h)) {
+      var t = /title="([^"]*)"/.exec(prim.h);
+      motivo = '<span class="it-motivo" id="it-motivo">' + H.ico('lock') + ' ' + (t && t[1] && t[1] !== 'Veja abaixo o que falta' ? t[1] : 'Veja abaixo o que falta.') +
+        ' <a href="#it-trava">Ver o que falta</a></span>';
+    }
+    return '<div class="it-acoes-c">' + faixaVez(m, prim) +
+      '<div class="it-acoes" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">' +
+      sec.map(function (x) { return x.h; }).join('') + (prim ? prim.h : '') + menu + '</div>' + motivo + '</div>';
+  }
+  /* SUA VEZ / COM QUEM ESTA: com um proximo passo para quem esta vendo, "Sua
+     vez"; sem, quem a etapa espera (o dev, o QA, a area ou o PM/PO). */
+  function comQuem(m) {
+    var col = H.colunaDe(m);
+    if (['concluido', 'negada'].indexOf(col) >= 0) return '';
+    if (col === 'analise_qa') return m.qa ? m.qa + ' (QA)' : 'o QA';
+    if (col === 'validacao_area') return m.qa ? m.qa + ' (QA)' : (m.solicitante ? m.solicitante + ' (área)' : 'a área');
+    if (col === 'validacao') return 'o PM/PO';
+    if (['release', 'teste_release'].indexOf(col) >= 0) return 'a Release';
+    if (['backlog', 'levantar_req', 'planning'].indexOf(col) >= 0) return 'o PM/PO';
+    return m.dev ? m.dev + ' (dev)' : 'o time (sem dev)';
+  }
+  function faixaVez(m, prim) {
+    if (prim) {
+      var rot = String(prim.h.replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<[^>]+>/g, '')).trim();
+      return '<span class="it-vez sua">Sua vez: <b>' + rot + '</b></span>';
+    }
+    var q = comQuem(m);
+    return q ? '<span class="it-vez">Com quem está: <b>' + H.esc(q) + '</b></span>' : '';
   }
 
   /** A entrega do dev pode sair? A regra `entregar` com horas e texto de
@@ -677,7 +767,9 @@
     }).join(seta);
     if (col === 'negada') passos += seta + '<span class="it-passo neg" aria-current="step">' + H.ico('ban') + ' Negada</span>';
     var linhas = tv.linhas.map(function (l, n) {
-      return '<span' + (n === 0 ? ' id="it-trava"' : '') + ' class="it-trava' + (l.cls ? ' ' + l.cls : '') + '">' + l.html + '</span>';
+      // O CHECKLIST (onda 3): o que trava tem o cadeado; o que esta livre, o visto.
+      var ic = l.trava ? 'lock' : l.cls === 'ok' ? 'check' : l.cls === 'dg' ? 'alert' : 'clock';
+      return '<span' + (n === 0 ? ' id="it-trava"' : '') + ' class="it-trava' + (l.cls ? ' ' + l.cls : '') + (l.trava ? ' trava' : '') + '">' + H.ico(ic) + ' <span>' + l.html + '</span></span>';
     }).join('');
     if (col === 'negada') {
       linhas = '<span id="it-trava" class="it-trava dg">Negada' + (window.DEVOLUCAO && DEVOLUCAO.houve(m) ? ': <b>' + H.esc(DEVOLUCAO.motivo(m)) + '</b>' : '.') + '</span>';
@@ -1961,6 +2053,17 @@
       if (gp) gp.addEventListener('input', function () { RASC_GRILL[alvo.id] = gp.value; });
       else delete RASC_GRILL[alvo.id];
       if (alvo.spike) pedeAprovadores();
+      /* O MENU "MAIS" FECHA: ao escolher uma acao, ao clicar fora e no Esc (o foco volta a ele). */
+      el.addEventListener('click', function (e) {
+        Array.prototype.forEach.call(el.querySelectorAll('details.it-mais[open]'), function (d) {
+          if (!d.contains(e.target) || e.target.closest('.it-mais-l button')) d.open = false;
+        });
+      });
+      el.addEventListener('keydown', function (e) {
+        if (e.key !== 'Escape') return;
+        var d = e.target.closest && e.target.closest('details.it-mais[open]');
+        if (d) { e.preventDefault(); d.open = false; var su = d.querySelector('summary'); if (su) su.focus(); }
+      });
       el.addEventListener('click', function (e) {
         var b = e.target.closest('[data-it-copia]');
         if (b) copiaCodigo(b.getAttribute('data-it-copia'), e.shiftKey || e.altKey);
