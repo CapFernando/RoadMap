@@ -25,9 +25,50 @@
 (function (raiz) {
   'use strict';
 
+  /* DUAS PESSOAS NA MESMA LISTA DO TOPO (27/12/2026): ausencias, feriados, sprints,
+     projetos... vao inteiras, e a segunda gravacao apagava o que a primeira tinha
+     incluido. Com `raizAntes` (a lista de que a tela partiu), entra so o que ESTA
+     pessoa mudou por cima da lista de agora. No mesmo campo do mesmo item, a ultima
+     vale; sem `raizAntes`, a lista substitui. O Worker tem a copia desta funcao. */
+  function mesclaTopo(antes, nosso, agora) {
+    var t = function (x) { return JSON.stringify(x === undefined ? null : x); };
+    var objeto = function (x) { return !!x && typeof x === 'object' && !Array.isArray(x); };
+    if (antes === undefined || agora === undefined || t(antes) === t(agora) || t(antes) === t(nosso)) return nosso;
+    var campos = function (a, n, g) {
+      var s = Object.assign({}, g);
+      Object.keys(n).forEach(function (k) { if (t(n[k]) !== t(a[k])) s[k] = n[k]; });
+      Object.keys(a).forEach(function (k) { if (!(k in n)) delete s[k]; });
+      return s;
+    };
+    if (objeto(antes) && objeto(nosso) && objeto(agora)) return campos(antes, nosso, agora);
+    if (!Array.isArray(antes) || !Array.isArray(nosso) || !Array.isArray(agora)) return nosso;
+    var chave = function (x) { return objeto(x) ? String(x.id || x.rotulo || x.data || t(x)) : String(x); };
+    var mapa = function (l) { var m = new Map(); l.forEach(function (x) { m.set(chave(x), x); }); return m.size === l.length ? m : null; };
+    var A = mapa(antes), N = mapa(nosso), G = mapa(agora);
+    if (!A || !N || !G) return nosso;
+    var saida = [];
+    G.forEach(function (g, k) {
+      if (!N.has(k)) { if (!A.has(k)) saida.push(g); return; }   // incluido por outro fica; tirado por esta pessoa sai
+      var n = N.get(k), a = A.get(k);
+      if (a !== undefined && t(a) === t(n)) saida.push(g);
+      else saida.push(objeto(a) && objeto(n) && objeto(g) ? campos(a, n, g) : n);
+    });
+    N.forEach(function (n, k) { if (!G.has(k) && (!A.has(k) || t(A.get(k)) !== t(n))) saida.push(n); });
+    return saida;
+  }
+  /** Os cards do lote que foram NEGADOS enquanto a tela mostrava outra etapa
+   *  (`visto`: { id: etapa que a pessoa via }). A negativa do PM/PO fica. */
+  function negadas(base, it) {
+    var visto = (it || {}).visto || {}, patch = (it || {}).patch || {};
+    return ((base || {}).melhorias || []).filter(function (m) {
+      var p = m && patch[m.id], v = m && String(visto[m.id] || '');
+      return !!p && !!v && v !== 'negada' && m.status_planejamento === 'negada' && !!p.status_planejamento && p.status_planejamento !== 'negada';
+    }).map(function (m) { return m.codigo || m.id; });
+  }
+
   /** Base + patch -> base nova. Puro: nao toca o objeto recebido.
    *  `raizPatch` troca chaves do topo (temas, projetos, ausencias...). */
-  function aplicar(base, patch, raizPatch) {
+  function aplicar(base, patch, raizPatch, raizAntes) {
     var out = Object.assign({}, base || {});
     var p = patch || {};
     var vistos = {};
@@ -48,7 +89,7 @@
       var n = p[id];
       if (n && n.id === id && typeof n.titulo === 'string' && n.titulo.trim()) out.melhorias.push(Object.assign({}, n));
     });
-    Object.keys(raizPatch || {}).forEach(function (k) { out[k] = raizPatch[k]; });
+    Object.keys(raizPatch || {}).forEach(function (k) { out[k] = mesclaTopo((raizAntes || {})[k], raizPatch[k], out[k]); });
     return out;
   }
 
@@ -73,12 +114,13 @@
      anteriores, porque a demanda criada no item 1 existe para o item 2. */
   /** Base + lote -> { base, orfaos }. Puro. */
   function aplicarLote(base, lote) {
-    var atual = base, perdidos = [];
+    var atual = base, perdidos = [], neg = [];
     (lote || []).forEach(function (it) {
       orfaos(atual, it.patch).forEach(function (id) { if (perdidos.indexOf(id) < 0) perdidos.push(id); });
-      atual = aplicar(atual, it.patch, it.raiz);
+      neg = neg.concat(negadas(atual, it));
+      atual = aplicar(atual, it.patch, it.raiz, it.raizAntes);
     });
-    return { base: atual, orfaos: perdidos };
+    return { base: atual, orfaos: perdidos, negadas: neg };
   }
 
   /* ═══ SO A ALTERACAO NO FIO (27/12/2026) ═══════════════════════════════════
@@ -110,6 +152,8 @@
       var saida = { patch: patch };
       if (Object.keys(apaga).length) saida.apaga = apaga;
       if (it.raiz) saida.raiz = it.raiz;
+      if (it.raiz && it.raizAntes) saida.raizAntes = it.raizAntes;
+      if (it.visto && Object.keys(it.visto).length) saida.visto = it.visto;
       return saida;
     });
   }
@@ -167,7 +211,7 @@
    *  papel, patch, raiz, lote, credenciais, tela()? }. Devolve { ok, resp, base, falta, erro, status, itens }. */
   async function gravar(o, _tentativa) {
     var tentativa = _tentativa || 1;
-    var lote = Array.isArray(o.lote) && o.lote.length ? o.lote : [{ patch: o.patch, raiz: o.raiz }];
+    var lote = Array.isArray(o.lote) && o.lote.length ? o.lote : [{ patch: o.patch, raiz: o.raiz, raizAntes: o.raizAntes, visto: o.visto }];
     if (tentativa === 1) {
       var direto = await gravarLote(o, lote);
       if (direto) return direto;
@@ -180,6 +224,10 @@
     var perdidos = feito.orfaos;
     if (perdidos.length) {
       return { ok: false, erro: 'A demanda foi apagada ou mesclada por outra pessoa enquanto a tela estava aberta.', ids: perdidos };
+    }
+    if (feito.negadas.length) {
+      return { ok: false, status: 409, codigo: 'negada', itens: [],
+               erro: feito.negadas.join(', ') + ' foi negada pelo PM/PO enquanto a tela estava aberta. A negativa foi mantida; recarregue a tela.' };
     }
     var antes = { melhorias: base.melhorias.slice() };
     var depois = feito.base;
@@ -203,7 +251,7 @@
     return resultado(r.corpo || {}, depois);
   }
 
-  var api = { aplicar: aplicar, aplicarLote: aplicarLote, orfaos: orfaos, loteNoFio: loteNoFio, gravar: gravar };
+  var api = { mesclaTopo: mesclaTopo, aplicar: aplicar, aplicarLote: aplicarLote, orfaos: orfaos, loteNoFio: loteNoFio, gravar: gravar };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else raiz.GRAVACAO = api;
 }(typeof window !== 'undefined' ? window : this));

@@ -3493,6 +3493,13 @@ function movimentoQa(m, de, para, papeis, motivo) {
     if (txt.length < 10) return { ok: false, campo: 'motivo', motivo: 'Diga o motivo da devolução (pelo menos 10 caracteres): é o que o dev lê.' };
     return { ok: true, tipo: 'devolucao' };
   }
+  /* O DEVOLVER DO PM/PO (27/12/2026): as telas devolvem da Validacao PM/PO para
+     Planejado (`DEVOLUCAO.ETAPA_AO_DEVOLVER`). E devolucao como as outras: pede o
+     motivo, conta em `qa_devolucoes` e fecha a passagem. */
+  if (de === 'validacao' && para === 'planejado' && (tem('pmpo') || tem('admin'))) {
+    if (txt.length < 10) return { ok: false, campo: 'motivo', motivo: 'Diga o motivo da devolução (pelo menos 10 caracteres): é o que o dev lê.' };
+    return { ok: true, tipo: 'devolucao' };
+  }
   /* NEGAR NA ESTEIRA (23/12/2026, AX-2467): o Negar das telas grava o motivo em
      `motivo_negacao` (obrigatorio la), nao em `qa_motivo`; sem isto o admin nao
      negava card nenhum da esteira e a tela so via o erro. */
@@ -3552,7 +3559,9 @@ function travaMovimentosQa(recebido, servidor, ident, papelConta, quem, opcoes) 
     const de = String(velha.status_planejamento || '');
     const para = String(m.status_planejamento || '');
     // O Negar traz o motivo no campo da negativa (AX-2467).
-    const motivo = m.qa_motivo || (para === 'negada' ? m.motivo_negacao : '');
+    // O Devolver do PM/PO escreve o motivo em `validacao_obs`; vale o texto NOVO, nao o da devolucao anterior.
+    const obsNova = de === 'validacao' && para === 'planejado' && String(m.validacao_obs || '') !== String(velha.validacao_obs || '');
+    const motivo = m.qa_motivo || (para === 'negada' ? m.motivo_negacao : obsNova ? m.validacao_obs : '');
     const roteiro = String(m.qa_roteiro || '').trim().slice(0, 4000);
     const evidencias = evidenciasValidas(m.qa_evidencias);
     const checklist = m.qa_checklist ? checklistRelease(m.qa_checklist) : null;
@@ -3563,6 +3572,9 @@ function travaMovimentosQa(recebido, servidor, ident, papelConta, quem, opcoes) 
     }
     // A reprovacao do fix no release ja foi conferida pela rota qa-mover (AX-2654).
     if (opcoes && opcoes.reprovado && opcoes.reprovado === m.id) continue;
+    /* VOLTOU PARA A AREA, VALIDA DE NOVO (27/12/2026): o card devolvido guardava a
+       validacao da entrega anterior, e a area nao conseguia validar a nova ("Já validado"). */
+    if (para === 'validacao_area' && de !== para) delete m.area_validada;
     if (de === para || !esteiraQaVale(velha, hoje) || m.epico === true) continue;
     /* A VALIDACAO DA AREA (22/12/2026) ja foi conferida pela rota `validar-area`
        (QA ou produto, nunca o dev do card): passo do QA, texto e evidencia opcionais. */
@@ -4258,6 +4270,14 @@ function travaEtapaDoDev(recebido, servidor) {
     const nova = String(m.status_planejamento || '');
     const orig = String(velha.status_planejamento || '');
     if (nova === orig) continue;
+    /* A NEGATIVA E DO PM/PO (27/12/2026): o dev que iniciava o card enquanto ele
+       era negado desfazia a negativa sem ninguem ver. */
+    if (orig === 'negada') {
+      m.status_planejamento = velha.status_planejamento;
+      if (velha.status !== undefined) m.status = velha.status;
+      revertidas.push((m.codigo || m.id) + ': negada -> ' + (nova || '(vazio)'));
+      continue;
+    }
     /* NA ESTEIRA DE QA (EP-035) o dev comeca (Em andamento), entrega pelo
        caminho do tipo e leva a Release ao Teste de Release; o resto volta. */
     if (typeof esteiraQaVale === 'function' && esteiraQaVale(velha)) {
@@ -4735,6 +4755,13 @@ function remesclaPublicacao(nosso, antes, fresca) {
     out[k] = nosso[k];
   }
   const lista = fresca.melhorias.slice();
+  /* A DEMANDA NOVA NA CORRIDA (27/12/2026): o numero AX foi dado contando a base
+     lida; se outra criada no meio pegou o mesmo, esta ganha o seguinte. E o titulo
+     que a outra acabou de usar volta como conflito: o reenvio cai na trava de sempre. */
+  const usados = new Set(fresca.melhorias.map(m => m && m.codigo).filter(Boolean));
+  let semNumero = false;
+  if (typeof criandoTituloRepetido === 'function' &&
+      criandoTituloRepetido({ melhorias: nosso.melhorias.filter(m => m && m.id && !antesM.has(m.id)) }, fresca).length) return null;
   const idx = new Map(); lista.forEach((m, i) => { if (m && m.id) idx.set(m.id, i); });
   for (const [id, m] of nossoM) {
     const a = antesM.get(id);
@@ -4742,7 +4769,9 @@ function remesclaPublicacao(nosso, antes, fresca) {
     const f = frescaM.get(id);
     if (a === undefined) {                                  // nova nesta publicacao
       if (f) return null;
-      lista.push(m); continue;
+      if (m.codigo && usados.has(m.codigo)) { lista.push(Object.assign({}, m, { codigo: '' })); semNumero = true; }
+      else lista.push(m);
+      continue;
     }
     if (!f || txt(f) !== a) return null;                    // outra gravacao mexeu nela (ou apagou)
     lista[idx.get(id)] = m;
@@ -4755,6 +4784,7 @@ function remesclaPublicacao(nosso, antes, fresca) {
     removidas.add(id);
   }
   out.melhorias = removidas.size ? lista.filter(m => !(m && removidas.has(m.id))) : lista;
+  if (semNumero && typeof atribuiCodigos === 'function') atribuiCodigos(out);
   return out;
 }
 const PUBLISH_REMESCLA_MAX = 3;
@@ -4764,6 +4794,53 @@ async function leBaseFresca(gh) {
   if (!r.ok) return null;
   try { return JSON.parse(await r.text()); } catch (_) { return null; }
 }
+
+/* AS ROTAS DO QA NA CORRIDA (27/12/2026): gravam pelo PUT com o `sha` lido, e entre
+   a leitura e o PUT passam ~20 s de conferencias. Perdida a corrida, refaziam TUDO;
+   com o time gravando a cada ~30 s, perdiam as tres vezes e o QA via "Falha ao
+   salvar". Agora a corrida perdida e remesclada como no `publish`: a mudanca entra
+   sobre a base nova se ninguem mexeu na mesma demanda. Se mexeu (ou se `remescla` e
+   false), `conflito`: quem chama rele e reconfere as regras, como antes.
+   Devolve { ok } | { conflito, detalhe } | { detalhe }. */
+async function gravaComRemescla(gh, atual, base, sha, mensagem, emTexto, remescla) {
+  let vai = atual, shaVai = sha;
+  for (let t = 0; ; t++) {
+    const put = await gh('contents/' + FILE_PATH, {
+      method: 'PUT',
+      body: JSON.stringify({ message: mensagem, content: toB64(emTexto(vai)), sha: shaVai }),
+    });
+    if (put.ok) return { ok: true };
+    const txt = await put.text();
+    if (!conflitoDeSha(put.status, txt)) return { detalhe: txt.slice(0, 200) };
+    const perdeu = { conflito: true, detalhe: 'Outras gravações entraram ao mesmo tempo e esta não foi salva. Nada mudou no card: tente de novo.' };
+    if (remescla === false || t >= PUBLISH_REMESCLA_MAX) return perdeu;
+    const meta = await gh('contents/' + FILE_PATH + '?t=' + Date.now());
+    if (!meta.ok) return perdeu;
+    shaVai = (await meta.json()).sha;
+    const fresca = await leBaseFresca(gh);
+    const nova = fresca && remesclaPublicacao(atual, base, fresca);
+    if (!nova) return perdeu;
+    nova.atualizado_em = new Date().toISOString();
+    vai = nova;
+  }
+}
+/** O GitHub consultado uma vez so por requisicao: a rota que refaz as conferencias
+ *  depois de uma corrida perdida usa as respostas que ja tem. Falha nao e guardada. */
+function buscaUmaVez() {
+  const feitas = new Map();
+  return async (url, o) => {
+    const k = String(url) + '|' + String((o && o.body) || '');
+    if (!feitas.has(k)) {
+      const r = await fetch(url, o);
+      if (!r.ok) return r;
+      feitas.set(k, { status: r.status, texto: await r.text() });
+    }
+    const f = feitas.get(k);
+    return new Response(f.texto, { status: f.status, headers: { 'Content-Type': 'application/json' } });
+  };
+}
+/** Refazer a gravacao recomeca as filas: sem isto o historico e o aviso saiam em dobro. */
+function esvaziaFila(fila) { if (fila) { fila.length = 0; delete fila.avisos; } }
 
 function recusaTravaGit(res, headers) {
   if (!res || res.desligada) return null;
@@ -6590,14 +6667,47 @@ const LOTE_MAX = 200;
 function loteValido(lote) {
   const obj = x => x == null || (typeof x === 'object' && !Array.isArray(x));
   return Array.isArray(lote) && lote.length > 0 && lote.length <= LOTE_MAX &&
-    lote.every(it => it && typeof it === 'object' && obj(it.patch) && obj(it.apaga) && obj(it.raiz));
+    lote.every(it => it && typeof it === 'object' && obj(it.patch) && obj(it.apaga) && obj(it.raiz) &&
+                      obj(it.raizAntes) && obj(it.visto));
+}
+/* DUAS PESSOAS NA MESMA LISTA DO TOPO (27/12/2026): ausencias, feriados, sprints,
+   projetos... vao inteiras, e a segunda gravacao apagava o que a primeira tinha
+   incluido. Com `raizAntes` (a lista de que a tela partiu), entra so o que ESTA
+   pessoa mudou por cima da lista de agora. No mesmo campo do mesmo item, a ultima
+   vale, como sempre. Sem `raizAntes`, a lista substitui, como sempre. Copia de
+   `mesclaTopo` do gravacao.js (a suite executa as duas lado a lado). */
+function mesclaTopo(antes, nosso, agora) {
+  const t = x => JSON.stringify(x === undefined ? null : x);
+  const objeto = x => !!x && typeof x === 'object' && !Array.isArray(x);
+  if (antes === undefined || agora === undefined || t(antes) === t(agora) || t(antes) === t(nosso)) return nosso;
+  const campos = (a, n, g) => {
+    const s = Object.assign({}, g);
+    Object.keys(n).forEach(k => { if (t(n[k]) !== t(a[k])) s[k] = n[k]; });
+    Object.keys(a).forEach(k => { if (!(k in n)) delete s[k]; });
+    return s;
+  };
+  if (objeto(antes) && objeto(nosso) && objeto(agora)) return campos(antes, nosso, agora);
+  if (!Array.isArray(antes) || !Array.isArray(nosso) || !Array.isArray(agora)) return nosso;
+  const chave = x => (objeto(x) ? String(x.id || x.rotulo || x.data || t(x)) : String(x));
+  const mapa = l => { const m = new Map(); l.forEach(x => m.set(chave(x), x)); return m.size === l.length ? m : null; };
+  const A = mapa(antes), N = mapa(nosso), G = mapa(agora);
+  if (!A || !N || !G) return nosso;
+  const saida = [];
+  G.forEach((g, k) => {
+    if (!N.has(k)) { if (!A.has(k)) saida.push(g); return; }   // incluido por outro fica; tirado por esta pessoa sai
+    const n = N.get(k), a = A.get(k);
+    if (a !== undefined && t(a) === t(n)) saida.push(g);
+    else saida.push(objeto(a) && objeto(n) && objeto(g) ? campos(a, n, g) : n);
+  });
+  N.forEach((n, k) => { if (!G.has(k) && (!A.has(k) || t(A.get(k)) !== t(n))) saida.push(n); });
+  return saida;
 }
 /** Base + lote -> { data, orfaos }. Troca a lista de demandas da `base` recebida. */
 function aplicaLoteNaBase(base, lote) {
   const onde = new Map();
   const lista = (base.melhorias || []).slice();
   lista.forEach((m, i) => { if (m && m.id != null) { const k = String(m.id); if (!onde.has(k)) onde.set(k, []); onde.get(k).push(i); } });
-  const orfaos = [];
+  const orfaos = [], negadas = [];
   let data = Object.assign({}, base, { melhorias: lista });
   for (const it of lote) {
     const patch = it.patch || {}, apaga = it.apaga || {};
@@ -6605,6 +6715,10 @@ function aplicaLoteNaBase(base, lote) {
     for (const id of ids) {
       const p = patch[id], fora = Array.isArray(apaga[id]) ? apaga[id] : [];
       if (onde.has(id)) {
+        /* NEGADA ENQUANTO A TELA MOSTRAVA OUTRA ETAPA (`visto`): a negativa fica. */
+        const cur = data.melhorias[onde.get(id)[0]] || {}, viu = String((it.visto || {})[id] || '');
+        if (viu && viu !== 'negada' && String(cur.status_planejamento || '') === 'negada' &&
+            p && p.status_planejamento && p.status_planejamento !== 'negada') negadas.push(cur.codigo || id);
         for (const i of onde.get(id)) {
           const novo = Object.assign({}, data.melhorias[i], p);
           fora.forEach(k => { delete novo[k]; });
@@ -6616,12 +6730,13 @@ function aplicaLoteNaBase(base, lote) {
       } else if (!orfaos.includes(id)) orfaos.push(id);
     }
     if (it.raiz) {
-      const lst = data.melhorias;
-      data = Object.assign({}, data, it.raiz);
+      const lst = data.melhorias, topo = {};
+      Object.keys(it.raiz).forEach(k => { topo[k] = k === 'melhorias' ? it.raiz[k] : mesclaTopo((it.raizAntes || {})[k], it.raiz[k], data[k]); });
+      data = Object.assign({}, data, topo);
       if (data.melhorias !== lst) return { data, orfaos, invalido: true };   // a lista de demandas nao se troca por aqui
     }
   }
-  return { data, orfaos };
+  return { data, orfaos, negadas };
 }
 /** Le a base e transforma o corpo do lote no corpo da rota de sempre.
  *  Devolve a recusa pronta, ou null quando `body` ja pode seguir. */
@@ -6636,6 +6751,10 @@ async function loteParaCorpo(gh, body, headers) {
   if (feito.orfaos.length) {
     return json({ error: 'demanda_sumiu', ids: feito.orfaos,
                   detail: 'A demanda foi apagada ou mesclada por outra pessoa enquanto a tela estava aberta.' }, 409, headers);
+  }
+  if (feito.negadas.length) {
+    return json({ error: 'negada', codigos: feito.negadas,
+                  detail: feito.negadas.join(', ') + ' foi negada pelo PM/PO enquanto a tela estava aberta. A negativa foi mantida; recarregue a tela.' }, 409, headers);
   }
   body.data = feito.data;
   body.base = base.atualizado_em || null;
@@ -10156,6 +10275,7 @@ async function rotear(request, env, _histFila) {
          ou justificar so passava no segundo clique. Agora a rota rele a base,
          confere tudo de novo (a justificativa pode ter sido decidida por outra
          pessoa nesse meio-tempo) e grava. */
+      const buscaJ = buscaUmaVez();
       for (let tentJ = 0; ; tentJ++) {
         const metaJ = await gh('contents/' + FILE_PATH + '?t=' + Date.now());
         if (!metaJ.ok) return json({ error: 'Falha ao ler dados' }, 502, headers);
@@ -10208,7 +10328,7 @@ async function rotear(request, env, _histFila) {
         registraHistorico(atualJ, baseJ, quemJ, 'api');
         atribuiCodigos(atualJ);
         corrigeProjetoInvalido(atualJ);
-        await conferirGitDasVencidas(env, atualJ);
+        await conferirGitDasVencidas(env, atualJ, buscaJ);
         promoveAreaVencida(atualJ);   // 5 dias uteis na area: segue para o PM/PO (toda gravacao)
         await esteiraQaAtribui(env, atualJ, _histFila);   // esteira de QA: quem testa (EP-035)
         carimbaCasoDeUso(atualJ);   // entrou em Em aprovacao de requisitos: abre o caso de uso
@@ -10218,14 +10338,10 @@ async function rotear(request, env, _histFila) {
         const msgJ = 'chore: ' + (alvoJ.codigo || alvoJ.id) + (decidirJ
           ? ' justificativa sem codigo no git ' + (decisaoJ === 'aprovar' ? 'aprovada' : 'recusada') + ' por ' + quemJ
           : ' justificativa sem codigo no git registrada por ' + quemJ);
-        const putJ = await gh('contents/' + FILE_PATH, {
-          method: 'PUT',
-          body: JSON.stringify({ message: msgJ, content: toB64(textoDaBase(atualJ)), sha: fileJ.sha }),
-        });
+        const putJ = await gravaComRemescla(gh, atualJ, baseJ, fileJ.sha, msgJ, textoDaBase, true);
         if (!putJ.ok) {
-          const t = await putJ.text();
-          if (conflitoDeSha(putJ.status, t) && tentJ < GRAVA_TENTATIVAS - 1) continue;   // outra tela gravou: rele e reaplica
-          return json({ error: 'Falha ao salvar', detail: t.slice(0, 200) }, 502, headers);
+          if (putJ.conflito && tentJ < GRAVA_TENTATIVAS - 1) { esvaziaFila(_histFila); continue; }   // a mesma demanda mudou: rele e reaplica
+          return json({ error: 'Falha ao salvar', detail: putJ.detalhe }, 502, headers);
         }
         // Justificativa nova espera o produto: vira aviso (a decisao nao).
         if (!decidirJ) (_histFila.avisos = _histFila.avisos || []).push({ tipo: 'justificativa_git', id: alvoJ.id, codigo: alvoJ.codigo || '', quem: quemJ });
@@ -10257,6 +10373,7 @@ async function rotear(request, env, _histFila) {
       if (!quemV) return json({ error: 'sem_permissao', detail: 'Sua conta precisa de nome para assinar a validação.' }, 403, headers);
       const textoV = limpaTexto(body.texto, 1000) || '';
       const evidV = evidenciasValidas(body.evidencias);
+      const buscaV = buscaUmaVez();
       for (let tentV = 0; ; tentV++) {
         const metaV = await gh('contents/' + FILE_PATH + '?t=' + Date.now());
         if (!metaV.ok) return json({ error: 'Falha ao ler dados' }, 502, headers);
@@ -10300,28 +10417,24 @@ async function rotear(request, env, _histFila) {
           return json({ error: 'homologacao', campo: homV[0].campo, detail: homV.map(x => x.codigo + ': ' + x.motivo).join(' | ') }, 400, headers);
         }
         // O QA (ou o produto) nao e barrado pelo git: aprova a justificativa pendente ou leva a pendencia.
-        const libV = liberaGitDoQa(await travaGit(env, atualV, baseV), atualV, quemV, hojeBR());
+        const libV = liberaGitDoQa(await travaGit(env, atualV, baseV, buscaV), atualV, quemV, hojeBR());
         const gitV = recusaTravaGit(libV.res, headers);
         if (gitV) return gitV;
         normalizaEstados(atualV);
         registraHistorico(atualV, baseV, quemV, 'api');
         atribuiCodigos(atualV);
         corrigeProjetoInvalido(atualV);
-        await conferirGitDasVencidas(env, atualV);
+        await conferirGitDasVencidas(env, atualV, buscaV);
         promoveAreaVencida(atualV);
         await esteiraQaAtribui(env, atualV, _histFila);
         carimbaCasoDeUso(atualV);
         tiraInicioDoBacklog(atualV);
         marcaDadosBiPorTema(atualV);
         atualV.atualizado_em = new Date().toISOString();
-        const putV = await gh('contents/' + FILE_PATH, {
-          method: 'PUT',
-          body: JSON.stringify({ message: 'chore: ' + (alvoV.codigo || alvoV.id) + ' validado na area por ' + quemV, content: toB64(textoDaBase(atualV)), sha: fileV.sha }),
-        });
+        const putV = await gravaComRemescla(gh, atualV, baseV, fileV.sha, 'chore: ' + (alvoV.codigo || alvoV.id) + ' validado na area por ' + quemV, textoDaBase, true);
         if (!putV.ok) {
-          const t = await putV.text();
-          if (conflitoDeSha(putV.status, t) && tentV < GRAVA_TENTATIVAS - 1) continue;   // outra tela gravou: rele e reaplica
-          return json({ error: 'Falha ao salvar', detail: t.slice(0, 200) }, 502, headers);
+          if (putV.conflito && tentV < GRAVA_TENTATIVAS - 1) { esvaziaFila(_histFila); continue; }   // a mesma demanda mudou: rele e reaplica
+          return json({ error: 'Falha ao salvar', detail: putV.detalhe }, 502, headers);
         }
         return json({ ok: true, codigo: alvoV.codigo || '', etapa: alvoV.status_planejamento, area_validada: alvoV.area_validada,
                      git_liberado: libV.liberadas }, 200, headers);
@@ -10411,14 +10524,10 @@ async function rotear(request, env, _histFila) {
         registraHistorico(atualP, baseP, quemP, 'api');
         atribuiCodigos(atualP);
         atualP.atualizado_em = new Date().toISOString();
-        const putP = await gh('contents/' + FILE_PATH, {
-          method: 'PUT',
-          body: JSON.stringify({ message: 'chore: ' + (alvoP.codigo || alvoP.id) + ' ' + msgP, content: toB64(textoDaBase(atualP)), sha: fileP.sha }),
-        });
+        const putP = await gravaComRemescla(gh, atualP, baseP, fileP.sha, 'chore: ' + (alvoP.codigo || alvoP.id) + ' ' + msgP, textoDaBase, true);
         if (!putP.ok) {
-          const t = await putP.text();
-          if (conflitoDeSha(putP.status, t) && tentP < GRAVA_TENTATIVAS - 1) continue;   // outra tela gravou: rele e reaplica
-          return json({ error: 'Falha ao salvar', detail: t.slice(0, 200) }, 502, headers);
+          if (putP.conflito && tentP < GRAVA_TENTATIVAS - 1) { esvaziaFila(_histFila); continue; }   // a mesma demanda mudou: rele e reaplica
+          return json({ error: 'Falha ao salvar', detail: putP.detalhe }, 502, headers);
         }
         try { await sincronizaAcompanhamentosDaPausa(gh, atualP.melhorias, hojeP); } catch (_) {}
         return json({ ok: true, codigo: alvoP.codigo || '', pausado_em: alvoP.pausado_em || '', entrega: alvoP.entrega || '' }, 200, headers);
@@ -10450,6 +10559,7 @@ async function rotear(request, env, _histFila) {
       if (paraQ ? !SP_PARA_STATUS[paraQ] : !(trocaQ || iniciaQ || reprovaQ)) {
         return json({ error: 'etapa', detail: 'Informe a etapa de destino.' }, 400, headers);
       }
+      const buscaQ = buscaUmaVez();
       for (let tentQ = 0; ; tentQ++) {
         const metaQ = await gh('contents/' + FILE_PATH + '?t=' + Date.now());
         if (!metaQ.ok) return json({ error: 'Falha ao ler dados' }, 502, headers);
@@ -10578,14 +10688,14 @@ async function rotear(request, env, _histFila) {
           return json({ error: 'spike_sem_assinatura', detail: 'Spike só conclui com as aprovações: ' + spikeQ.map(x => x.rotulo).join(', ') }, 409, headers);
         }
         // O QA nao e barrado pelo git (`liberaGitDoQa`).
-        const libQ = liberaGitDoQa(await travaGit(env, atualQ, baseQ), atualQ, quemQ, hojeBR());
+        const libQ = liberaGitDoQa(await travaGit(env, atualQ, baseQ, buscaQ), atualQ, quemQ, hojeBR());
         const gitQ = recusaTravaGit(libQ.res, headers);
         if (gitQ) return gitQ;
         normalizaEstados(atualQ);
         registraHistorico(atualQ, baseQ, quemQ, 'api');
         atribuiCodigos(atualQ);
         corrigeProjetoInvalido(atualQ);
-        await conferirGitDasVencidas(env, atualQ);
+        await conferirGitDasVencidas(env, atualQ, buscaQ);
         promoveAreaVencida(atualQ);   // 5 dias uteis na area: segue para o PM/PO (toda gravacao)
         await esteiraQaAtribui(env, atualQ, _histFila);   // esteira de QA: quem testa (EP-035)
         // A RELEASE DOCUMENTADA (AX-2655): o card que saiu do Teste de Release entra nela.
@@ -10604,14 +10714,11 @@ async function rotear(request, env, _histFila) {
           alvoQ.aprovacao_parcial.tasks = parciaisQ.map(n => ({ id: n.id, codigo: n.codigo || '', titulo: n.titulo }));
         }
         const msgQ = 'chore: ' + (alvoQ.codigo || alvoQ.id) + ' ' + (parcialQ ? 'aprovado parcialmente (' + parciaisQ.map(n => n.codigo || n.id).join(', ') + ') e ' : '') + (paraQ ? (TRAVA_GIT_NOME[paraQ] || paraQ) : reprovaQ ? 'reprovado no release' : iniciaQ ? 'teste iniciado' : 'QA ' + (alvoQ.qa || '-')) + ' por ' + quemQ + ' (QA)';
-        const putQ = await gh('contents/' + FILE_PATH, {
-          method: 'PUT',
-          body: JSON.stringify({ message: msgQ, content: toB64(textoDaBase(atualQ)), sha: fileQ.sha }),
-        });
+        // Com card novo ou release no meio, a corrida refaz tudo: o numero AX e a release saem da base relida.
+        const putQ = await gravaComRemescla(gh, atualQ, baseQ, fileQ.sha, msgQ, textoDaBase, !parciaisQ.length && !novoQ && !regRelQ);
         if (!putQ.ok) {
-          const t = await putQ.text();
-          if (conflitoDeSha(putQ.status, t) && tentQ < GRAVA_TENTATIVAS - 1) continue;   // outra tela gravou: rele e reaplica
-          return json({ error: 'Falha ao salvar', detail: t.slice(0, 200) }, 502, headers);
+          if (putQ.conflito && tentQ < GRAVA_TENTATIVAS - 1) { esvaziaFila(_histFila); continue; }   // a mesma demanda mudou: rele e reaplica
+          return json({ error: 'Falha ao salvar', detail: putQ.detalhe }, 502, headers);
         }
         const gitRelQ = regRelQ ? await publicaReleaseGit(env, regRelQ) : null;
         return json({ ok: true, codigo: alvoQ.codigo || '', etapa: alvoQ.status_planejamento, qa: alvoQ.qa || '',
@@ -13027,12 +13134,6 @@ async function rotear(request, env, _histFila) {
       atribuiCodigosProjeto(data);
       const semDev = corrigeSemDev(data);
       const soltas = corrigeProjetoInvalido(data);
-      // O codigo nasce aqui, entao o cliente nao tem como saber qual foi. Devolver
-      // o mapa evita uma releitura inteira da base so para descobrir o numero.
-      const codigosMel = {};
-      (data.melhorias || []).forEach(m => { if (m && m.id && m.codigo) codigosMel[m.id] = m.codigo; });
-      const codigosPrj = {};
-      (data.projetos || []).forEach(p => { if (p && p.id && p.codigo) codigosPrj[p.id] = p.codigo; });
       data.atualizado_em = new Date().toISOString();
       /* SEM BASE64 — ver `gravaTexto`. Converter 1,8 MB era CPU pura, e e a
          CPU que falta nesta conta. O tempo gasto aqui vai para o log: com o
@@ -13067,6 +13168,13 @@ async function rotear(request, env, _histFila) {
                     409, headers);
       }
       if (!gravou.ok) return json({ error: 'Falha ao salvar', detail: gravou.detalhe }, 502, headers);
+      // O codigo nasce aqui, entao o cliente nao tem como saber qual foi. Devolver
+      // o mapa evita uma releitura inteira da base so para descobrir o numero.
+      // DEPOIS de gravar: a remesclagem pode ter trocado o numero da demanda nova.
+      const codigosMel = {};
+      (data.melhorias || []).forEach(m => { if (m && m.id && m.codigo) codigosMel[m.id] = m.codigo; });
+      const codigosPrj = {};
+      (data.projetos || []).forEach(p => { if (p && p.id && p.codigo) codigosPrj[p.id] = p.codigo; });
       // A pausa por terceiro abre e fecha o acompanhamento (PRD RF-18/19); falha aqui nao desfaz nada.
       await sincronizaAcompanhamentosDaPausa(gh, data.melhorias, hojeBR());
       // `espelhos_descartados` vai na resposta para o descarte nao ser silencioso:

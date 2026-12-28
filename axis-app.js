@@ -477,7 +477,7 @@
   function naoSalvasEntra(it, r) {
     var l = naoSalvasLer();
     if (l.some(function (x) { return x.uid === it.uid; })) return;
-    l.push({ uid: it.uid, patch: it.patch, raiz: it.raiz || null, ok: it.ok || '', em: it.em || '',
+    l.push({ uid: it.uid, patch: it.patch, raiz: it.raiz || null, raizAntes: it.raizAntes || null, ok: it.ok || '', em: it.em || '',
              recusadaEm: new Date().toISOString(), erro: (r && r.erro) || 'Recusada pelo servidor.',
              codigo: (r && r.codigo) || '', status: (r && r.status) || 0 });
     naoSalvasSalvar(l);
@@ -521,7 +521,7 @@
     var l = filaLer();
     if (!l.length || !D || !raiz.GRAVACAO || !raiz.GRAVACAO.aplicar) return D;
     l.forEach(function (it) {
-      try { D = raiz.GRAVACAO.aplicar(D, filaDecodifica(it.patch), it.raiz); } catch (_) {}
+      try { D = raiz.GRAVACAO.aplicar(D, filaDecodifica(it.patch), it.raiz, it.raizAntes); } catch (_) {}
     });
     return marcaSalvando(D);
   }
@@ -535,10 +535,10 @@
   function temNovaSemCodigo() {
     return ((APP.D || {}).melhorias || []).some(function (m) { return m && m._salvando; });
   }
-  function filaEntra(patch, raizTopo, okMsg, calado) {
+  function filaEntra(patch, raizTopo, okMsg, calado, de) {
     var l = filaLer();
     l.push({ uid: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), patch: filaCodifica(patch),
-             raiz: raizTopo || null, ok: okMsg || '', em: new Date().toISOString(), tent: 0, aviso: !calado });
+             raiz: raizTopo || null, raizAntes: (de || {}).raizAntes || null, visto: (de || {}).visto || null, ok: okMsg || '', em: new Date().toISOString(), tent: 0, aviso: !calado });
     filaSalvar(l);
     filaPinta();
     setTimeout(filaProcessa, 0);
@@ -657,7 +657,7 @@
       if (!x) { g.fechar(); abrirNaoSalvas(); return; }
       if (de && !confirm('Descartar esta alteração? Ela não será salva.')) return;
       // Reenviar: entra na fila de novo ANTES de sair desta lista (validade e tentativas zeradas).
-      if (re) enfileira(filaDecodifica(x.patch), { raiz: x.raiz || undefined, ok: false });
+      if (re) enfileira(filaDecodifica(x.patch), { raiz: x.raiz || undefined, raizAntes: x.raizAntes || undefined, ok: false });
       naoSalvasSalvar(lista.filter(function (y) { return y.uid !== uid; }));
       g.fechar();
       naoSalvasPinta();
@@ -714,8 +714,8 @@
         }
         var lote = umPorVez ? [it] : filaLote(l, Date.now());
         var r = lote.length > 1
-          ? await gravar(null, { lote: lote.map(function (x) { return { patch: filaDecodifica(x.patch), raiz: x.raiz || undefined }; }), daFila: true })
-          : await gravar(filaDecodifica(it.patch), { raiz: it.raiz || undefined, daFila: true });
+          ? await gravar(null, { lote: lote.map(function (x) { return { patch: filaDecodifica(x.patch), raiz: x.raiz || undefined, raizAntes: x.raizAntes || undefined, visto: x.visto || undefined }; }), daFila: true })
+          : await gravar(filaDecodifica(it.patch), { raiz: it.raiz || undefined, raizAntes: it.raizAntes || undefined, visto: it.visto || undefined, daFila: true });
         l = filaLer();
         var i = l.findIndex(function (x) { return x.uid === it.uid; });
         var destino = filaDestino(r, i >= 0 ? l[i] : it);
@@ -1036,7 +1036,7 @@
         atuais.forEach(function (c) {
           c.itens.forEach(function (it) {
             if (it && it.patch && !fila.some(function (x) { return x.uid === it.uid; })) {
-              fila.push({ uid: it.uid || (Date.now().toString(36) + Math.random().toString(36).slice(2, 7)), patch: it.patch, raiz: it.raiz || null,
+              fila.push({ uid: it.uid || (Date.now().toString(36) + Math.random().toString(36).slice(2, 7)), patch: it.patch, raiz: it.raiz || null, raizAntes: it.raizAntes || null, visto: it.visto || null,
                           ok: it.ok || '', em: it.em || new Date().toISOString(), tent: 0, aviso: true });
             }
           });
@@ -1088,8 +1088,20 @@
      a base e redesenha. Devolve o resultado do GRAVACAO.gravar. */
   var _gravando = Promise.resolve();
   var _naFila = 0;   // gravacoes em curso: a releitura de 30 s espera por elas
+  /** De onde a pessoa partiu: a etapa que ela via em cada card que move, e as listas
+   *  do topo (`o.base`) sobre as quais montou as novas. Com isso duas pessoas ao mesmo
+   *  tempo nao se desfazem (`negadas` e `mesclaTopo`, gravacao.js). */
+  function dePartida(patch, o) {
+    var visto = {}, antes = null, ids = Object.keys(patch || {}).filter(function (id) { return patch[id] && patch[id].status_planejamento; });
+    if (ids.length) ((APP.D || {}).melhorias || []).forEach(function (m) {
+      if (m && ids.indexOf(m.id) >= 0) visto[m.id] = String(m.status_planejamento || '');
+    });
+    if (o.raiz && o.base) { antes = {}; Object.keys(o.raiz).forEach(function (k) { if (o.base[k] !== undefined) antes[k] = o.base[k]; }); }
+    return { visto: visto, raizAntes: o.raizAntes || antes || undefined };
+  }
   function gravar(patch, opts) {
     var o = opts || {};
+    if (!o.daFila) o = Object.assign({}, o, dePartida(patch, o));
     /* A ALTERACAO DE DEMANDA NAO ESPERA A GRAVACAO EM CURSO (24/12/2026, AX-2740:
        "gravar justificativas, alterar sprints, alterar dev ... esta demorado").
        Ela ja ia para a fila (`gravarAgora` -> `enfileira`), mas so DEPOIS da vez
@@ -1129,7 +1141,7 @@
     var r;
     try {
       r = await raiz.GRAVACAO.gravar({
-        papel: APP.papel, patch: patch, raiz: o.raiz, lote: o.lote, semPrevoo: !!o.semPrevoo,
+        papel: APP.papel, patch: patch, raiz: o.raiz, raizAntes: o.raizAntes, visto: o.visto, lote: o.lote, semPrevoo: !!o.semPrevoo,
         credenciais: APP.token ? { token: APP.token } : {},
         ler: function () { return api('dados'); },
         tela: function () { return APP.D ? APP.servidor : null; },   // vai so a alteracao; `ler` fica de reserva (gravacao.js)
@@ -1176,9 +1188,9 @@
 
   /** Guarda a alteracao na fila e ja a mostra na tela, como se tivesse gravado. */
   function enfileira(patch, o) {
-    filaEntra(patch, o.raiz, typeof o.ok === 'string' ? o.ok : '', o.ok === false);
+    filaEntra(patch, o.raiz, typeof o.ok === 'string' ? o.ok : '', o.ok === false, o);
     try {
-      if (APP.D && raiz.GRAVACAO && raiz.GRAVACAO.aplicar) APP.D = marcaSalvando(raiz.GRAVACAO.aplicar(APP.D, patch, o.raiz));
+      if (APP.D && raiz.GRAVACAO && raiz.GRAVACAO.aplicar) APP.D = marcaSalvando(raiz.GRAVACAO.aplicar(APP.D, patch, o.raiz, o.raizAntes));
     } catch (_) {}
     desenhar(true);
     // O "Salvo." sai quando o servidor aceita (`filaConfirmou`, AX-2748 T-04).

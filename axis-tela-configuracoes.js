@@ -987,7 +987,7 @@
     catch (e) { H.toast(e.status === 401 ? 'Sessão expirada — saia e entre de novo.' : 'Sem conexão com o servidor: ' + (e.message || e), 'erro'); return { ok: false }; }
     var r = fn(base);
     if (!r || !r.ok) { if (r && r.erro) H.toast(r.erro, 'erro'); return r || { ok: false }; }
-    return H.gravar(r.patch || {}, { ok: typeof ok === 'function' ? ok(r) : ok, raiz: r.raiz });
+    return H.gravar(r.patch || {}, { ok: typeof ok === 'function' ? ok(r) : ok, raiz: r.raiz, base: base });
   }
 
   /** A caixa de pergunta do app (`AXIS_ACOES.caixa`), com um retoque depois de

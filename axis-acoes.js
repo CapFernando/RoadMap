@@ -574,11 +574,16 @@
     if (etapa(m) !== 'validacao') return falha('Só se devolve o que está em Validação PM/PO.');
     var obs = txt((a || {}).obs);
     if (!obs) return falha('Explique o motivo da devolução.', 'obs');
+    // Na esteira de QA o servidor pede o motivo em `qa_motivo`, com pelo menos 10 caracteres.
+    var esteira = esteiraVale(m, c);
+    if (esteira && obs.length < 10) return falha('Diga o motivo da devolução (pelo menos 10 caracteres): é o que o dev lê.', 'obs');
     var DV = mod(c, 'DEVOLUCAO');
     var volta = (DV && DV.ETAPA_AO_DEVOLVER) || 'planejado';
-    return { ok: true, msg: 'Devolvida ao dev — voltou para ' + rotulo(volta) + '.', patch: {
+    var pv = {
       status_planejamento: volta, status: STATUS_ADMIN[volta] || 'estimada', concluido_em: '',
-      validacao_obs: obs, validado_em: '', validado_por: '' } };
+      validacao_obs: obs, validado_em: '', validado_por: '' };
+    if (esteira) pv.qa_motivo = obs;
+    return { ok: true, msg: 'Devolvida ao dev — voltou para ' + rotulo(volta) + '.', patch: pv };
   }
 
   /** REGISTRAR A HOMOLOGACAO — grava o registro, SEM mover a demanda. */

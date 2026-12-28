@@ -2164,7 +2164,7 @@
     if (!base) return;
     var c = cicloIniciar(SP(), base, r, quemGrava(), H.hoje(), optsIniciar());
     if (!c.ok) { H.toast(c.erro, 'erro'); return; }
-    gravouCiclo(await gravaComSelo('Iniciando ' + curto(r) + '…', c.patch, { raiz: c.raiz, ok: false }), c.msg);
+    gravouCiclo(await gravaComSelo('Iniciando ' + curto(r) + '…', c.patch, { raiz: c.raiz, base: base, ok: false }), c.msg);
   }
 
   /* FECHAR. As decisoes vivem aqui enquanto a aba Encerrar esta aberta (o
@@ -2205,7 +2205,7 @@
     if (!base) return;
     var c = cicloFechar(SP(), base, r, quemGrava(), H.hoje(), dec, H.colunaDe);
     if (!c.ok) { H.toast(c.erro, 'erro'); return; }
-    var out = await gravaComSelo('Fechando ' + curto(r) + '…', c.patch, { raiz: c.raiz, ok: false });
+    var out = await gravaComSelo('Fechando ' + curto(r) + '…', c.patch, { raiz: c.raiz, base: base, ok: false });
     if (gravouCiclo(out, c.msg)) delete _fech[r];
   }
 
