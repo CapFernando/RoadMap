@@ -4830,12 +4830,16 @@ function buscaUmaVez() {
   const feitas = new Map();
   return async (url, o) => {
     const k = String(url) + '|' + String((o && o.body) || '');
+    // Guarda a promessa: duas consultas iguais ao mesmo tempo gastam uma ida so.
     if (!feitas.has(k)) {
-      const r = await fetch(url, o);
-      if (!r.ok) return r;
-      feitas.set(k, { status: r.status, texto: await r.text() });
+      feitas.set(k, (async () => {
+        const r = await fetch(url, o);
+        return { ok: r.ok, status: r.status, texto: await r.text() };
+      })());
     }
-    const f = feitas.get(k);
+    let f;
+    try { f = await feitas.get(k); } catch (e) { feitas.delete(k); throw e; }
+    if (!f.ok) feitas.delete(k);             // a falha nao fica guardada: a proxima tenta de novo
     return new Response(f.texto, { status: f.status, headers: { 'Content-Type': 'application/json' } });
   };
 }
@@ -4927,15 +4931,21 @@ async function conferirGitDasVencidas(env, data, buscar) {
     voltaram.push(m.codigo);
   }
   if (voltaram.length) console.log(JSON.stringify({ acao: 'area-vencida-sem-homolog', voltaram }));
-  // O RELEASE: o que ainda nao tem a main comprovada, conferido no GitHub (com teto).
+  /* O RELEASE: o que ainda nao tem a main comprovada, conferido no GitHub (com teto).
+     AS CONSULTAS SAEM JUNTAS (28/12/2026): em fila elas eram quase todo o tempo de
+     uma gravacao. Os cards, o teto e a ordem em que o resultado entra sao os mesmos. */
+  const noRelease = [];
   for (const m of data.melhorias) {
     if (consultas >= TRAVA_GIT_POR_GRAVACAO) break;
     if (!m || m.oculto || m.mesclado_em || String(m.status_planejamento || '') !== 'release') continue;
     if (!m.codigo || isentaTravaGit(m)) continue;
     consultas++;
-    let r;
-    try { r = await niveisDoCodigo(env, m.codigo, buscar, true); }
-    catch (e) { continue; }                  // fica no Release ate a proxima gravacao
+    noRelease.push(m);
+  }
+  const niveis = await Promise.all(noRelease.map(m => niveisDoCodigo(env, m.codigo, buscar, true).catch(() => null)));
+  for (let i = 0; i < noRelease.length; i++) {
+    const m = noRelease[i], r = niveis[i];
+    if (!r) continue;                        // fica no Release ate a proxima gravacao
     registraProvaGit(m, r, ref);
     if (r.main) { concluiRelease(m, ref); concluidas.push(m.codigo); }   // na esteira de QA: vai ao Teste de Release
   }
