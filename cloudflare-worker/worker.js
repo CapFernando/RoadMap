@@ -3022,6 +3022,24 @@ function preservaFotoDoFechamento(recebido, servidor) {
   return n;
 }
 
+/** A LISTA DE ABERTURA NAO MUDA (28/12/2026): e ela que diz o que era previsto na
+ *  sprint, e o percentual sai dela. Gravada ao iniciar; o envio que a troca ou a
+ *  omite (tela antiga) recebe a gravada de volta, como a foto do fechamento. */
+function preservaAbertura(recebido, servidor) {
+  if (!recebido || !Array.isArray(recebido.sprints)) return 0;
+  const boa = a => !!a && typeof a === 'object' && !!a.itens && typeof a.itens === 'object' && !Array.isArray(a.itens);
+  const gravadas = new Map();
+  for (const s of (servidor && servidor.sprints) || []) if (s && s.rotulo && boa(s.abertura)) gravadas.set(String(s.rotulo), s.abertura);
+  let n = 0;
+  for (const s of recebido.sprints) {
+    if (!s || !s.rotulo) continue;
+    const g = gravadas.get(String(s.rotulo));
+    if (g) { if (JSON.stringify(g) !== JSON.stringify(s.abertura)) n += 1; s.abertura = g; continue; }
+    if (s.abertura !== undefined && (!boa(s.abertura) || !String(s.iniciada_em || '').trim())) delete s.abertura;
+  }
+  return n;
+}
+
 /** O FECHAMENTO NAO SE DESFAZ. Sumir com o registro seria reabrir a sprint por
  *  outra porta — e reabrir foi justamente o que ficou de fora. */
 function fechamentoApagado(recebido, servidor) {
@@ -13154,6 +13172,7 @@ async function rotear(request, env, _histFila) {
                               'Recarregue a pagina (Ctrl+F5) e feche de novo.' }, 409, headers);
       }
       preservaFotoDoFechamento(data, antesPub);
+      preservaAbertura(data, antesPub);
       const voltaramPub = preservaChaves(data, antesPub);
       const devsForaPub = await limpaDevs(env, data);
       carimbaMeses(data, antesPub, true);
