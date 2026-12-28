@@ -33306,6 +33306,25 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const evo = { id: 'e1', codigo: 'AX-1', tipo: 'evolucao', dev: 'Ana Dev', status_planejamento: 'em_andamento', solicitante: 'Bia' };
     ok(JSON.stringify(AC.destinosDeEntrega(evo, c)) === '["analise_qa"]', 'evolucao em andamento: o dev entrega so na Analise QA');
     ok(AC.etapasDoSeletor(evo, c).some(o => o.v === 'analise_qa' && o.via === 'entregar'), 'o seletor do dev oferece "Entregar para o QA"');
+    // ENTREGUE NAO VOLTA PELA MAO DO DEV (27/12/2026): a tela dizia "Movida" e o servidor desfazia.
+    ['analise_qa', 'validacao_area'].forEach((et) => {
+      const ent = Object.assign({}, evo, { status_planejamento: et, sprint_po: 'S4-12-2026', esteira_qa_em: '2026-12-22T10:00:00Z' });
+      const s1 = AC.soltarEm(ent, 'em_andamento', c), m1 = AC.REGRAS.mover(ent, { destino: 'em_andamento' }, c);
+      ok(s1.via === 'recusa' && /peça ao QA/.test(s1.erro) && !m1.ok && !AC.podeSoltar(ent, 'em_andamento', c) &&
+         !AC.etapasDoSeletor(ent, c).some(o => o.v === 'em_andamento'), 'o dev nao puxa de volta o que entregou (' + et + '): arraste, seletor e regra recusam e dizem a quem pedir');
+      const cSem = Object.assign({}, c, { eu: { nome: 'Ana Dev' } });
+      ok(AC.soltarEm(ent, 'em_andamento', cSem).via === 'mover', 'sem a esteira de QA, o dev segue podendo voltar de ' + et);
+    });
+    // A CONTA CONSULTA + QA AGE NO CARD (27/12/2026): Pausar e a devolucao na area estavam escondidos.
+    {
+      const IT = require('fs').readFileSync('axis-tela-item.js', 'utf8').replace(/\r\n/g, '\n');
+      const i0 = IT.indexOf('function podeAgir(m, papel) {'), fn = IT.slice(i0, IT.indexOf('\n  }', i0) + 4);
+      const age = (papel, qa, minha) => new Function('H', 'window', fn + '\nreturn podeAgir;')({ minha: () => minha, souQa: () => qa }, {})({}, papel);
+      ok(age('consulta', true, false) && age('dev', true, false) && !age('consulta', false, false) && !age('dev', false, false) && age('dev', false, true),
+         'o QA (Consulta + QA ou dev + QA) ve as acoes no card dos outros; a consulta comum nao');
+      ok(/ctx\.papel === 'dev' && H\.minha\(m\) && \(col === 'em_andamento'/.test(IT) && /tv\.prox && \(ctx\.papel === 'admin' \|\| ctx\.papel === 'analista'\)/.test(IT),
+         'e nao ganha "Registrar entrega" nem "Mover para" no card alheio');
+    }
     const r = AC.REGRAS.entregar(evo, { destino: 'analise_qa', horas: 3, implementacao: 'feito' }, c);
     ok(r.ok && r.patch.status_planejamento === 'analise_qa' && !!r.patch.entregue_em, 'entregar na Analise QA grava a etapa e carimba a entrega');
     ok(!AC.REGRAS.entregar(evo, { destino: 'validacao_area', horas: 3, implementacao: 'feito' }, c).ok, 'a evolucao nao vai direto a area');

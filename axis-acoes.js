@@ -482,6 +482,8 @@
       // As barreiras do `saveStatus`, na ordem de la.
       if (['validacao', 'release', 'concluido'].indexOf(etapa(m)) >= 0) return falha('Esta demanda está com o PM/PO e não pode ser alterada aqui.');
       if (ETAPAS_DO_DEV.indexOf(destino) < 0) return falha('Esta etapa não é movida pelo seu painel: quem move é o PM/PO.');
+      var vd = voltaDoDev(m, destino, c);
+      if (vd) return falha(vd, '');
       if (destino !== 'em_andamento') return falha('Entregar pede as horas e o que foi implementado: use "Registrar entrega".');
       var HOd = mod(c, 'HOMOLOGACAO');
       var hbd = HOd ? HOd.barra(m, destino, c.hoje) : null;
@@ -893,7 +895,7 @@
     if (['validacao', 'release', 'concluido', 'negada'].indexOf(atual) >= 0 || soLeitura(m, c)) return [];
     var entrega = destinosDeEntrega(m, c);
     return ['em_andamento', 'analise_qa', 'validacao_area', 'validacao'].filter(function (e) {
-      return e !== atual && (e === 'em_andamento' || entrega.indexOf(e) >= 0);
+      return e !== atual && (e === 'em_andamento' ? !voltaDoDev(m, e, c) : entrega.indexOf(e) >= 0);
     }).map(function (e) { return { v: e, r: ROTULO_DO_DEV[e], via: e === 'em_andamento' ? 'mover' : 'entregar' }; });
   }
 
@@ -1309,7 +1311,7 @@
     if (!ehDev(c)) return true;
     if (salesOpsLivre(m, c)) return destino !== 'negada';
     var qaEntrega = destino === 'analise_qa' && destinosDeEntrega(m, c).indexOf(destino) >= 0;
-    return (ETAPAS_DO_DEV.indexOf(destino) >= 0 || qaEntrega) && !travaSprintDoDev(m, destino, c);
+    return (ETAPAS_DO_DEV.indexOf(destino) >= 0 || qaEntrega) && !voltaDoDev(m, destino, c) && !travaSprintDoDev(m, destino, c);
   }
   /** O card arrasta? O admin arrasta todos; o dev, os do painel dele. */
   function arrastavel(m, c) {
@@ -1335,6 +1337,8 @@
     if (ETAPAS_DO_DEV.indexOf(destino) < 0 && !qaEntregaD) {
       return falhaVia(COLUNAS_BLOQUEADAS_MSG[destino] || 'Esta coluna não é movida pelo Painel Dev.', '');
     }
+    var vd = voltaDoDev(m, destino, c);
+    if (vd) return falhaVia(vd, '');
     var ts = travaSprintDoDev(m, destino, c);
     if (ts) return falhaVia(ts, '');
     var HO = mod(c, 'HOMOLOGACAO');
@@ -1346,6 +1350,16 @@
       if (abertas.length) return falhaVia('Conclua a dependência antes de avançar: "' + (abertas[0].titulo || '') + '"', '');
     }
     return { via: destino === 'em_andamento' ? 'mover' : 'entregar', destino: destino };
+  }
+  /* ENTREGUE NAO VOLTA PELA MAO DO DEV (27/12/2026): na esteira de QA, tirar da
+     Analise QA ou da area e devolver, de quem cuida da etapa (`QA_QUEM_DEVOLVE`).
+     A tela dizia "Movida", o servidor desfazia e o aviso mandava entregar de novo. */
+  function voltaDoDev(m, destino, c) {
+    if (!ehDev(c) || destino !== 'em_andamento' || salesOpsLivre(m, c) || !esteiraVale(m, c)) return '';
+    var e = etapa(m);
+    if (QA_ETAPAS_DA_ESTEIRA.indexOf(e) < 0) return '';
+    var quem = QA_QUEM_DEVOLVE[e] === 'qa' ? 'QA' : 'PM/PO';
+    return 'Esta demanda já foi entregue e está em ' + rotulo(e) + '. Para voltar a mexer nela, peça ao ' + quem + ' que devolva com o motivo.';
   }
   function falhaVia(erro, campo) { var f = falha(erro, campo); f.via = 'recusa'; return f; }
 
