@@ -32710,6 +32710,37 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       await G.conferirGitDasVencidas(env, base, resposta([pr({ title: 'feat: AX-5', merged: true, state: 'MERGED', baseRefName: 'homolog' })], false));
       ok(base.melhorias[0].status_planejamento === 'release' && base.melhorias[0].git_prova.homolog_em,
          'release: ainda fora da main, fica no Release (e a trilha e atualizada)');
+
+      /* AS CONSULTAS DO RELEASE SAEM JUNTAS (28/12/2026): mesmo teto e mesmo resultado,
+         com as respostas chegando fora de ordem e uma delas falhando. */
+      {
+        let agora = 0, pico = 0;
+        const pedidos = [];
+        const junto = async (url, o) => {
+          const cod = (/AX-\d+/.exec(String((o && o.body) || '')) || [''])[0], n = +cod.slice(3);
+          pedidos.push(cod); agora++; pico = Math.max(pico, agora);
+          await new Promise((s) => setTimeout(s, (30 - n) * 2));   // o ultimo responde primeiro
+          agora--;
+          if (n === 22) return { ok: false, status: 502 };
+          return resposta([pr({ title: 'feat: ' + cod, merged: true, state: 'MERGED', baseRefName: n === 23 ? 'homolog' : 'main' })], false)(url, o);
+        };
+        base = { feriados: [], sprints: [], melhorias: [21, 22, 23, 24, 25, 26].map((n) => rel({ id: 'r' + n, codigo: 'AX-' + n })) };
+        await G.conferirGitDasVencidas(env, base, junto);
+        const et = base.melhorias.map((m) => m.status_planejamento).join();
+        ok(et === 'concluido,release,release,concluido,concluido,release', 'release em paralelo: cada card fica com a propria resposta; a que falhou e a sexta (teto de 5) ficam no Release', et);
+        ok(pico === 5 && pedidos.indexOf('AX-26') < 0, 'release em paralelo: as cinco consultas saem juntas, e so cinco', 'pico ' + pico + ' ' + pedidos.join());
+        const iB = WC.indexOf('function buscaUmaVez() {'), srcB = WC.slice(iB, WC.indexOf('\n}', iB) + 2);
+        let idas = 0, cai = true;
+        const buscaB = new Function('fetch', srcB + '\nreturn buscaUmaVez;')(async (u) => {
+          idas++; await new Promise((s) => setTimeout(s, 5));
+          return /falha/.test(u) && cai ? new Response('x', { status: 502 }) : new Response('{"v":1}', { status: 200 });
+        })();
+        const [b1, b2] = await Promise.all([buscaB('u'), buscaB('u')]);
+        ok(idas === 1 && (await b1.json()).v === 1 && (await b2.json()).v === 1, 'duas consultas iguais ao mesmo tempo gastam uma ida so, e as duas leem a resposta');
+        const f1 = await buscaB('falha'); cai = false;
+        const f2 = await buscaB('falha');
+        ok(!f1.ok && f1.status === 502 && f2.ok, 'a consulta que falhou nao fica guardada: a proxima tenta de novo');
+      }
     })().catch((e) => ok(false, 'entrega com git: comportamento', e.message)));
 
     // A TRILHA SOZINHA (11/12/2026): uma busca dos PRs mergeados, aplicada na base inteira.
