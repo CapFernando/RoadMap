@@ -24503,7 +24503,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
         corpo(W, 'function feriadosISO(data) {'), corpo(W, 'function diasUteis(de, ate, feriados) {'),
         corpo(W, 'function feriadosSetW(data) {'), corpo(W, 'function segundaDaSemana(') || '',
         corpo(W, 'function sprintsDoMesW(ano, mes, fer) {'), corpo(W, 'function sprintDaDataW(dia, fer) {'),
-        corpo(W, 'function diaUtilAteW(d, fer) {'), corpo(W, 'function sprintDaEntregaW(m, fer) {')].join('\n');
+        corpo(W, 'function diaUtilAteW(d, fer) {'), corpo(W, 'function fimDaSprintW(rotulo, fer) {'), corpo(W, 'function sprintSeguinteW(dia, fer) {'),
+        corpo(W, 'function sprintAbertaNaEntregaW(m, rotulo, d, fer, servidor) {'), corpo(W, 'function sprintDaEntregaW(m, fer, servidor) {')].join('\n');
       const WF = new Function(fEnt + '\n' + corpo(W, 'function foraDaFotoW(servidor, rotulo, id) {') + '\n' + fSet + '\n' + fFech + '\n' + fApag +
         '\nreturn { mexeu: mexeuEmSprintFechada, apagou: fechamentoApagado };')();
       /* O FIXTURE PRECISA DO CARIMBO DE FECHAMENTO. `dados.sprints` passou a
@@ -32473,9 +32474,37 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(oc && oc.sprint === 'S1-12-2026', 'quadro x conta: o card diz em que sprint conta quando nao e a do quadro', JSON.stringify(oc));
     // Worker: a mesma regra, e a fechada aceita so a sprint da entrega
     ok(/const sprintsAncoradas = ancoraSprintNaEntrega\(data, antesPub\);\s*const emFechada = mexeuEmSprintFechada\(data, antesPub\);/.test(W) &&
-       /if \(fechadas\.has\(nova\) && !fechadas\.has\(orig\) && sprintDaEntregaW\(m, ferF\) === nova\) continue;/.test(W) &&
+       /if \(fechadas\.has\(nova\) && !fechadas\.has\(orig\) && sprintDaEntregaW\(m, ferF, servidor\) === nova\) continue;/.test(W) &&
        /m\.fechado_fora_do_prazo = \{ sprint: ent,/.test(W),
        'quadro x conta: o Worker ancora antes da trava da fechada, que libera so a sprint da entrega, com o registro fora do prazo');
+    {
+      /* ENTREGUE DEPOIS DO FECHAMENTO, NO MESMO DOMINGO (28/12/2026): a S4-12 fechou
+         em 27/12 e onze entregas daquele dia nao contavam em sprint nenhuma. */
+      const S4 = 'S4-12-2026', S5 = 'S5-12-2026';
+      const card = (id, ida, etapa, extra) => Object.assign({ id: id, codigo: id, status_planejamento: etapa || 'validacao', primeira_validacao_em: ida,
+        sprint_po: S5, sprint_po_historico: [{ sprint: S5, em: '2026-12-23' }] }, extra || {});
+      const base = { feriados: [], melhorias: [
+          card('depois', '2026-12-27'), card('transb', '2026-12-27', 'analise_qa', { sprint_po_historico: [{ sprint: S4, em: '2026-12-20' }, { sprint: S5, em: '2026-12-27' }] }),
+          card('volta', '2026-12-27', 'em_andamento'), card('antes', '2026-12-27'), card('sabado', '2026-12-26'),
+          card('fora', '2026-12-27', 'concluido', { sprint_po: S4, fechado_fora_do_prazo: { sprint: S4 } }), card('segunda', '2026-12-28')],
+        sprints: [{ rotulo: S4, em: '2026-12-27', carry: [{ id: 'transb', codigo: 'transb' }], foto: { em: '2026-12-27', total: 3, entregues: 2, itens: { antes: 'a', sabado: 'a', transb: 's' } } }, { rotulo: S5, iniciada_em: '2026-12-27' }] };
+      const cods = (l) => l.map((x) => x.id).sort().join(',');
+      const p4 = S.placarDaSprint(base, S4, null, ''), p5 = S.placarDaSprint(base, S5, null, '');
+      ok(cods(p5.itens.aguardando) === 'depois,segunda,transb' && cods(p5.itens.emCurso) === 'volta' && p5.total === 4 && p5.entregues === 3,
+         'entregue no dia do fechamento, depois dele, conta na sprint aberta; a devolvida fica em aberto nela', JSON.stringify([cods(p5.itens.aguardando), cods(p5.itens.emCurso), p5.total]));
+      ok(p4.total === 3 && p4.entregues === 2 && cods(p4.itens.aguardando) === 'antes,sabado', 'a sprint fechada mantem o placar do fechamento');
+      const semFoto = Object.assign({}, base, { sprints: [{ rotulo: S4, em: '2026-12-27' }] });
+      ok(S.sprintDaIdaValidacao(card('x', '2026-12-27'), [], S.fechamentoEm(semFoto)) === S4, 'sprint fechada sem foto segue a conta antiga');
+      const marcada = card('nova', '2026-12-27', 'validacao', { sprint_po: '', sprint_po_historico: [] });
+      const rp = S.repassar(marcada, S5, 'PM', '2026-12-28', { dados: base });
+      ok(rp.ok && !rp.ancorada && marcada.sprint_po === S5 && !marcada.fechado_fora_do_prazo, 'a tela marca a sprint aberta na entrega feita depois do fechamento');
+      const corpoW = (nome) => { const i = W.indexOf('function ' + nome + '('); return W.slice(i, W.indexOf('\n}', i) + 2); };
+      const nomes = ['feriadosISO', 'diasUteis', 'feriadosSetW', 'segundaDaSemana', 'sprintsDoMesW', 'sprintDaDataW', 'fimDaSprintW', 'diaUtilAteW', 'sprintSeguinteW', 'sprintAbertaNaEntregaW', 'sprintDaEntregaW'].filter((n) => W.indexOf('function ' + n + '(') >= 0);
+      const FW = new Function("const ETAPAS_JA_ENTREGUES = ['analise_qa','validacao_area','validacao','release','teste_release','concluido'];\n" + nomes.map(corpoW).join('\n') + '\nreturn sprintDaEntregaW;')();
+      const F = S.fechamentoEm(base);
+      ok(base.melhorias.every((m) => FW(m, {}, base) === S.sprintDaEntregaFeita(m, [], F)) && FW(base.melhorias[0], {}, base) === S5 && FW(base.melhorias[3], {}, base) === S4,
+         'o Worker da a mesma sprint da entrega que a tela, antes e depois do fechamento', JSON.stringify(base.melhorias.map((m) => [m.id, FW(m, {}, base), S.sprintDaEntregaFeita(m, [], F)])));
+    }
     const Q = fs.readFileSync('axis-tela-quadro.js', 'utf8'), SPT = fs.readFileSync('axis-tela-sprints.js', 'utf8');
     ok(/SPRINTPO\.ondeConta\(AX\.APP\.D, m, H\.colunaDe\)/.test(Q) && /h \+= blocoOndeConta\(D, r, p, tr\);/.test(SPT),
        'quadro x conta: o Kanban marca o card e a Sprint lista a diferenca');
@@ -33254,7 +33283,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const fFora = corpo(W, 'function foraDaFotoW(servidor, rotulo, id) {'), fMex = corpo(W, 'function mexeuEmSprintFechada(recebido, servidor) {');
     if (fFora && fMex) {
       const WM = new Function([corpo(W, 'function feriadosSetW(data) {'), corpo(W, 'function segundaDaSemana(') || '', corpo(W, 'function sprintsDoMesW(ano, mes, fer) {'),
-        corpo(W, 'function sprintDaDataW(dia, fer) {'), corpo(W, 'function diaUtilAteW(d, fer) {'), corpo(W, 'function sprintDaEntregaW(m, fer) {'),
+        corpo(W, 'function sprintDaDataW(dia, fer) {'), corpo(W, 'function diaUtilAteW(d, fer) {'), corpo(W, 'function fimDaSprintW(rotulo, fer) {'), corpo(W, 'function sprintSeguinteW(dia, fer) {'),
+        corpo(W, 'function sprintAbertaNaEntregaW(m, rotulo, d, fer, servidor) {'), corpo(W, 'function sprintDaEntregaW(m, fer, servidor) {'),
         corpo(W, 'function fechadasNoServidor(servidor) {'), fFora, fMex].join('\n') + '\nreturn mexeuEmSprintFechada;')();
       const srvS = JSON.parse(JSON.stringify(dS)); srvS.melhorias[1].sprint_po = R;
       const recS = JSON.parse(JSON.stringify(srvS)); recS.melhorias.forEach((m) => { m.sprint_po = PROX; });
