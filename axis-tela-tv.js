@@ -69,14 +69,17 @@
       return m && !m.oculto && !m.mesclado_em && SP.doPO(m) === r && SP.daTrilha(m, tr) && o.etapa(m) !== 'negada' &&
              !(SP.livreDeSprint && SP.livreDeSprint(m));
     });
-    /* O PREVISTO E A CONTA (28/12/2026), a mesma do placar: o que entrou depois,
-       a reentrega e a pausada ficam ao lado, sem somar. */
-    var separa = SP.separadorDaSprint ? SP.separadorDaSprint(D, r) : null;
-    if (separa) naFlag = naFlag.filter(function (m) { return separa(m, !!iso(m.pausado_em) && ENTREGUE.indexOf(o.etapa(m)) < 0) === 'previsto'; });
+    var p = SP.placarDaSprint(D, r, o.etapa, tr);
     var itEnt = naFlag.filter(ehEntregue);
     var itAbe = naFlag.filter(function (m) { return !ehEntregue(m); });
+    /* Da S5-12 em diante, as MESMAS demandas do placar (28/12/2026): previsto e o
+       que entrou depois, inclusive a entregue aqui sem a sprint marcada. */
+    if (p.grupos) {
+      itEnt = [].concat(p.itens.validados, p.itens.aguardando);
+      itAbe = [].concat(p.itens.emCurso, p.itens.saiu);
+      naFlag = itEnt.concat(itAbe);
+    }
     // Fora da sprint: o que o placar conta como entregue nesta sprint sem estar marcado nela.
-    var p = SP.placarDaSprint(D, r, o.etapa, tr);
     var foraLista = [].concat(p.itens.validados || [], p.itens.aguardando || [], p.itens.pausadas || [])
       .filter(function (m) { return SP.doPO(m) !== r; });
     var total = naFlag.length;
@@ -577,17 +580,17 @@
     }).join('') + '</div>';
     var bSp = '<div class="kb"><i style="width:' + x.pctTotal + '%;background:' + corPct(x.pctParcial) + '"></i><b class="meta" style="left:' + x.ritmo + '%" title="Meta de hoje: ' + x.ritmo + '%"></b></div>';
     return '<div class="tv-k">' +
-      cartao(x.grupos ? 'Tasks previstas' : 'Tasks na sprint', x.total, 'tasks', '', '<div class="kb"><i style="width:' + (x.dias.length ? x.diasCorridos / x.dias.length * 100 : 0) + '%;background:var(--tx4)"></i></div>',
+      cartao('Tasks na sprint', x.total, 'tasks', '', '<div class="kb"><i style="width:' + (x.dias.length ? x.diasCorridos / x.dias.length * 100 : 0) + '%;background:var(--tx4)"></i></div>',
         [['Dia da sprint', x.diasCorridos + ' de ' + x.dias.length], ['Pessoas', x.nPessoas]]) +
       cartao('Entregues', x.entregues, 'de ' + x.total, 'tc-ok', bEnt,
         [['Concluídas', x.concluidas, 'tc-ok'], ['Validação PM/PO', x.valPO, 'tc-in'], ['Validação da área', x.valArea, 'tc-pu']]
           .concat(x.pausadas ? [['Pausadas', x.pausadas, 'tc-tx3']] : [],
-            x.grupos ? [['Entraram depois', x.grupos.meio.entregues + ' de ' + x.grupos.meio.total, 'tc-tx3'], ['Reentregas', x.grupos.reentrega.entregues + ' de ' + x.grupos.reentrega.total, 'tc-tx3']]
+            x.grupos ? [['Previsto', x.grupos.previsto.entregues + ' de ' + x.grupos.previsto.total, 'tc-tx3'], ['Entraram depois', x.grupos.meio.entregues + ' de ' + x.grupos.meio.total, 'tc-tx3'], ['Reentregas', x.grupos.reentrega.entregues + ' de ' + x.grupos.reentrega.total, 'tc-tx3']]
                      : [['Fora da sprint', x.fora, 'tc-tx3']])) +
       cartao('Faltam', x.faltam, 'em aberto', 'tc-wn', bFal,
         (x.abertosPorEtapa || []).map(function (g) { return [etp(g.k)[0], g.n, etp(g.k)[2]]; })
           .concat([['Atrasadas', x.atrasadas, x.atrasadas ? 'tc-dg' : 'tc-tx3']])) +
-      cartao('Sprint entregue', x.pctTotal + '%', x.grupos ? 'do previsto' : 'do total', corPctT(x.pctParcial), bSp,
+      cartao('Sprint entregue', x.pctTotal + '%', 'do total', corPctT(x.pctParcial), bSp,
         [['Contra a meta de hoje', x.pctParcial + '%', corPctT(x.pctParcial)], ['Meta hoje', x.meta + ' <small>(' + x.ritmo + '%)</small>'],
          ['Faltam para a meta', x.faltamMeta, x.faltamMeta ? 'tc-dg' : 'tc-ok']]) +
       '</div>';

@@ -543,13 +543,13 @@
     return '<section class="ini-sec" style="border-color:rgba(var(--in-rgb),.25)"><div class="cab"><h2>Sprint ' + H.esc(S.rotuloCurto(sprint)) + '</h2>' +
       (ctx.papel !== 'consulta' ? '<a href="#sprints">Ver sprint</a>' : '') + '</div>' +
       '<span class="note">' + (f ? H.dm(f.de) + ' a ' + H.dm(f.ate) : '') + (d ? ' · ' + (d.acabou ? 'terminou' : d.faltam + ' dia' + (d.faltam === 1 ? '' : 's') + ' úte' + (d.faltam === 1 ? 'il' : 'is') + ' pela frente') : '') +
-      ' · ' + H.plural(p.total, 'demanda', 'demandas') + (p.previsto ? ' no previsto · ' + p.pct + '%' : '') + '</span>' +
+      ' · ' + H.plural(p.total, 'demanda', 'demandas') + (p.grupos ? ' · ' + p.pct + '%' : '') + '</span>' +
       (p.total ? '<div class="ini-bar">' + seg(p.validados, 'var(--ok)') + seg(p.aguardando, 'var(--wn)') + seg(p.emCurso, 'var(--ac)') + seg(p.saiu, 'var(--tx4)') + '</div>' +
         '<div class="ini-leg"><span><i class="q" style="background:var(--ok)"></i>' + p.validados + ' validadas</span>' +
         '<span><i class="q" style="background:var(--wn)"></i>' + p.aguardando + ' em validação</span>' +
         '<span><i class="q" style="background:var(--ac)"></i>' + p.emCurso + ' em curso</span>' +
         (p.saiu ? '<span><i class="q" style="background:var(--tx4)"></i>' + p.saiu + ' saíram</span>' : '') + '</div>' +
-        (p.grupos && S.textoForaDaConta(p) ? '<span class="note">' + H.esc(S.textoForaDaConta(p)) + '</span>' : '') +
+        (p.grupos ? '<span class="note">' + H.esc(S.textoDaConta(p)) + (S.textoForaDaConta(p) ? '. ' + H.esc(S.textoForaDaConta(p)) : '') + '</span>' : '') +
         (p.semPontuacao ? '<span class="note">' + H.plural(p.semPontuacao, 'demanda', 'demandas') + ' sem pontos do Poker</span>' : '')
         : '<span class="note">Nenhuma demanda repassada pelo PO para esta sprint.</span>') +
       '</section>';

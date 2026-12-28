@@ -751,7 +751,7 @@
     // Planejado x adicionado: a mesma lista do placar (o denominador dele),
     // separada pela data de entrada.
     var todos = [].concat(p.itens.validados, p.itens.aguardando, p.itens.emCurso, p.itens.saiu);
-    var fora = p.grupos ? [].concat(p.grupos.meio.itens, p.grupos.reentrega.itens, p.grupos.pausada.itens) : [];
+    var fora = p.grupos ? [].concat(p.grupos.reentrega.itens, p.grupos.pausada.itens) : [];
     var ad = { n: 0, pts: 0 }, pl = { n: 0, pts: 0 }, rep = 0;
     var entrada = {};
     todos.forEach(function (m) {
@@ -820,7 +820,7 @@
       kpi('Planejado', H.num(pl.pts), 'pts', plural(pl.n, 'item', 'itens') + ' até o início' + (rep ? ' · ' + rep + ' repassad' + (rep === 1 ? 'o' : 'os') : '') +
         (p.replanejadas ? ' · ' + p.replanejadas + ' replanejad' + (p.replanejadas === 1 ? 'a' : 'as') + ' (fora da conta)' : '') +
         (p.saiu ? ' · ' + p.saiu + ' transbord' + (p.saiu === 1 ? 'ou' : 'aram') + ' sem entregar' : '')) +
-      kpi('Adicionado depois', H.num(ad.pts), 'pts', ad.n ? plural(ad.n, 'item', 'itens') + ' depois de iniciada' + (p.grupos ? ' · ' + p.grupos.meio.entregues + ' entregues, fora do %' : '') : 'nada entrou depois do início', ad.n ? 'wn' : '', ad.n ? 'var(--wn-t)' : '') +
+      kpi('Adicionado depois', H.num(ad.pts), 'pts', ad.n ? plural(ad.n, 'item', 'itens') + ' depois de iniciada' + (p.grupos ? ' · ' + p.grupos.meio.entregues + ' entregues' : '') : 'nada entrou depois do início', ad.n ? 'wn' : '', ad.n ? 'var(--wn-t)' : '') +
       (novaRegra
         /* 13/11/2026: "o calculo da sprint esta sobre os pontos. Deve ser em
            quantidade. 10 tasks equivalem a 100%, entregando 9 ficaria 90%."
@@ -828,9 +828,9 @@
         /* A SOMA FECHA NO TEXTO (13/11/2026): "64 de 126 (29 fechadas + 30 em
            validacao)" nao fechava — pausada conta como entregue (08/11) e nao
            aparecia. */
-        ? kpi(p.previsto ? 'Entregue do previsto' : 'Entregue', H.num(p.pct), '%', p.entregues + ' de ' + p.total + ' tasks (' +
+        ? kpi('Entregue', H.num(p.pct), '%', p.entregues + ' de ' + p.total + ' tasks (' +
             plural(p.validados, 'fechada', 'fechadas') + ' + ' + p.aguardando + ' em validação' +
-            (p.pausadas ? ' + ' + plural(p.pausadas, 'pausada', 'pausadas') : '') + ') · ' + H.num(p.pontosEntregues) + ' pts', 'ok', 'var(--ok-t)')
+            (p.pausadas ? ' + ' + plural(p.pausadas, 'pausada', 'pausadas') : '') + ') · ' + H.num(p.pontosEntregues) + ' pts' + (p.grupos ? ' · ' + SP().textoDaConta(p) : ''), 'ok', 'var(--ok-t)')
         : kpi('Entregue e validado', H.num(p.pct), '%', p.validados + ' de ' + p.total + ' tasks · ' + H.num(p.pontosValidados) + ' pts', 'ok', 'var(--ok-t)')) +
       // Regra de 05/11 (3ca7514): aguardando = foi para validacao (area ou PM/PO) nesta sprint e o PM/PO ainda nao aprovou.
       kpi(novaRegra ? 'Em validação' : p.regraEntrega ? 'Aguardando aprovação' : 'Aguardando validação', H.num(p.pontosAguardando), 'pts', p.aguardando
@@ -840,11 +840,11 @@
         : 'nada esperando o PM/PO', p.aguardando ? 'in' : '', p.aguardando ? 'var(--in-t)' : '') +
       '</div>';
 
-    // O que o placar do previsto deixa ao lado, sem somar (28/12/2026).
+    // O que o placar deixa ao lado, sem somar (28/12/2026).
     if (p.grupos && fora.length) {
       h += '<div class="sp-faixa x-ac"><span class="lb" style="color:var(--ac-t)">FORA DA CONTA</span>' +
         '<span style="font-weight:700">' + esc(SP().textoForaDaConta(p).replace('Fora da conta: ', '')) + '</span>' +
-        '<span class="dir note">O percentual é só do que estava na sprint ao iniciar. Somando tudo: ' + p.geral.entregues + ' de ' + p.geral.total + ' (' + p.geral.pct + '%).</span></div>';
+        '<span class="dir note">O percentual conta o previsto e o que entrou depois. A reentrega já contou na sprint fechada.</span></div>';
     }
 
     // Burndown + Por pessoa
@@ -884,7 +884,7 @@
           '<span class="tr"><i class="' + (pct >= 100 ? 'ok' : '') + '" style="width:' + pct + '%"></i></span>' +
           '<span class="lv">' + feitas + ' / ' + d.total + '</span>' +
           '<span class="pt">' + (d.pontosTotal ? (d.pontosEntregues != null ? d.pontosEntregues : d.pontos) + ' / ' + d.pontosTotal : '—') +
-          (d.extra ? '<small class="note" style="display:block;font-size:10.5px;white-space:nowrap" title="Fora do previsto: entrou depois, reentrega ou pausada">+' + d.extraEntregues + '/' + d.extra + ' fora</small>' : '') + '</span></div>';
+          (d.extra ? '<small class="note" style="display:block;font-size:10.5px;white-space:nowrap" title="Fora da conta: reentrega já contada ou pausada">+' + d.extraEntregues + '/' + d.extra + ' fora</small>' : '') + '</span></div>';
       }).join('') + (temDupla ? '<span class="note" style="font-size:11.5px">Demanda de dupla conta para os dois.</span>' : '')
       : H.vazio('users', 'Ninguém nesta sprint ainda', 'O PM/PO repassa as demandas pela aba Planning ou pelo campo Sprint do card.')) + '</section>';
     h += '<div class="sp-2">' + blocoBd + blocoPp + '</div>';
@@ -1250,7 +1250,7 @@
         fechaBtn(r) + '</header>';
       h += '<div class="sp-k5">' +
         kpi('Pontos validados', p.pontosValidados + ' / ' + p.pontosTotal, '', p.pctPontos != null ? p.pctPontos + '% por ponto' : 'sem pontuação') +
-        kpi('Itens validados', bal.entregues.length, '', p.pct + '% de ' + p.total + (p.previsto ? ' previstos' : ' por item'), 'ok', 'var(--ok-t)') +
+        kpi('Itens validados', bal.entregues.length, '', p.pct + '% de ' + p.total + ' por item', 'ok', 'var(--ok-t)') +
         kpi('Aguardando validação', bal.aguardando.length, '', 'ficam nesta sprint e contam ao validar', bal.aguardando.length ? 'in' : '', bal.aguardando.length ? 'var(--in-t)' : '') +
         kpi('Sem destino', bal.pendentes.length, '', 'precisam de destino e motivo', bal.pendentes.length ? 'wn' : '', bal.pendentes.length ? 'var(--wn-t)' : '') +
         kpi('Entraram no meio', adic.length, '', adic.length ? adicPts + ' pts depois de iniciada' : 'nada depois do início') +

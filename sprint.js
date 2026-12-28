@@ -2272,9 +2272,10 @@
    * ela foi iniciada. O resto era card criado e entregue no dia, reentrega que
    * já valia numa sprint fechada e pausada contada como entregue.
    *
-   * Da S5-12 em diante o placar é o do PREVISTO: a lista gravada ao iniciar
-   * (`sprints[].abertura`). O que está fora dela aparece ao lado, sem somar:
-   *   'meio'      — entrou depois de iniciada;
+   * "Tudo planejado e tudo que entra tem que contabilizar" (28/12/2026, à noite):
+   * da S5-12 em diante a conta é o PREVISTO (a lista gravada ao iniciar,
+   * `sprints[].abertura`) MAIS o que entrou depois ('meio'), com as duas partes
+   * à vista em `grupos`. Fica ao lado, sem somar:
    *   'reentrega' — já contou como entregue numa sprint fechada (foto v/a);
    *   'pausada'   — parada: nem entregue, nem pendente.
    * A abertura e as fotos não mudam depois de gravadas, então a separação dá o
@@ -2307,6 +2308,7 @@
       return pausada ? 'pausada' : ja[m.id] ? 'reentrega' : ab[m.id] ? 'previsto' : 'meio';
     };
   }
+  function contaNoPlacar(g) { return g === 'previsto' || g === 'meio'; }
   function grupoVazio() { return { total: 0, entregues: 0, pontosTotal: 0, pontosEntregues: 0, itens: [] }; }
 
   /** O PLACAR. */
@@ -2314,20 +2316,18 @@
     var q = placarInteiro(dados, rotulo, etapaDe, trilha, opts);
     var separa = q.regraEntrega && !(opts && opts.tudo) ? separadorDaSprint(dados, q.rotulo) : null;
     if (!separa) return q;
-    var p = Object.assign({}, q, { previsto: true, total: 0, validados: 0, aguardando: 0, pausadas: 0, emCurso: 0, saiu: 0,
+    var p = Object.assign({}, q, { total: 0, validados: 0, aguardando: 0, pausadas: 0, emCurso: 0, saiu: 0,
       pontosTotal: 0, pontosValidados: 0, pontosAguardando: 0, pontosPausadas: 0, semPontuacao: 0,
       itens: { validados: [], aguardando: [], pausadas: [], emCurso: [], saiu: [], replanejadas: q.itens.replanejadas },
-      grupos: { meio: grupoVazio(), reentrega: grupoVazio(), pausada: grupoVazio() },
+      grupos: { previsto: grupoVazio(), meio: grupoVazio(), reentrega: grupoVazio(), pausada: grupoVazio() },
       geral: { total: q.total, entregues: q.entregues, pct: q.pct, pontosTotal: q.pontosTotal, pontosEntregues: q.pontosEntregues } });
     ['validados', 'aguardando', 'pausadas', 'emCurso', 'saiu'].forEach(function (k) {
       q.itens[k].forEach(function (m) {
         var g = separa(m, k === 'pausadas'), pts = pontosDe(m), ent = k === 'validados' || k === 'aguardando';
-        if (g !== 'previsto') {
-          var x = p.grupos[g];
-          x.total += 1; x.pontosTotal += pts; x.itens.push(m);
-          if (ent) { x.entregues += 1; x.pontosEntregues += pts; }
-          return;
-        }
+        var x = p.grupos[g];
+        x.total += 1; x.pontosTotal += pts; x.itens.push(m);
+        if (ent) { x.entregues += 1; x.pontosEntregues += pts; }
+        if (!contaNoPlacar(g)) return;
         p.itens[k].push(m); p[k] += 1; p.total += 1; p.pontosTotal += pts;
         if (!pts) p.semPontuacao += 1;
         if (k === 'validados') p.pontosValidados += pts;
@@ -2340,11 +2340,16 @@
     p.pctPontos = p.pontosTotal ? Math.round(p.pontosEntregues / p.pontosTotal * 100) : null;
     return p;
   }
-  /** "Fora da conta: ..." — o que o placar do previsto deixou ao lado, em texto. */
+  /** "previsto 9 de 60 · entraram depois 28 de 51": as duas partes da conta. */
+  function textoDaConta(p) {
+    if (!p || !p.grupos) return '';
+    var g = p.grupos;
+    return 'previsto ' + g.previsto.entregues + ' de ' + g.previsto.total + ' · entraram depois ' + g.meio.entregues + ' de ' + g.meio.total;
+  }
+  /** "Fora da conta: ..." — o que o placar deixou ao lado, em texto. */
   function textoForaDaConta(p) {
     if (!p || !p.grupos) return '';
     var g = p.grupos, l = [];
-    if (g.meio.total) l.push('entraram depois ' + g.meio.entregues + ' de ' + g.meio.total);
     if (g.reentrega.total) l.push('reentregas ' + g.reentrega.entregues + ' de ' + g.reentrega.total);
     if (g.pausada.total) l.push(g.pausada.total + (g.pausada.total === 1 ? ' pausada' : ' pausadas'));
     return l.length ? 'Fora da conta: ' + l.join(' · ') : '';
@@ -2456,7 +2461,7 @@
     };
     var regraNova = sprintNoRegimeDeEntrega(r, (dados || {}).feriados);
     var ferR = (dados || {}).feriados || [], fechR = fechamentoEm(dados);
-    var separa = regraNova ? separadorDaSprint(dados, r) : null;   // o previsto e a conta; o resto vai em `extra`
+    var separa = regraNova ? separadorDaSprint(dados, r) : null;   // reentrega e pausada vao em `extra`
     (regraNova ? demandasDaSprintPorEntrega(dados, r, trilha, etapaDe) : []).forEach(function (m) {
       var e = etapaDe ? etapaDe(m) : txt(m.status_planejamento);
       var sit = situacaoComPausa(m, r, e, ferR, fechR);
@@ -2467,7 +2472,7 @@
         var a = pega(nome);
         // Replanejada nao conta no total da pessoa (13/11/2026) — ver placarDaSprint.
         if (replanejadaNaSprint(dados, r, m, sit)) { a.replanejadas = (a.replanejadas || 0) + 1; return; }
-        if (separa && separa(m, sit === 'pausada') !== 'previsto') {
+        if (separa && !contaNoPlacar(separa(m, sit === 'pausada'))) {
           a.extra = (a.extra || 0) + 1;
           if (sit === 'entregue' || sit === 'aguardando') a.extraEntregues = (a.extraEntregues || 0) + 1;
           return;
@@ -2890,7 +2895,7 @@
     esteveNaSprint: esteveNaSprint,
     demandasDaSprint: demandasDaSprint,
     placarDaSprint: placarDaSprint,
-    aberturaDe: aberturaDe, separadorDaSprint: separadorDaSprint, textoForaDaConta: textoForaDaConta,
+    aberturaDe: aberturaDe, separadorDaSprint: separadorDaSprint, textoForaDaConta: textoForaDaConta, textoDaConta: textoDaConta, contaNoPlacar: contaNoPlacar,
     REGRA_ENTREGA_DESDE: REGRA_ENTREGA_DESDE,
     primeiraIdaValidacao: primeiraIdaValidacao, idaQueConta: idaQueConta,
     sprintDaIdaValidacao: sprintDaIdaValidacao, fechamentoEm: fechamentoEm, sprintsAnteriores: sprintsAnteriores,
