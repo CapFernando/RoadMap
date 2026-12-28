@@ -608,7 +608,7 @@
     /* REABERTA DEPOIS DO FECHAMENTO (14/12/2026): está no quadro desta sprint,
        mas conta na flutuante "<sprint> fora do prazo" — ver `reabertaDe`. */
     var ra = reabertaDe(m);
-    if (ra && txt(ra.sprint) !== s) {
+    if (ra && reabertaDeOutra(m, s)) {
       return '<span class="' + cls + ' sp-cor" style="' + estiloSprint({ sprint_po: ra.sprint }) + '" title="' +
              esc('Entregue na ' + ra.sprint + ' e reaberta depois do fechamento (' + (ra.ultima_em || ra.em || '') + ')' +
                  (Number(ra.vezes) > 1 ? ', ' + ra.vezes + ' vezes' : '') + '. Está no quadro da ' + s +
@@ -1043,7 +1043,12 @@
   /** A FOTO desta sprint, pelo placar de agora: `{ em, total, entregues, pct,
    *  pontosTotal, pontosEntregues, itens }`. Chamada no fechamento, depois do
    *  carry-over (o transbordou precisa estar na lista `carry`). */
-  function fotoDoFechamento(dados, rotulo, etapaDe) {
+  /* A PAUSADA CONTINUA ENTREGUE NO FECHAMENTO (28/12/2026): "a sprint anterior
+     estava com 90% e agora 88%". A pausada conta como entregue (08/11), mas o
+     carry-over a leva para a seguinte antes da foto, e ela saia como
+     transbordada: a S4-12 foi de 140 para 138 de 156 ao fechar (AX-1060 e
+     AX-2599). `pausadas` = { id: true } de antes do carry-over. */
+  function fotoDoFechamento(dados, rotulo, etapaDe, pausadas) {
     var r = txt(rotulo);
     if (!sprintNoRegimeDeEntrega(r, (dados || {}).feriados)) return null;
     var p = placarDaSprint(dados, r, etapaDe, '', { semFoto: true });
@@ -1051,6 +1056,11 @@
     var marca = function (lista, k) { (lista || []).forEach(function (m) { if (m && m.id) itens[m.id] = k; }); };
     marca(p.itens.validados, 'v'); marca(p.itens.aguardando, 'a'); marca(p.itens.pausadas, 'p');
     marca(p.itens.emCurso, 'c'); marca(p.itens.saiu, 's'); marca(p.itens.replanejadas, 'r');
+    p.itens.saiu.forEach(function (m) {
+      if (!pausadas || !pausadas[m.id]) return;
+      itens[m.id] = 'p'; p.entregues += 1; p.pontosEntregues += pontosDe(m);
+    });
+    p.pct = p.total ? Math.round(p.entregues / p.total * 100) : 0;
     /* O DETALHE DE CADA UMA, no dia (14/12/2026): código, pontos, dev e trilha.
        Sem ele, repontuar, trocar o dev, mudar a trilha ou APAGAR a demanda
        depois do fechamento mexia nos pontos, no ranking, na conta por time e no
@@ -1095,8 +1105,18 @@
     return (f && typeof f === 'object' && rotuloValido(txt(f.sprint))) ? f : null;
   }
   function reabertaDeOutra(m, rotulo) {
-    var f = reabertaDe(m);
-    return !!f && txt(f.sprint) !== txt(rotulo);
+    var f = reabertaDe(m), r = txt(rotulo);
+    /* Da S5-12 em diante vale a ULTIMA ida (`idaQueConta`): a reaberta conta na
+       sprint em que esta, como aberta, e e entregue nela quando voltar. */
+    if (r && chaveOrdem(r) >= chaveOrdem(ULTIMA_IDA_SPRINT)) return false;
+    return !!f && txt(f.sprint) !== r;
+  }
+  var ULTIMA_IDA_SPRINT = 'S5-12-2026';
+  /** Reaberta que ja conta numa sprint pela ultima ida: fora da flutuante. */
+  function contaPelaUltimaIda(m) {
+    if (idaQueConta(m) >= REGRA_ULTIMA_IDA_DESDE) return true;
+    var s = doPO(m);
+    return !!s && ETAPAS_REENTREGUE.indexOf(txt((m || {}).status_planejamento)) < 0 && chaveOrdem(s) >= chaveOrdem(ULTIMA_IDA_SPRINT);
   }
   var ETAPAS_REENTREGUE = ['analise_qa', 'validacao_area', 'validacao', 'release', 'teste_release', 'concluido'];
   function placarForaDoPrazo(dados, rotulo, etapaDe, trilha) {
@@ -1106,7 +1126,7 @@
     ((dados || {}).melhorias || []).forEach(function (m) {
       if (!m || m.mesclado_em || !daTrilha(m, trilha)) return;
       var ra = reabertaDe(m);
-      var reab = !!ra && txt(ra.sprint) === r;
+      var reab = !!ra && txt(ra.sprint) === r && !contaPelaUltimaIda(m);
       var lf = m.lancado_fora_do_prazo, ff = m.fechado_fora_do_prazo;
       var entrou = !reab && !!foto && !foto[m.id] &&
         ((lf && typeof lf === 'object' && txt(lf.sprint) === r) || (ff && typeof ff === 'object' && txt(ff.sprint) === r));
@@ -1767,6 +1787,10 @@
     });
     if (erros.length) return { ok: false, erro: erros.join('\n'), erros: erros };
 
+    var pausadas = {};   // antes do carry-over: ver `fotoDoFechamento`
+    var antesDoCarry = placarDaSprint(dados, r, etapaDe, '');
+    ((antesDoCarry.itens || {}).pausadas || []).forEach(function (m) { pausadas[m.id] = true; });
+
     var carry = [];
     bal.pendentes.forEach(function (m) {
       var d = dec[m.id] || {};
@@ -1837,7 +1861,7 @@
     reg.carry = carry;
     /* A FOTO, depois do carry-over e do carimbo: é o número apresentado, e é
        ele que a sprint fechada mostra daqui em diante (ver `fotoDoFechamento`). */
-    var foto = fotoDoFechamento(dados, r, etapaDe);
+    var foto = fotoDoFechamento(dados, r, etapaDe, pausadas);
     if (foto) { foto.em = iso(hoje); reg.foto = foto; }
     return { ok: true, fechados: carry.length, reabertasLevadas: levadas,
              entregues: bal.entregues.length, aguardando: bal.aguardando.length };
@@ -1948,6 +1972,33 @@
     return a || e || '';
   }
 
+  /* A ULTIMA IDA PARA VALIDACAO (28/12/2026): "usar a regra da última ida para
+     validação e não a primeira". Vale para a ida a partir de 28/12 (S5-12): o que
+     ja foi apresentado nao muda. A data sai da trilha de etapas (`qa_trilha`): a
+     ultima passagem de uma etapa aberta para uma entregue; passar do QA para a area
+     ou da area para o PM/PO nao e nova entrega. O `entregue_em` so serve com HORA:
+     ao concluir, a tela grava nele a data da conclusao, sem hora. */
+  var REGRA_ULTIMA_IDA_DESDE = '2026-12-28';
+  var IDA_ENTREGUES = ['analise_qa', 'validacao_area', 'validacao', 'release', 'teste_release', 'concluido'];
+  function diaBR(v) {
+    var s = String(v == null ? '' : v);
+    if (!/^\d{4}-\d{2}-\d{2}/.test(s)) return '';
+    var t = s.length > 10 ? Date.parse(s) : NaN;
+    return isNaN(t) ? s.slice(0, 10) : new Date(t - 3 * 36e5).toISOString().slice(0, 10);
+  }
+  function idaQueConta(m) {
+    var pri = primeiraIdaValidacao(m), ult = '';
+    if (!pri) return '';
+    (Array.isArray((m || {}).qa_trilha) ? m.qa_trilha : []).forEach(function (t) {
+      if (!t || !t.de || IDA_ENTREGUES.indexOf(t.para) < 0 || IDA_ENTREGUES.indexOf(t.de) >= 0) return;
+      var d = diaBR(t.em);
+      if (d > ult) ult = d;
+    });
+    var e = String((m || {}).entregue_em || '');
+    if (e.length > 10 && diaBR(e) > ult) ult = diaBR(e);
+    return ult >= REGRA_ULTIMA_IDA_DESDE && ult > pri ? ult : pri;
+  }
+
   /** A sprint em que a entrega conta — '' quando não há ida para validação
    *  ou ela é anterior à regra (aí vale a regra antiga, pela sprint marcada).
    *
@@ -1961,7 +2012,7 @@
    *  dia, a entrega conta nela. `fech` = `fechamentoEm(dados)`; sem ele, a
    *  regra só pela data, como antes. */
   function sprintDaIdaValidacao(m, feriados, fech) {
-    var d = primeiraIdaValidacao(m);
+    var d = idaQueConta(m);
     if (!d || d < REGRA_ENTREGA_DESDE) return '';
     var peloDia = rotuloDeData(diaUtilAteHoje(d, feriados), feriados);
     var flag = doPO(m);
@@ -1987,6 +2038,7 @@
   function depoisDoFechamento(m, rotulo, d, fech) {
     var foto = fotoDe(fech, rotulo), fe = fech && fech[rotulo];
     if (!foto || !fe || d < fe || concluidaForaDoPrazo(m, rotulo)) return false;
+    if (d > fe) return true;   // entregue de novo num dia depois do fechamento (28/12/2026)
     return ['v', 'a', 'p'].indexOf(foto[(m || {}).id]) < 0;
   }
   function sprintAbertaNaEntrega(m, rotulo, d, feriados, fech) {
@@ -2103,7 +2155,7 @@
   }
   /** Entrou na sprint `r` depois do dia da primeira ida para validacao? */
   function entrouDepoisDaEntrega(m, r) {
-    var d = primeiraIdaValidacao(m);
+    var d = idaQueConta(m);
     if (!d) return false;
     var dela = entradas(m).filter(function (x) { return txt(x.sprint) === r; });
     var em = dela.length ? iso(dela[dela.length - 1].em) : iso((m || {}).sprint_po_em);
@@ -2122,7 +2174,7 @@
     var lf = (m || {}).lancado_fora_do_prazo;
     if (lf && typeof lf === 'object' && txt(lf.sprint)) return '';
     // `fech` so para a entrega feita depois do fechamento (`sprintAbertaNaEntrega`).
-    return sprintAbertaNaEntrega(m, sprintDaIdaValidacao(m, feriados, null), primeiraIdaValidacao(m), feriados, fech);
+    return sprintAbertaNaEntrega(m, sprintDaIdaValidacao(m, feriados, null), idaQueConta(m), feriados, fech);
   }
 
   /** ONDE ESTA DEMANDA CONTA, quando nao e na sprint do quadro (a do PO).
@@ -2136,7 +2188,7 @@
     if (e === 'negada' || !sprintNoRegimeDeEntrega(r, fer)) return null;
     if (situacaoNaSprint(m, r, e, fer, fech)) return null;
     var ida = sprintDaIdaValidacao(m, fer, fech);
-    return ida && ida !== r ? { sprint: ida, dia: primeiraIdaValidacao(m) } : null;
+    return ida && ida !== r ? { sprint: ida, dia: idaQueConta(m) } : null;
   }
 
   /** As demandas que contam nesta sprint pela regra nova — as que estiveram
@@ -2739,7 +2791,7 @@
     demandasDaSprint: demandasDaSprint,
     placarDaSprint: placarDaSprint,
     REGRA_ENTREGA_DESDE: REGRA_ENTREGA_DESDE,
-    primeiraIdaValidacao: primeiraIdaValidacao,
+    primeiraIdaValidacao: primeiraIdaValidacao, idaQueConta: idaQueConta,
     sprintDaIdaValidacao: sprintDaIdaValidacao, fechamentoEm: fechamentoEm, sprintsAnteriores: sprintsAnteriores,
     fotoDoFechamento: fotoDoFechamento, congeladaNoFechamento: congeladaNoFechamento,
     reabertaDe: reabertaDe, placarForaDoPrazo: placarForaDoPrazo,

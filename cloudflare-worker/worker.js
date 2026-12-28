@@ -2206,7 +2206,7 @@ function marcaReabertaForaDoPrazo(recebido, servidor, hoje, quem) {
     if (corrente && !fechadas.has(corrente) && de !== corrente && (!de || fechadas.has(de))) {
       const h = Array.isArray(m.sprint_po_historico) ? m.sprint_po_historico.slice() : [];
       h.push({ sprint: corrente, de: de, em: dia, por: quem || 'Reaberta', reaberta_fora_do_prazo: sp,
-               motivo: 'Reaberta depois do fechamento da ' + sp + ': conta em ' + sp + ' fora do prazo, nao nesta sprint.' });
+               motivo: 'Reaberta depois do fechamento da ' + sp + (chaveSprintW(corrente) >= chaveSprintW('S5-12-2026') ? ': conta nesta sprint, em aberto ate ser entregue de novo.' : ': conta em ' + sp + ' fora do prazo, nao nesta sprint.') });
       m.sprint_po = corrente; m.sprint_po_em = dia; m.sprint_po_por = quem || 'Reaberta'; m.sprint_po_historico = h;
     }
     marcadas.push((m.codigo || m.id) + ': ' + sp + ' fora do prazo');
@@ -2856,12 +2856,32 @@ function sprintAbertaNaEntregaW(m, rotulo, d, fer, servidor) {
     const itens = s && s.foto && typeof s.foto === 'object' ? s.foto.itens : null;
     if (!itens || typeof itens !== 'object' || d < String(s.em).slice(0, 10)) return r;
     const ff = m.fechado_fora_do_prazo;
-    if ((ff && typeof ff === 'object' && String(ff.sprint || '') === r) || ['v', 'a', 'p'].includes(itens[m.id])) return r;
+    if ((ff && typeof ff === 'object' && String(ff.sprint || '') === r) || (d === String(s.em).slice(0, 10) && ['v', 'a', 'p'].includes(itens[m.id]))) return r;
     const prox = sprintSeguinteW(fimDaSprintW(r, fer), fer);
     if (!prox) return r;
     r = prox;
   }
   return r;
+}
+/* A ULTIMA IDA PARA VALIDACAO (28/12/2026) — espelho de `idaQueConta` (sprint.js):
+ * da trilha de etapas, ou do `entregue_em` com hora; so a ida a partir de 28/12. */
+const REGRA_ULTIMA_IDA_DESDE_W = '2026-12-28';
+function diaBRW(v) {
+  const s = String(v == null ? '' : v);
+  if (!/^\d{4}-\d{2}-\d{2}/.test(s)) return '';
+  const t = s.length > 10 ? Date.parse(s) : NaN;
+  return isNaN(t) ? s.slice(0, 10) : new Date(t - 3 * 36e5).toISOString().slice(0, 10);
+}
+function idaQueContaW(m, primeira) {
+  let ult = '';
+  for (const t of (Array.isArray(m.qa_trilha) ? m.qa_trilha : [])) {
+    if (!t || !t.de || !ETAPAS_JA_ENTREGUES.includes(t.para) || ETAPAS_JA_ENTREGUES.includes(t.de)) continue;
+    const d = diaBRW(t.em);
+    if (d > ult) ult = d;
+  }
+  const e = String(m.entregue_em || '');
+  if (e.length > 10 && diaBRW(e) > ult) ult = diaBRW(e);
+  return ult >= REGRA_ULTIMA_IDA_DESDE_W && ult > primeira ? ult : primeira;
 }
 /** A sprint em que a entrega conta, se a demanda ja saiu da mao do dev. "" se nao. */
 function sprintDaEntregaW(m, fer, servidor) {
@@ -2873,6 +2893,7 @@ function sprintDaEntregaW(m, fer, servidor) {
     const a = String(m.validacao_area_em || '').slice(0, 10), e = String(m.entregue_em || '').slice(0, 10);
     d = a && e ? (a < e ? a : e) : (a || e);
   }
+  if (d) d = idaQueContaW(m, d);
   if (!d || d < '2026-11-01') return '';   // antes da regra de entrega (REGRA_ENTREGA_DESDE)
   return sprintAbertaNaEntregaW(m, sprintDaDataW(diaUtilAteW(d, fer), fer), d, fer, servidor);
 }
