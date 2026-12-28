@@ -3039,6 +3039,22 @@
   };
   Object.assign(GESTOS, GESTOS_DO_DEV);
 
+  /* TIRAR O VINCULO (o ✕ da secao VINCULOS do Item, 28/12/2026): antes so o
+     Planejamento soltava. `m` e a demanda de baixo (a que tem `parent_id`), e a
+     caixa diz o que muda na principal: a dependencia deixa de travar. */
+  GESTOS.soltar = async function (m) {
+    var r = REGRAS.soltar(m, {}, contexto());
+    if (!r.ok) { recusa(m, r); return; }
+    var VI = raiz.VINCULO;
+    var pai = VI ? VI.paiDe((AX.APP.D || {}).melhorias || [], m) : null;
+    var dep = !!(VI && VI.bloqueia(m)), nomePai = pai ? cod(pai) : 'a principal';
+    var v = await caixa({ titulo: 'Tirar o vínculo',
+      texto: cod(m) + (dep ? ' deixa de ser dependência de ' : ' deixa de fazer parte de ') + nomePai +
+        (dep ? ' e não trava mais o avanço dela.' : '.') + ' Os pontos saem da soma da principal. As duas demandas continuam no quadro.',
+      ok: 'Tirar', perigo: true });
+    if (v) return grava(m, Object.assign({}, r, { msg: 'Vínculo de ' + cod(m) + ' com ' + nomePai + ' retirado.' }));
+  };
+
   /* A SPRINT PELO CHIP (`sprintEscolher`, admin.html): a lista de
      `sprintOpcoes` numa caixa, a recusa do sprint.js dentro dela (sprint
      fechada, a mesma sprint) e o aviso do pulo ("entrou ATRASADA") no fim. */

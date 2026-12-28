@@ -29867,6 +29867,24 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        /<input type="file" multiple hidden id="it-anx-arq" data-axa-anexar="/.test(ITM) && /src="anexo-cola\.js\?v=/.test(lerTela('axis.html')),
        'Anexo: o Item liga a mesma .anexo-zona do modal do dev (colar com Ctrl+V, arrastar, duplo clique) e grava pelo anexarArquivos, com o anexo-cola.js carregado no app');
 
+    // ── Vinculos: o ✕ do Item ───────────────────────────────────────────
+    {
+      const iv = ITM.indexOf('if (window.VINCULO) {\n      var L = [];'), fv = ITM.indexOf('// ENTREGA: os carimbos', iv);
+      const VR = { paiDe: (l, m) => l.find((x) => x.id === m.parent_id) || null, filhosDe: (l, id) => l.filter((x) => x.parent_id === id), bloqueia: (m) => !!m.is_dependency, concluida: () => false };
+      const LV = [{ id: 'p', codigo: 'AX-1' }, { id: 'f', codigo: 'AX-2', parent_id: 'p', is_dependency: true }, { id: 'g', codigo: 'AX-3', parent_id: 'p' }];
+      const HV = { esc: String, ico: () => '', hrefItem: () => '#', colunaDe: () => 'backlog' };
+      const pinta = (m, papel) => new Function('window', 'VINCULO', 'lista', 'm', 'H', 'AC', 'permite', 'sec', 'rotEtapa', 'var h = "";' + ITM.slice(iv, fv) + 'return h;')(
+        { VINCULO: VR }, VR, () => LV, m, HV, { botao: () => '' }, (a, x) => a === 'soltar' && AC.REGRAS.soltar(x, {}, { papel }).ok, (t, c) => c, String);
+      const alvos = (html) => [...html.matchAll(/data-axa-acao="soltar" data-axa-id="(\w+)"/g)].map((x) => x[1]).join();
+      ok(iv > 0 && fv > iv && alvos(pinta(LV[0], 'admin')) === 'f,g' && alvos(pinta(LV[1], 'admin')) === 'f' && alvos(pinta(LV[0], 'analista')) === 'f,g' &&
+         alvos(pinta(LV[0], 'dev')) === '' && alvos(pinta(LV[1], 'consulta')) === '',
+         'Vinculos: o ✕ do Item solta sempre a demanda de baixo, na linha da principal e na das filhas, e so aparece para o PM/PO e o analista',
+         alvos(pinta(LV[0], 'admin')) + ' | ' + alvos(pinta(LV[1], 'admin')));
+      const ig = ACS.indexOf('GESTOS.soltar = async function (m) {'), fg = ACS.indexOf('\n  };', ig) + 5;
+      ok(ig > 0 && /await caixa\(/.test(ACS.slice(ig, fg)) && /if \(v\) return grava\(m, /.test(ACS.slice(ig, fg)),
+         'Vinculos: tirar o vinculo pergunta antes de gravar');
+    }
+
     // ── Conversa sem a ida a mensageria ─────────────────────────────────
     ok(!/mensageria\.html\?codigo/.test(ITM) && !/data-mensageria/.test(ITM) && /data-axa-anexo="' \+ m\.anexos\.indexOf\(x\) \+ '" data-axa-id="' \+ H\.esc\(m\.id\) \+ '" title="Abrir/.test(ITM),
        'Conversa: sem o botao "Abrir na mensageria" (a conversa ja esta no Item) e os anexos ao lado abrem como na secao ANEXOS');

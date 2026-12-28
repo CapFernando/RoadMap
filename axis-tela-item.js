@@ -952,14 +952,21 @@
     // VINCULOS: a principal, e o que pendura nesta.
     if (window.VINCULO) {
       var L = [];
+      /* O ✕ desfaz o elo (gesto `soltar`): `f` e sempre a demanda de baixo, que
+         guarda o `parent_id`, tanto na linha da principal quanto na das filhas. */
+      var comTira = function (linha, f, outra) {
+        if (!AC || !permite('soltar', f, {})) return linha;
+        var rot = 'Tirar o vínculo com ' + (outra.codigo || outra.titulo || 'a outra demanda');
+        return '<div class="it-anx">' + linha + '<button type="button" class="it-anx-tira" data-axa-acao="soltar" data-axa-id="' + H.esc(f.id) + '" aria-label="' + H.esc(rot) + '" title="' + H.esc(rot) + '">' + H.ico('x') + '</button></div>';
+      };
       var pai = VINCULO.paiDe(lista(), m);
-      if (pai) L.push('<a class="it-linha" href="' + H.hrefItem(pai) + '" title="' + H.esc(pai.titulo || '') + '"><span>' +
-        (VINCULO.bloqueia(m) ? 'É dependência de' : 'Parte de') + '</span><span class="code" style="font-size:13px">' + H.esc(pai.codigo || '—') + '</span></a>');
+      if (pai) L.push(comTira('<a class="it-linha" href="' + H.hrefItem(pai) + '" title="' + H.esc(pai.titulo || '') + '"><span>' +
+        (VINCULO.bloqueia(m) ? 'É dependência de' : 'Parte de') + '</span><span class="code" style="font-size:13px">' + H.esc(pai.codigo || '—') + '</span></a>', m, pai));
       VINCULO.filhosDe(lista(), m.id).forEach(function (f) {
         var trava = VINCULO.bloqueia(f) && !VINCULO.concluida(f);
-        L.push('<a class="it-linha" href="' + H.hrefItem(f) + '" title="' + H.esc(f.titulo || '') + '"><span class="ell">' +
+        L.push(comTira('<a class="it-linha" href="' + H.hrefItem(f) + '" title="' + H.esc(f.titulo || '') + '"><span class="ell">' +
           (VINCULO.bloqueia(f) ? 'Depende de' : 'Inclui') + ' <span class="note">· ' + H.esc(rotEtapa(H.colunaDe(f))) + '</span></span>' +
-          '<span class="code" style="font-size:13px;' + (trava ? 'color:var(--wn-c)' : '') + '">' + H.esc(f.codigo || '—') + '</span></a>');
+          '<span class="code" style="font-size:13px;' + (trava ? 'color:var(--wn-c)' : '') + '">' + H.esc(f.codigo || '—') + '</span></a>', f, f));
       });
       h += sec('VÍNCULOS', L.length ? L.join('') : '<span class="note">Sem vínculos com outras demandas.</span>',
         AC && permite('vincular', m, {}) ? AC.botao('vincular', m, 'Vincular', 'btns', { ico: 'plus', titulo: 'Pendura nesta uma parte (vinculada) ou uma dependência' }) : '');
