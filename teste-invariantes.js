@@ -32535,8 +32535,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     }
     {
       const mesmo = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-      /* O PREVISTO E A CONTA (28/12/2026), da S5-12 em diante: o que entrou depois, a
-         reentrega e a pausada ficam ao lado, sem somar; fechar nao muda o numero. */
+      /* "Tudo planejado e tudo que entra tem que contabilizar" (28/12/2026), da S5-12 em
+         diante: a reentrega ja contada e a pausada ficam ao lado; fechar nao muda o numero. */
       const S = require('./sprint.js'), S4 = 'S4-12-2026', S5 = 'S5-12-2026', S1 = 'S1-01-2027';
       const c = (id, etapa, x) => Object.assign({ id: id, codigo: id, dev: 'X', poker_pontos: 2, status_planejamento: etapa, sprint_po: S5, sprint_po_em: '2026-12-26',
         sprint_po_historico: [{ sprint: S5, em: '2026-12-26' }], primeira_validacao_em: /valid|conclu/.test(etapa) ? '2026-12-29' : '' }, x || {});
@@ -32547,16 +32547,17 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       Object.assign(bA.melhorias[0], { status_planejamento: 'validacao', primeira_validacao_em: '2026-12-29' });
       bA.melhorias.push(c('nova', 'validacao', { sprint_po_historico: [{ sprint: S5, em: '2026-12-27' }] }), c('re', 'validacao'));
       const q = S.placarDaSprint(bA, S5, null, ''), tudo = S.placarDaSprint(bA, S5, null, '', { tudo: true });
-      ok(q.previsto && q.total === 3 && q.entregues === 1 && q.pct === 33 && q.grupos.meio.entregues === 1 && q.grupos.meio.total === 1 && q.grupos.reentrega.total === 1 && q.grupos.pausada.total === 1,
-         'previsto: so a lista de abertura soma; a pausada na sprint anterior nao vira reentrega', JSON.stringify([q.total, q.entregues, q.pct]));
-      ok(tudo.total === 6 && tudo.entregues === 4 && q.geral.total === 6 && q.geral.entregues === 4 && q.total + q.grupos.meio.total + q.grupos.reentrega.total + q.grupos.pausada.total === tudo.total,
+      ok(q.total === 4 && q.entregues === 2 && q.pct === 50 && q.grupos.previsto.total === 3 && q.grupos.previsto.entregues === 1 && q.grupos.meio.entregues === 1 && q.grupos.meio.total === 1 && q.grupos.reentrega.total === 1 && q.grupos.pausada.total === 1,
+         'previsto: a lista de abertura e o que entrou depois somam; a pausada na sprint anterior nao vira reentrega', JSON.stringify([q.total, q.entregues, q.pct]));
+      ok(tudo.total === 6 && tudo.entregues === 4 && q.geral.total === 6 && q.geral.entregues === 4 && q.total === q.grupos.previsto.total + q.grupos.meio.total && q.total + q.grupos.reentrega.total + q.grupos.pausada.total === tudo.total,
          'previsto: os quatro grupos fecham com a conta inteira');
       const rk = S.rankingDaSprint(bA, S5, null, '')[0];
-      ok(rk.total === q.total && rk.entregues === q.entregues && rk.extra === 3 && rk.extraEntregues === 2, 'previsto: o ranking usa a mesma conta', JSON.stringify(rk));
+      ok(rk.total === q.total && rk.entregues === q.entregues && rk.extra === 2 && rk.extraEntregues === 1, 'previsto: o ranking usa a mesma conta', JSON.stringify(rk));
+      ok(/if \(p\.grupos\) \{\s*itEnt = \[\]\.concat\(p\.itens\.validados, p\.itens\.aguardando\);/.test(fs.readFileSync('axis-tela-tv.js', 'utf8')), 'previsto: a TV mostra as mesmas demandas do placar');
       const dc = { destino: S1, motivo: 'segue na proxima sprint' }, fe = S.fechar(bA, S5, 'PM', '2027-01-03', { abe: dc, par: dc, pau: dc }), qf = S.placarDaSprint(bA, S5, null, '');
       ok(fe.ok && qf.total === q.total && qf.entregues === q.entregues && qf.pct === q.pct && qf.grupos.pausada.total === 1 && Object.keys(bA.sprints.find((s) => s.rotulo === S5).foto.itens).length === 6,
          'previsto: fechar nao muda o numero, e a foto guarda a sprint inteira', JSON.stringify([fe.erro, qf.total, qf.entregues, qf.pct]));
-      ok(!S.placarDaSprint(bA, S4, null, '').previsto && !S.placarDaSprint(bA, S1, null, '').previsto, 'previsto: sprint anterior a regra e sprint em montagem seguem a conta de sempre');
+      ok(!S.placarDaSprint(bA, S4, null, '').grupos && !S.placarDaSprint(bA, S1, null, '').grupos, 'previsto: sprint anterior a regra e sprint em montagem seguem a conta de sempre');
       const PA = new Function(corpo(W, 'function preservaAbertura(recebido, servidor) {') + '\nreturn preservaAbertura;')();
       const srv = { sprints: [{ rotulo: S5, iniciada_em: '2026-12-27', abertura: { em: '2026-12-27', itens: { a: 1 } } }] };
       const r1 = { sprints: [{ rotulo: S5, iniciada_em: '2026-12-27' }] }, r2 = { sprints: [{ rotulo: S5, iniciada_em: '2026-12-27', abertura: { itens: { a: 1, b: 1 } } }] },

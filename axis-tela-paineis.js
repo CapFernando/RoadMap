@@ -1523,7 +1523,7 @@
         // Em validacao conta como entrega (fdf14e2): no regime de entrega o cumprimento soma as duas.
         '<span class="note">' + (p.total ? (p.entregues != null
             ? p.entregues + ' de ' + p.total + ' entregues · ' + p.pct + '% (' + p.validados + ' fechados + ' + p.aguardando + ' em validação)'
-            : p.validados + ' de ' + p.total + ' validados · ' + p.pct + '% por item' + (p.aguardando ? ' · ' + p.aguardando + ' esperando validação' : '')) + (p.saiu ? ' · ' + p.saiu + ' saíram sem entregar' : '') + (p.grupos && S.textoForaDaConta(p) ? ' · ' + esc(S.textoForaDaConta(p)) : '') : 'nada repassado') +
+            : p.validados + ' de ' + p.total + ' validados · ' + p.pct + '% por item' + (p.aguardando ? ' · ' + p.aguardando + ' esperando validação' : '')) + (p.saiu ? ' · ' + p.saiu + ' saíram sem entregar' : '') + (p.grupos ? ' · ' + esc(S.textoDaConta(p)) + (S.textoForaDaConta(p) ? ' · ' + esc(S.textoForaDaConta(p)) : '') : '') : 'nada repassado') +
         ' · ' + SIT[S.situacaoDaSprint(D, x.s.rotulo)] + '</span></button>';
     }).join('');
     if (_sprSel) {
