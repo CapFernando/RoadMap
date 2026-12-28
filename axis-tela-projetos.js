@@ -1085,7 +1085,7 @@
     if (!r.ok) { H.toast(r.erro, 'erro'); return r; }
     var patch = {};
     (r.soltar || []).forEach(function (id) { patch[id] = { projeto_id: '' }; });
-    var g = await H.gravar(patch, { raiz: { projetos: r.projetos }, ok: typeof ok === 'function' ? ok(r) : ok });
+    var g = await H.gravar(patch, { raiz: { projetos: r.projetos }, base: base, ok: typeof ok === 'function' ? ok(r) : ok });
     return Object.assign({}, r, { ok: !!(g && g.ok), gravacao: g });
   }
   function porIdNaBase(id) { return ((AX.APP.D || {}).projetos || []).find(function (p) { return p && p.id === id; }) || null; }

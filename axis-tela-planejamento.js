@@ -1580,7 +1580,7 @@
     var base;
     try { base = await H.api('dados'); }
     catch (e) { H.toast(e.status === 401 ? 'Sessão expirada — saia e entre de novo.' : 'Sem conexão com o servidor: ' + (e.message || e), 'erro'); return { ok: false }; }
-    return H.gravar({}, { ok: o.ok, raiz: o.raizDe(base) });
+    return H.gravar({}, { ok: o.ok, raiz: o.raizDe(base), base: base });
   }
 
   function avisoAusencia(D, dev, a, b) {

@@ -262,6 +262,9 @@
 
   function podeAgir(m, papel) {
     if (papel === 'admin' || papel === 'analista' || (papel === 'dev' && H.minha(m))) return true;
+    /* O QA NO CARD DOS OUTROS (27/12/2026): sem isto a conta Consulta + QA nao via
+       Pausar nem a devolucao ao dev na Validacao da area; o servidor ja aceitava. */
+    if (H.souQa && H.souQa() && !H.minha(m)) return true;
     // A fila do time: o dev nao e dono, mas pode pegar (`AXIS_ACOES.botaoPegar`).
     var AC = window.AXIS_ACOES;
     return papel === 'dev' && !!AC && !!AC.botaoPegar(m);
@@ -645,7 +648,7 @@
     } else if (ctx.papel === 'admin' && col === 'validacao') {
       b.push(AC.botao('devolver', m, 'Devolver com motivo', 'btn perigo', { ico: 'undo' }));
       b.push(AC.botao('validar', m, 'Aprovar', 'btnp ok', { ico: 'check', titulo: 'Conclui a demanda com o seu nome como quem validou' }));
-    } else if (ctx.papel === 'dev' && (col === 'em_andamento' || (col === 'validacao_area' && !(AC.esteiraVale && AC.esteiraVale(m, AC.contexto()))))) {
+    } else if (ctx.papel === 'dev' && H.minha(m) && (col === 'em_andamento' || (col === 'validacao_area' && !(AC.esteiraVale && AC.esteiraVale(m, AC.contexto()))))) {
       // Na esteira de QA, da area em diante quem move e o QA (Validado), nao o dev.
       // A trava e a da regra `entregar` (`saveStatus`): a dependencia so barra o PM/PO.
       var pe = podeEntregar(m);
@@ -658,7 +661,7 @@
       var rc = AC.REGRAS.mover(m, { destino: 'em_andamento' }, AC.contexto());
       b.push(AC.botao('mover', m, 'Começar', 'btnp', { dados: { destino: 'em_andamento' }, desligado: !rc.ok,
         descrito: rc.ok ? '' : 'it-trava', titulo: rc.ok ? 'Vai para Em andamento' : rc.erro }));
-    } else if (tv.prox && ctx.papel !== 'dev') {
+    } else if (tv.prox && (ctx.papel === 'admin' || ctx.papel === 'analista')) {
       b.push(AC.botao('mover', m, 'Mover para ' + rotEtapa(tv.prox), 'btnp', Object.assign({ dados: { destino: tv.prox } }, trava)));
     }
     return enxuto(m, b);

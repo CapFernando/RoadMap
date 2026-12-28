@@ -651,7 +651,7 @@ sec('API: a criacao tambem e barrada, e da para procurar antes');
   /* A TRAVA RODA NOS TRES CAMINHOS DE ESCRITA. Contar e o que impede o proximo
      caminho de nascer sem ela. */
   const usos = (WC.match(/criandoTituloRepetido\(/g) || []).length;
-  ok(usos === 4, 'a trava aparece 4x: a definicao e os tres caminhos de escrita',
+  ok(usos === 5, 'a trava aparece 5x: a definicao, os tres caminhos de escrita e a remesclagem da corrida',
      usos + ' ocorrencia(s)');
 
   /* TODA ACAO TRATADA NO BLOCO ESTA NA LISTA BRANCA QUE DA ENTRADA NELE.
@@ -25685,7 +25685,9 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(/const HIST_NA_BASE = (true|false);/.test(W), 'a chave da virada existe no Worker');
     const putsBase = (W.match(/gh\('contents\/' \+ FILE_PATH, \{/g) || []).length;
     const putsTexto = (W.match(/toB64\(textoDaBase\(/g) || []).length;
-    ok(putsBase === putsTexto && /gravaTexto\(gh, FILE_PATH, corpoFinal/.test(W) &&
+    // `gravaComRemescla` (rotas do QA) recebe o `textoDaBase` da rota e grava por ele.
+    const putsRem = (W.match(/toB64\(emTexto\(vai\)\)/g) || []).length;
+    ok(putsRem === 1 && (W.match(/await gravaComRemescla\(gh, [^\n]*, textoDaBase, /g) || []).length === 4 && putsBase === putsTexto + putsRem && /gravaTexto\(gh, FILE_PATH, corpoFinal/.test(W) &&
        /(const|let) corpoFinal = textoDaBase\(data\)/.test(W) && /corpoFinal = textoDaBase\(novaR\)/.test(W) && /gravaTexto\(gh, FILE_PATH, textoDaBase\(data\)/.test(W),
        'TODA gravacao da base passa por textoDaBase', putsBase + ' PUTs, ' + putsTexto + ' com textoDaBase');
     ok(/if \(_histFila\.length && resp && resp\.status >= 200 && resp\.status < 300\)/.test(W),
@@ -27079,7 +27081,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
                  c1.git_justificativa.status === 'aprovada' && /Marina \(QA\)/.test(c1.git_justificativa.decidido_por) &&
                  c2.git_pendencia && c2.git_pendencia.origem === 'qa' && c2.git_pendencia.falta === 'homolog' &&
                  L({ desligada: true }, atual, 'x', 'y').liberadas.length === 0 &&
-                 /liberaGitDoQa\(await travaGit\(env, atualV, baseV\)/.test(WK) && /liberaGitDoQa\(await travaGit\(env, atualQ, baseQ\)/.test(WK),
+                 /liberaGitDoQa\(await travaGit\(env, atualV, baseV, buscaV\)/.test(WK) && /liberaGitDoQa\(await travaGit\(env, atualQ, baseQ, buscaQ\)/.test(WK),
                  'QA: o git nao barra o QA — a justificativa pendente fica aprovada por ele, sem ela o card leva a pendencia; o aceite segue pedido',
                  JSON.stringify(lib));
             }
@@ -28707,7 +28709,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(!/admin\.html/.test(SPC) && !/data-sp-admin-aba|linkAntigo/.test(SPC), 'Sprints nao manda mais para o admin: iniciar, repassar e fechar gravam do app');
     // 22/12/2026: a mensagem sai por `gravouCiclo` (so quando o servidor nao reverteu o ciclo), por isso `ok: false`.
     // 27/12/2026 (AX-2748 T-01): iniciar e fechar gravam por `gravaComSelo`, que so poe o selo em volta do H.gravar.
-    ok((SPC.match(/gravaComSelo\('[^']*' \+ curto\(r\) \+ '…', c\.patch, \{ raiz: c\.raiz, ok: false \}\)/g) || []).length === 2 &&
+    ok((SPC.match(/gravaComSelo\('[^']*' \+ curto\(r\) \+ '…', c\.patch, \{ raiz: c\.raiz, base: base, ok: false \}\)/g) || []).length === 2 &&
        /async function gravaComSelo\(msg, patch, o\) \{\s*var solta = selo\(msg\);\s*try \{ return await H\.gravar\(patch, o\); \} finally \{ solta\(\); \}/.test(SPC) &&
        (SPC.match(/var base = await baseFresca\(\);/g) || []).length === 3 && /await baseFresca\(\);[\s\S]{0,200}cicloRepassar\(SP\(\), base,/.test(SPC),
        'iniciar, fechar e repassar rodam sobre a base FRESCA do servidor, e iniciar e fechar levam a lista `sprints` na raiz');
@@ -31727,7 +31729,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const AXA = fs2.readFileSync(__dirname + '/axis-app.js', 'utf8');
     // "Salvando…" no clique; "Salvo." so quando a fila confirma.
     const fEnf = corpo(AXA, 'function enfileira(patch, o) {') || '';
-    ok(/filaEntra\(patch, o\.raiz, typeof o\.ok === 'string' \? o\.ok : '', o\.ok === false\);/.test(fEnf) && /toast\(o\.ok \|\| 'Salvando…'\)/.test(fEnf) && !/'Salvo\.'/.test(fEnf),
+    ok(/filaEntra\(patch, o\.raiz, typeof o\.ok === 'string' \? o\.ok : '', o\.ok === false, o\);/.test(fEnf) && /toast\(o\.ok \|\| 'Salvando…'\)/.test(fEnf) && !/'Salvo\.'/.test(fEnf),
        'o clique diz "Salvando…"; o "Salvo." sai quando o servidor aceita (filaConfirmou)');
 
     // A etapa na memoria: por objeto e por dia.
@@ -32817,7 +32819,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(/normalizaEstados\(atual\);\s*(\/\/[^\n]*\n\s*)*(const qaApi[^\n]*\n\s*if \(qaApi\) return qaApi;\s*(travaQaManual[^\n]*\n\s*)?(\/\/[^\n]*\n\s*)*)?const gitApi = recusaTravaGit\(await travaGit\(env, atual, base\), headers\);\s*if \(gitApi\) return gitApi;\s*registraHistorico\(atual, base, eu \|\| ident\.papel, 'api'\);/.test(W),
        'entrega com git: a API (demanda-atualizar e demanda-entregar) confere antes de gravar');
     const chamadas = (WC.match(/^\s+promoveAreaVencida\((\w+)\);/gm) || []).length;
-    const conferidas = (WC.match(/await conferirGitDasVencidas\(env, (\w+)\);[^\n]*\n\s+promoveAreaVencida\(\1\);/g) || []).length;
+    const conferidas = (WC.match(/await conferirGitDasVencidas\(env, (\w+)(?:, busca[A-Z])?\);[^\n]*\n\s+promoveAreaVencida\(\1\);/g) || []).length;
     ok(chamadas > 0 && conferidas === chamadas, 'entrega com git: toda promocao da area passa antes pela conferencia da main', conferidas + '/' + chamadas);
     ok(/if \(m\.__gitSegura\) continue;\s*m\.status_planejamento = 'validacao';/.test(W), 'entrega com git: a que o GitHub nao deixou conferir nao sobe');
     const rotaJ = corpo(W, "if (body.action === 'git-justificar' || body.action === 'git-justificativa-decidir') {") || '';
@@ -32835,7 +32837,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        !CS(500, 'Internal error') && !CS(401, 'Bad credentials') && !CS(422, 'Invalid request'),
        'conflito de sha: reconhece o 409 e as duas mensagens do GitHub, e so elas');
     const iLaco = rotaJ.indexOf('for (let tentJ = 0; ; tentJ++) {'), iLe = rotaJ.indexOf("const metaJ = await gh('contents/'");
-    const iCont = rotaJ.search(/if \(conflitoDeSha\(putJ\.status, t\) && tentJ < GRAVA_TENTATIVAS - 1\) continue;/);
+    const iCont = rotaJ.search(/if \(putJ\.conflito && tentJ < GRAVA_TENTATIVAS - 1\) \{ esvaziaFila\(_histFila\); continue; \}/);
     const i502 = rotaJ.indexOf("return json({ error: 'Falha ao salvar'");
     ok(iLaco > 0 && iLe > iLaco && iCont > iLe && i502 > iCont && /const GRAVA_TENTATIVAS = [2-5];/.test(W),
        'justificativa sem git: no conflito de sha a rota rele a base (dentro do laco) e grava de novo antes de devolver a falha',
@@ -33304,6 +33306,25 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const evo = { id: 'e1', codigo: 'AX-1', tipo: 'evolucao', dev: 'Ana Dev', status_planejamento: 'em_andamento', solicitante: 'Bia' };
     ok(JSON.stringify(AC.destinosDeEntrega(evo, c)) === '["analise_qa"]', 'evolucao em andamento: o dev entrega so na Analise QA');
     ok(AC.etapasDoSeletor(evo, c).some(o => o.v === 'analise_qa' && o.via === 'entregar'), 'o seletor do dev oferece "Entregar para o QA"');
+    // ENTREGUE NAO VOLTA PELA MAO DO DEV (27/12/2026): a tela dizia "Movida" e o servidor desfazia.
+    ['analise_qa', 'validacao_area'].forEach((et) => {
+      const ent = Object.assign({}, evo, { status_planejamento: et, sprint_po: 'S4-12-2026', esteira_qa_em: '2026-12-22T10:00:00Z' });
+      const s1 = AC.soltarEm(ent, 'em_andamento', c), m1 = AC.REGRAS.mover(ent, { destino: 'em_andamento' }, c);
+      ok(s1.via === 'recusa' && /peça ao QA/.test(s1.erro) && !m1.ok && !AC.podeSoltar(ent, 'em_andamento', c) &&
+         !AC.etapasDoSeletor(ent, c).some(o => o.v === 'em_andamento'), 'o dev nao puxa de volta o que entregou (' + et + '): arraste, seletor e regra recusam e dizem a quem pedir');
+      const cSem = Object.assign({}, c, { eu: { nome: 'Ana Dev' } });
+      ok(AC.soltarEm(ent, 'em_andamento', cSem).via === 'mover', 'sem a esteira de QA, o dev segue podendo voltar de ' + et);
+    });
+    // A CONTA CONSULTA + QA AGE NO CARD (27/12/2026): Pausar e a devolucao na area estavam escondidos.
+    {
+      const IT = require('fs').readFileSync('axis-tela-item.js', 'utf8').replace(/\r\n/g, '\n');
+      const i0 = IT.indexOf('function podeAgir(m, papel) {'), fn = IT.slice(i0, IT.indexOf('\n  }', i0) + 4);
+      const age = (papel, qa, minha) => new Function('H', 'window', fn + '\nreturn podeAgir;')({ minha: () => minha, souQa: () => qa }, {})({}, papel);
+      ok(age('consulta', true, false) && age('dev', true, false) && !age('consulta', false, false) && !age('dev', false, false) && age('dev', false, true),
+         'o QA (Consulta + QA ou dev + QA) ve as acoes no card dos outros; a consulta comum nao');
+      ok(/ctx\.papel === 'dev' && H\.minha\(m\) && \(col === 'em_andamento'/.test(IT) && /tv\.prox && \(ctx\.papel === 'admin' \|\| ctx\.papel === 'analista'\)/.test(IT),
+         'e nao ganha "Registrar entrega" nem "Mover para" no card alheio');
+    }
     const r = AC.REGRAS.entregar(evo, { destino: 'analise_qa', horas: 3, implementacao: 'feito' }, c);
     ok(r.ok && r.patch.status_planejamento === 'analise_qa' && !!r.patch.entregue_em, 'entregar na Analise QA grava a etapa e carimba a entrega');
     ok(!AC.REGRAS.entregar(evo, { destino: 'validacao_area', horas: 3, implementacao: 'feito' }, c).ok, 'a evolucao nao vai direto a area');
@@ -33561,7 +33582,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const fCiclo = corpo(SPT, 'function ciclo(acao, r, b) {');
     ok(!!fCiclo && /H\.toast\('Aguarde: o pedido anterior/.test(fCiclo) && /ha < TRAVA_MAX_MS/.test(fCiclo) && /if \(_ocupado === minha\) _ocupado = 0/.test(fCiclo),
        'o clique na trava avisa, a trava velha se solta e a solta por tempo nao apaga a do clique novo');
-    ok(/gravouCiclo\(await gravaComSelo\('Iniciando ' \+ curto\(r\) \+ '…', c\.patch, \{ raiz: c\.raiz, ok: false \}\), c\.msg\)/.test(SPT) && /ciclo_revertido/.test(SPT),
+    ok(/gravouCiclo\(await gravaComSelo\('Iniciando ' \+ curto\(r\) \+ '…', c\.patch, \{ raiz: c\.raiz, base: base, ok: false \}\), c\.msg\)/.test(SPT) && /ciclo_revertido/.test(SPT),
        'iniciar so anuncia "em curso" quando o servidor nao reverteu o ciclo');
   }
 
@@ -33953,7 +33974,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     }
 
     // ── 5. A alteracao de demanda nao espera a gravacao em curso ────────────
-    const fGr = corpo(APJ2, 'function gravar(patch, opts) {');
+    const fGr = corpo(APJ2, 'function dePartida(patch, o) {') + '\n' + corpo(APJ2, 'function gravar(patch, opts) {');
     ok(!!fGr && /if \(!o\.raiz && !o\.daFila && \['admin', 'analista', 'dev'\]\.indexOf\(APP\.papel\) >= 0 && raiz\.GRAVACAO\) \{\s*return Promise\.resolve\(enfileira\(patch, o\)\);/.test(fGr),
        'gravar: alteracao de demanda de quem grava vai direto para a fila');
     if (fGr) {
@@ -34039,13 +34060,21 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const BASE = process.env.BASE_REAL ? fs.readFileSync(process.env.BASE_REAL, 'utf8') : semente();
     /** GitHub de mentira: um arquivo, com sha, blob, arvore e ponta do ramo. */
     const mundo = (op = {}) => {
-      const g = { texto: BASE, sha: 's0', ponta: 'c0', blobs: { s0: BASE }, commits: [], idas: [], n: 0 };
+      const ini = op.base ? JSON.stringify(op.base) : BASE;
+      const g = { texto: ini, sha: 's0', ponta: 'c0', blobs: { s0: ini }, commits: [], idas: [], n: 0 };
       const r = (o, status = 200) => new Response(typeof o === 'string' ? o : JSON.stringify(o), { status });
       const entra = () => { const b = JSON.parse(g.texto); op.intruso(b); b.atualizado_em = '2026-12-28T12:59:59.000Z'; g.texto = JSON.stringify(b); g.sha = 'sX'; g.blobs.sX = g.texto; g.ponta = 'cX'; };
       g.worker = carregaWorker(async (url, o = {}) => {
         const p = String(url).replace(/^https:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+\/?/, ''), met = String(o.method || 'GET');
         g.idas.push(met + ' ' + p.split('?')[0]);
         if (p === '') return r({ default_branch: 'main' });
+        if (met === 'PUT' && /^contents\/data\/melhorias\.json/.test(p)) {
+          if (op.intruso && !g.jaEntrou) { g.jaEntrou = true; entra(); }
+          const j = JSON.parse(o.body);
+          if (j.sha !== g.sha) return r({ message: 'data/melhorias.json does not match ' + j.sha }, 409);
+          g.sha = 'p' + (++g.n); g.texto = g.blobs[g.sha] = Buffer.from(j.content, 'base64').toString('utf8'); g.commits.push(j.message);
+          return r({ content: { type: 'file', sha: g.sha } });
+        }
         if (/^contents\/data\/melhorias\.json/.test(p)) return r({ type: 'file', sha: g.sha });
         if (/^contents\//.test(p)) return r({ message: 'Not Found' }, 404);
         if (met === 'POST' && p === 'git/blobs') { const s = 'b' + (++g.n); g.blobs[s] = JSON.parse(o.body).content; if (op.intruso && !g.jaEntrou) { g.jaEntrou = true; entra(); } return r({ sha: s }, 201); }
@@ -34141,6 +34170,88 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       const f1 = await G2.gravar(falha), f2 = await G2.gravar(falha);
       ok(!f1.ok && f1.status === 503 && !f2.ok && env5.join() === 'dev-publish-lote,dados,dev-publish', 'servidor fora: a falha volta com o status, e a tentativa seguinte vai pelo caminho de sempre', env5.join());
     }));
+    /* VARIAS PESSOAS AO MESMO TEMPO (27/12/2026): os sete defeitos achados simulando o
+       time inteiro gravando junto. `intruso` e a outra pessoa, que grava no meio. */
+    registra((async () => {
+      delete require.cache[require.resolve('./gravacao.js')];
+      const G3 = require('./gravacao.js'), AC3 = require('./axis-acoes.js');
+      const base = (muda) => { const b = JSON.parse(semente()); if (muda) muda(b); return b; };
+      const em = (g, id) => JSON.parse(g.texto).melhorias.find((m) => m.id === id);
+      const pede = (g, papel, o, antigo) => { const t0 = JSON.parse(g.texto); return G3.gravar(Object.assign({ papel, credenciais: { senha: papel === 'admin' ? 'adm' : 'dev' },
+        ler: async () => JSON.parse(g.texto), enviar: g.chama }, antigo ? {} : { tela: () => t0 }, o)); };
+      const novaD = (id, titulo) => ({ id, titulo, tema_id: 't1', solicitante: 'Caio', status_planejamento: 'backlog', status: 'recebida', dev: '', criado_em: '2026-12-28T13:00:00.000Z' });
+      // Numero AX e titulo repetidos na corrida.
+      const g1 = mundo({ base: base(), intruso: (b) => b.melhorias.push(Object.assign(novaD('outra', 'A da outra pessoa'), { codigo: 'AX-031' })) });
+      const r1 = await pede(g1, 'admin', { patch: { minha: novaD('minha', 'A minha') } });
+      ok(r1.ok && em(g1, 'outra').codigo === 'AX-031' && em(g1, 'minha').codigo === 'AX-032' && r1.resp.codigos.minha === 'AX-032',
+         'duas pessoas criam demanda juntas: cada uma com o seu numero AX, e a tela recebe o que foi gravado', JSON.stringify([em(g1, 'minha').codigo, (r1.resp || {}).codigos && r1.resp.codigos.minha]));
+      const g2 = mundo({ base: base(), intruso: (b) => b.melhorias.push(Object.assign(novaD('outra', 'O mesmo titulo'), { codigo: 'AX-031' })) });
+      const r2 = await pede(g2, 'admin', { patch: { minha: novaD('minha', 'O mesmo titulo') } });
+      ok(!r2.ok && r2.codigo === 'titulo_repetido' && !em(g2, 'minha'), 'duas pessoas criam o mesmo titulo juntas: a segunda e recusada', JSON.stringify([r2.ok, r2.codigo]));
+      // Negada enquanto a tela mostrava outra etapa: a negativa fica, pelos dois caminhos.
+      for (const antigo of [false, true]) {
+        const g3 = mundo({ base: base((b) => Object.assign(b.melhorias[0], { status_planejamento: 'negada', status: 'negada', motivo_negacao: 'nao faz sentido' })) });
+        const r3 = await pede(g3, 'admin', { patch: { m0: { status_planejamento: 'planning', status: 'estimada' } }, visto: { m0: 'backlog' } }, antigo);
+        const r3b = await pede(g3, 'admin', { patch: { m0: { status_planejamento: 'backlog', status: 'recebida' } }, visto: { m0: 'negada' } }, antigo);
+        ok(!r3.ok && r3.codigo === 'negada' && r3b.ok && em(g3, 'm0').status_planejamento === 'backlog',
+           'negada por outra pessoa: quem via a etapa antiga e avisado e nao desfaz; quem ve a negativa reabre' + (antigo ? ' (caminho de reserva)' : ''), JSON.stringify([r3.codigo, r3b.ok]));
+      }
+      const travaDev = new Function('esteiraQaVale', 'grillLiberaEtapa', 'ETAPAS_QUE_O_DEV_MOVE', corpo(fonteW, 'function travaEtapaDoDev(recebido, servidor) {') + '\nreturn travaEtapaDoDev;')(() => true, () => false, ['em_andamento']);
+      const recN = { melhorias: [{ id: 'x', codigo: 'AX-1', status_planejamento: 'em_andamento', status: 'iniciada' }] };
+      ok(travaDev(recN, { melhorias: [{ id: 'x', status_planejamento: 'negada', status: 'negada' }] }).length === 1 && recN.melhorias[0].status_planejamento === 'negada' && recN.melhorias[0].status === 'negada',
+         'o dev nao tira card da negativa, mesmo por tela antiga');
+      // As listas do topo.
+      const au = (id, dev) => ({ id, dev: dev || id, inicio: '2027-01-02', fim: '2027-01-03' });
+      for (const antigo of [false, true]) {
+        const g4 = mundo({ base: base((b) => { b.ausencias = [au('a1'), au('a2'), au('dela')]; }) });
+        const r4 = await pede(g4, 'admin', { patch: {}, raiz: { ausencias: [au('a1', 'Bia'), au('minha')] }, raizAntes: { ausencias: [au('a1'), au('a2')] } }, antigo);
+        const f4 = JSON.parse(g4.texto).ausencias.map((x) => x.id + ':' + x.dev).join();
+        ok(r4.ok && f4 === 'a1:Bia,dela:dela,minha:minha', 'duas pessoas na lista de ausencias: a incluida pela outra fica, e a edicao, a remocao e a inclusao minhas entram' + (antigo ? ' (caminho de reserva)' : ''), f4);
+      }
+      const MW = new Function(corpo(fonteW, 'function mesclaTopo(antes, nosso, agora) {') + '\nreturn mesclaTopo;')();
+      const LT = [[['a', 'b'], ['a', 'c'], ['a', 'b', 'd'], ['a', 'd', 'c']], [{ x: 1, y: 1 }, { x: 2 }, { x: 1, y: 1, z: 3 }, { x: 2, z: 3 }],
+        [undefined, [1], [2], [1]], [[1], [1, 2], [1], [1, 2]], [[{ id: 1, n: 'a', d: 'a' }], [{ id: 1, n: 'b', d: 'a' }], [{ id: 1, n: 'a', d: 'c' }], [{ id: 1, n: 'b', d: 'c' }]],
+        [['a', 'a'], ['a'], ['a', 'b'], ['a']], ['x', 'y', 'z', 'y'], [[{ data: '2027-01-01' }], [], [{ data: '2027-01-01' }, { data: '2027-01-02' }], [{ data: '2027-01-02' }]]];
+      ok(LT.every(([a, n, g, esp]) => igual(MW(a, n, g), esp) && igual(G3.mesclaTopo(a, n, g), esp)), 'mesclaTopo: o Worker e a tela dao o mesmo (texto, objeto, id, data, sem partida, repetidos)',
+         JSON.stringify(LT.map(([a, n, g]) => [MW(a, n, g), G3.mesclaTopo(a, n, g)])));
+      // O Devolver do PM/PO num card da esteira, com a regra da tela e pela tela antiga.
+      const naVal = (b) => Object.assign(b.melhorias[0], { status_planejamento: 'validacao', status: 'iniciada', esteira_qa_em: '2026-12-22', horas_realizadas: 3, implementacao: 'x',
+        validacao_area_em: '2026-12-26', area_validada: { por: 'Quality' }, homologacao: { quem: 'Q', em: '2026-12-27', ok: true } });
+      const c5 = { papel: 'admin', hoje: '2026-12-28', agora: '2026-12-28T13:00:00.000Z', eu: { esteira_qa: true } };
+      const g5 = mundo({ base: base(naVal) });
+      const curto = AC3.REGRAS.devolver(em(g5, 'm0'), { obs: 'refazer' }, c5), certo = AC3.REGRAS.devolver(em(g5, 'm0'), { obs: 'falta tratar o estorno' }, c5);
+      const r5 = await pede(g5, 'admin', { patch: { m0: certo.patch } }), d5 = em(g5, 'm0');
+      ok(!curto.ok && r5.ok && d5.status_planejamento === 'planejado' && d5.qa_devolucoes === 1 && d5.qa_trilha.slice(-1)[0].tipo === 'devolucao' && d5.qa_trilha.slice(-1)[0].motivo === 'falta tratar o estorno' && !('qa_motivo' in d5),
+         'Devolver do PM/PO na esteira de QA: grava, conta como devolucao e leva o motivo; motivo curto e avisado na tela', JSON.stringify([r5.ok, r5.erro, d5.status_planejamento, d5.qa_devolucoes]));
+      const g6 = mundo({ base: base(naVal) }), semQa = Object.assign({}, certo.patch); delete semQa.qa_motivo;
+      const r6 = await pede(g6, 'admin', { patch: { m0: semQa } });
+      const g7 = mundo({ base: base((b) => { naVal(b).validacao_obs = 'motivo da devolucao anterior'; }) });
+      const r7 = await pede(g7, 'admin', { patch: { m0: { status_planejamento: 'planejado', status: 'estimada' } } });
+      ok(r6.ok && !r7.ok && r7.codigo === 'movimento_qa', 'Devolver pela tela antiga (so `validacao_obs`) tambem grava; o motivo da devolucao anterior nao serve para a nova', JSON.stringify([r6.erro, r7.codigo]));
+      // Devolvido e de volta a area: a validacao anterior sai.
+      const g8 = mundo({ base: base((b) => { naVal(b).status_planejamento = 'analise_qa'; }) });
+      const r8 = await g8.chama({ action: 'qa-mover', senha: 'adm', id: 'm0', etapa: 'validacao_area', roteiro: 'testado de novo, ok', motivo: 'seguiu depois da devolucao' });
+      ok(r8.status === 200 && em(g8, 'm0').status_planejamento === 'validacao_area' && !em(g8, 'm0').area_validada, 'o card devolvido que volta a area precisa (e pode) ser validado de novo', JSON.stringify(r8.corpo).slice(0, 200));
+      // O QA na corrida: outra demanda mudou no meio -> remescla sem refazer; a MESMA mudou -> refaz as regras sobre a base nova.
+      const passoQa = (g) => g.chama({ action: 'qa-mover', senha: 'adm', id: 'm0', etapa: 'em_andamento', motivo: 'encontrei erro no calculo' });
+      const g9 = mundo({ base: base((b) => { naVal(b).status_planejamento = 'analise_qa'; }), intruso: (b) => { b.melhorias[1].observacao = 'do outro'; } });
+      const r9 = await passoQa(g9);
+      const g10 = mundo({ base: base((b) => { naVal(b).status_planejamento = 'analise_qa'; }), intruso: (b) => { b.melhorias[0].observacao = 'do outro'; } });
+      const r10 = await passoQa(g10), m10 = em(g10, 'm0');
+      ok(r9.status === 200 && em(g9, 'm0').status_planejamento === 'em_andamento' && em(g9, 'm1').observacao === 'do outro' && g9.commits.length === 1 &&
+         r10.status === 200 && m10.status_planejamento === 'em_andamento' && m10.observacao === 'do outro' && m10.qa_devolucoes === 1,
+         'QA na corrida: grava sobre a base nova e nada da outra pessoa se perde, no mesmo card ou em outro', JSON.stringify([r9.status, r10.status, m10.qa_devolucoes]));
+      ok((fonteW.match(/await gravaComRemescla\(gh, /g) || []).length === 4 && (fonteW.match(/esvaziaFila\(_histFila\); continue;/g) || []).length === 4,
+         'as quatro rotas do QA (justificativa, validar area, pausa, mover) remesclam e, se refizerem, nao repetem o historico');
+    })());
+    for (const [f, n] of [['axis-tela-configuracoes.js', 1], ['axis-tela-planejamento.js', 1], ['axis-tela-projetos.js', 1], ['axis-tela-sprints.js', 2]]) {
+      ok((fs.readFileSync(__dirname + '/' + f, 'utf8').match(/raiz: [^\n]*, base: base\b/g) || []).length === n, f + ': quem grava lista do topo diz de que base partiu');
+    }
+    {
+      const P = new Function('APP', corpo(fs.readFileSync(__dirname + '/axis-app.js', 'utf8'), 'function dePartida(patch, o) {') + '\nreturn dePartida;')({ D: { melhorias: [{ id: 'a', status_planejamento: 'backlog' }, { id: 'b', status_planejamento: 'planning' }] } });
+      ok(igual(P({ a: { status_planejamento: 'planejado' }, b: { dev: 'x' } }, { raiz: { ausencias: [1] }, base: { ausencias: [], temas: [] } }), { visto: { a: 'backlog' }, raizAntes: { ausencias: [] } }),
+         'a tela guarda a etapa que a pessoa via (so nos cards que move) e a lista de partida (so a que muda)');
+    }
     const AXL = fs.readFileSync(__dirname + '/axis-app.js', 'utf8');
     ok(/APP\.servidor = D;/.test(corpo(AXL, 'function comFila(D) {') || '') && /tela: function \(\) \{ return APP\.D \? APP\.servidor : null; \}/.test(AXL),
        'a tela guarda a base do servidor sem a fila por cima, e e ela que serve de "antes" no pre-voo');
