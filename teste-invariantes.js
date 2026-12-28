@@ -32533,6 +32533,38 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       ok(bu.melhorias.every((m) => FW(m, {}, bu) === S.sprintDaEntregaFeita(m, [], Fu) && CAPu.idaQueConta(m) === S.idaQueConta(m)) && FW(bu.melhorias[0], {}, bu) === S5,
          'ultima ida: Worker, sprint e capacidade dao a mesma data', JSON.stringify(bu.melhorias.map((m) => [m.id, FW(m, {}, bu), S.sprintDaEntregaFeita(m, [], Fu)])));
     }
+    {
+      const mesmo = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      /* O PREVISTO E A CONTA (28/12/2026), da S5-12 em diante: o que entrou depois, a
+         reentrega e a pausada ficam ao lado, sem somar; fechar nao muda o numero. */
+      const S = require('./sprint.js'), S4 = 'S4-12-2026', S5 = 'S5-12-2026', S1 = 'S1-01-2027';
+      const c = (id, etapa, x) => Object.assign({ id: id, codigo: id, dev: 'X', poker_pontos: 2, status_planejamento: etapa, sprint_po: S5, sprint_po_em: '2026-12-26',
+        sprint_po_historico: [{ sprint: S5, em: '2026-12-26' }], primeira_validacao_em: /valid|conclu/.test(etapa) ? '2026-12-29' : '' }, x || {});
+      const bA = { feriados: [], sprints: [{ rotulo: S4, em: '2026-12-27', foto: { itens: { re: 'a', par: 'p' } } }],
+        melhorias: [c('ent', 'em_andamento'), c('abe', 'em_andamento'), c('par', 'em_andamento'), c('pau', 'em_andamento', { pausado_em: '2026-12-24' })] };
+      const ini = S.iniciar(bA, S5, 'PM', '2026-12-27');
+      ok(ini.ok && mesmo(Object.keys(S.aberturaDe(bA, S5)).sort(), ['abe', 'ent', 'par', 'pau']), 'previsto: iniciar grava a lista de abertura');
+      Object.assign(bA.melhorias[0], { status_planejamento: 'validacao', primeira_validacao_em: '2026-12-29' });
+      bA.melhorias.push(c('nova', 'validacao', { sprint_po_historico: [{ sprint: S5, em: '2026-12-27' }] }), c('re', 'validacao'));
+      const q = S.placarDaSprint(bA, S5, null, ''), tudo = S.placarDaSprint(bA, S5, null, '', { tudo: true });
+      ok(q.previsto && q.total === 3 && q.entregues === 1 && q.pct === 33 && q.grupos.meio.entregues === 1 && q.grupos.meio.total === 1 && q.grupos.reentrega.total === 1 && q.grupos.pausada.total === 1,
+         'previsto: so a lista de abertura soma; a pausada na sprint anterior nao vira reentrega', JSON.stringify([q.total, q.entregues, q.pct]));
+      ok(tudo.total === 6 && tudo.entregues === 4 && q.geral.total === 6 && q.geral.entregues === 4 && q.total + q.grupos.meio.total + q.grupos.reentrega.total + q.grupos.pausada.total === tudo.total,
+         'previsto: os quatro grupos fecham com a conta inteira');
+      const rk = S.rankingDaSprint(bA, S5, null, '')[0];
+      ok(rk.total === q.total && rk.entregues === q.entregues && rk.extra === 3 && rk.extraEntregues === 2, 'previsto: o ranking usa a mesma conta', JSON.stringify(rk));
+      const dc = { destino: S1, motivo: 'segue na proxima sprint' }, fe = S.fechar(bA, S5, 'PM', '2027-01-03', { abe: dc, par: dc, pau: dc }), qf = S.placarDaSprint(bA, S5, null, '');
+      ok(fe.ok && qf.total === q.total && qf.entregues === q.entregues && qf.pct === q.pct && qf.grupos.pausada.total === 1 && Object.keys(bA.sprints.find((s) => s.rotulo === S5).foto.itens).length === 6,
+         'previsto: fechar nao muda o numero, e a foto guarda a sprint inteira', JSON.stringify([fe.erro, qf.total, qf.entregues, qf.pct]));
+      ok(!S.placarDaSprint(bA, S4, null, '').previsto && !S.placarDaSprint(bA, S1, null, '').previsto, 'previsto: sprint anterior a regra e sprint em montagem seguem a conta de sempre');
+      const PA = new Function(corpo(W, 'function preservaAbertura(recebido, servidor) {') + '\nreturn preservaAbertura;')();
+      const srv = { sprints: [{ rotulo: S5, iniciada_em: '2026-12-27', abertura: { em: '2026-12-27', itens: { a: 1 } } }] };
+      const r1 = { sprints: [{ rotulo: S5, iniciada_em: '2026-12-27' }] }, r2 = { sprints: [{ rotulo: S5, iniciada_em: '2026-12-27', abertura: { itens: { a: 1, b: 1 } } }] },
+            r3 = { sprints: [{ rotulo: S1, abertura: { itens: { z: 1 } } }, { rotulo: S5, iniciada_em: '2026-12-27', abertura: { itens: { n: 1 } } }] };
+      PA(r1, srv); PA(r2, srv); PA(r3, { sprints: [] });
+      ok(mesmo(r1.sprints[0].abertura, srv.sprints[0].abertura) && mesmo(r2.sprints[0].abertura, srv.sprints[0].abertura) && !r3.sprints[0].abertura && !!r3.sprints[1].abertura &&
+         /preservaFotoDoFechamento\(data, antesPub\);\s*preservaAbertura\(data, antesPub\);/.test(W), 'previsto: o Worker nao deixa trocar nem apagar a lista de abertura');
+    }
     const Q = fs.readFileSync('axis-tela-quadro.js', 'utf8'), SPT = fs.readFileSync('axis-tela-sprints.js', 'utf8');
     ok(/SPRINTPO\.ondeConta\(AX\.APP\.D, m, H\.colunaDe\)/.test(Q) && /h \+= blocoOndeConta\(D, r, p, tr\);/.test(SPT),
        'quadro x conta: o Kanban marca o card e a Sprint lista a diferenca');

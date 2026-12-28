@@ -1051,7 +1051,7 @@
   function fotoDoFechamento(dados, rotulo, etapaDe, pausadas) {
     var r = txt(rotulo);
     if (!sprintNoRegimeDeEntrega(r, (dados || {}).feriados)) return null;
-    var p = placarDaSprint(dados, r, etapaDe, '', { semFoto: true });
+    var p = placarDaSprint(dados, r, etapaDe, '', { semFoto: true, tudo: true });
     var itens = {};
     var marca = function (lista, k) { (lista || []).forEach(function (m) { if (m && m.id) itens[m.id] = k; }); };
     marca(p.itens.validados, 'v'); marca(p.itens.aguardando, 'a'); marca(p.itens.pausadas, 'p');
@@ -1278,6 +1278,15 @@
     reg.iniciada_por = txt(quem);
     if (puxadas.length) reg.prioritarias = puxadas.slice();
     if (transbordadas.length) reg.pausadas = transbordadas.slice();
+    /* A LISTA DO PREVISTO (28/12/2026): o que está na sprint ao iniciar, com as
+       puxadas acima. Gravada uma vez; o Worker não deixa trocar. */
+    if (chaveOrdem(r) >= chaveOrdem(PREVISTO_SPRINT)) {
+      var pa = placarDaSprint(dados, r, (opts || {}).etapaDe, '', { tudo: true }), ab = {};
+      ['validados', 'aguardando', 'pausadas', 'emCurso', 'saiu'].forEach(function (k) {
+        (pa.itens[k] || []).forEach(function (m) { if (m && m.id) ab[m.id] = 1; });
+      });
+      reg.abertura = { em: dia, itens: ab };
+    }
     var dem = demandasDaSprint(dados, r);
     return { ok: true, demandas: dem.length,
              semDev: dem.filter(function (m) { return !txt(m.dev); }).length,
@@ -1788,7 +1797,7 @@
     if (erros.length) return { ok: false, erro: erros.join('\n'), erros: erros };
 
     var pausadas = {};   // antes do carry-over: ver `fotoDoFechamento`
-    var antesDoCarry = placarDaSprint(dados, r, etapaDe, '');
+    var antesDoCarry = placarDaSprint(dados, r, etapaDe, '', { tudo: true });
     ((antesDoCarry.itens || {}).pausadas || []).forEach(function (m) { pausadas[m.id] = true; });
 
     var carry = [];
@@ -2256,8 +2265,92 @@
     });
   }
 
+  /* ═══ O PREVISTO E A CONTA (28/12/2026) ═══════════════════════════════════
+   *
+   * "A sprint está ficando um resultado muito discrepante." No primeiro dia a
+   * S5-12 marcava 39%: 50 de 129, e só 9 eram do que estava na sprint quando
+   * ela foi iniciada. O resto era card criado e entregue no dia, reentrega que
+   * já valia numa sprint fechada e pausada contada como entregue.
+   *
+   * Da S5-12 em diante o placar é o do PREVISTO: a lista gravada ao iniciar
+   * (`sprints[].abertura`). O que está fora dela aparece ao lado, sem somar:
+   *   'meio'      — entrou depois de iniciada;
+   *   'reentrega' — já contou como entregue numa sprint fechada (foto v/a);
+   *   'pausada'   — parada: nem entregue, nem pendente.
+   * A abertura e as fotos não mudam depois de gravadas, então a separação dá o
+   * mesmo resultado antes e depois do fechamento. Sprint anterior, em montagem
+   * ou sem a lista: a conta de sempre. `opts.tudo` devolve a conta inteira. */
+  var PREVISTO_SPRINT = 'S5-12-2026';
+  function aberturaDe(dados, rotulo) {
+    var r = txt(rotulo);
+    if (!rotuloValido(r) || chaveOrdem(r) < chaveOrdem(PREVISTO_SPRINT)) return null;
+    var a = (registroDe(dados, r) || {}).abertura;
+    return a && a.itens && typeof a.itens === 'object' ? a.itens : null;
+  }
+  /** { id: true } do que já contou como entregue numa sprint fechada ANTERIOR. */
+  function jaContadas(dados, rotulo) {
+    var o = {}, k = chaveOrdem(txt(rotulo));
+    fechamentos(dados).forEach(function (f) {
+      var it = f.foto && f.foto.itens;
+      if (!it || !(chaveOrdem(txt(f.rotulo)) < k)) return;
+      Object.keys(it).forEach(function (id) { if (it[id] === 'v' || it[id] === 'a') o[id] = true; });
+    });
+    return o;
+  }
+  /** (m, pausada) -> 'previsto' | 'meio' | 'reentrega' | 'pausada'; null quando a
+   *  sprint não usa a regra do previsto. */
+  function separadorDaSprint(dados, rotulo) {
+    var ab = aberturaDe(dados, rotulo);
+    if (!ab) return null;
+    var ja = jaContadas(dados, rotulo);
+    return function (m, pausada) {
+      return pausada ? 'pausada' : ja[m.id] ? 'reentrega' : ab[m.id] ? 'previsto' : 'meio';
+    };
+  }
+  function grupoVazio() { return { total: 0, entregues: 0, pontosTotal: 0, pontosEntregues: 0, itens: [] }; }
+
   /** O PLACAR. */
   function placarDaSprint(dados, rotulo, etapaDe, trilha, opts) {
+    var q = placarInteiro(dados, rotulo, etapaDe, trilha, opts);
+    var separa = q.regraEntrega && !(opts && opts.tudo) ? separadorDaSprint(dados, q.rotulo) : null;
+    if (!separa) return q;
+    var p = Object.assign({}, q, { previsto: true, total: 0, validados: 0, aguardando: 0, pausadas: 0, emCurso: 0, saiu: 0,
+      pontosTotal: 0, pontosValidados: 0, pontosAguardando: 0, pontosPausadas: 0, semPontuacao: 0,
+      itens: { validados: [], aguardando: [], pausadas: [], emCurso: [], saiu: [], replanejadas: q.itens.replanejadas },
+      grupos: { meio: grupoVazio(), reentrega: grupoVazio(), pausada: grupoVazio() },
+      geral: { total: q.total, entregues: q.entregues, pct: q.pct, pontosTotal: q.pontosTotal, pontosEntregues: q.pontosEntregues } });
+    ['validados', 'aguardando', 'pausadas', 'emCurso', 'saiu'].forEach(function (k) {
+      q.itens[k].forEach(function (m) {
+        var g = separa(m, k === 'pausadas'), pts = pontosDe(m), ent = k === 'validados' || k === 'aguardando';
+        if (g !== 'previsto') {
+          var x = p.grupos[g];
+          x.total += 1; x.pontosTotal += pts; x.itens.push(m);
+          if (ent) { x.entregues += 1; x.pontosEntregues += pts; }
+          return;
+        }
+        p.itens[k].push(m); p[k] += 1; p.total += 1; p.pontosTotal += pts;
+        if (!pts) p.semPontuacao += 1;
+        if (k === 'validados') p.pontosValidados += pts;
+        if (k === 'aguardando') p.pontosAguardando += pts;
+      });
+    });
+    p.entregues = p.validados + p.aguardando;
+    p.pontosEntregues = p.pontosValidados + p.pontosAguardando;
+    p.pct = p.total ? Math.round(p.entregues / p.total * 100) : 0;
+    p.pctPontos = p.pontosTotal ? Math.round(p.pontosEntregues / p.pontosTotal * 100) : null;
+    return p;
+  }
+  /** "Fora da conta: ..." — o que o placar do previsto deixou ao lado, em texto. */
+  function textoForaDaConta(p) {
+    if (!p || !p.grupos) return '';
+    var g = p.grupos, l = [];
+    if (g.meio.total) l.push('entraram depois ' + g.meio.entregues + ' de ' + g.meio.total);
+    if (g.reentrega.total) l.push('reentregas ' + g.reentrega.entregues + ' de ' + g.reentrega.total);
+    if (g.pausada.total) l.push(g.pausada.total + (g.pausada.total === 1 ? ' pausada' : ' pausadas'));
+    return l.length ? 'Fora da conta: ' + l.join(' · ') : '';
+  }
+
+  function placarInteiro(dados, rotulo, etapaDe, trilha, opts) {
     var r = txt(rotulo);
     if (sprintNoRegimeDeEntrega(r, (dados || {}).feriados)) {
       var fer = (dados || {}).feriados || [], fechQ = fechamentoEm(dados);
@@ -2363,6 +2456,7 @@
     };
     var regraNova = sprintNoRegimeDeEntrega(r, (dados || {}).feriados);
     var ferR = (dados || {}).feriados || [], fechR = fechamentoEm(dados);
+    var separa = regraNova ? separadorDaSprint(dados, r) : null;   // o previsto e a conta; o resto vai em `extra`
     (regraNova ? demandasDaSprintPorEntrega(dados, r, trilha, etapaDe) : []).forEach(function (m) {
       var e = etapaDe ? etapaDe(m) : txt(m.status_planejamento);
       var sit = situacaoComPausa(m, r, e, ferR, fechR);
@@ -2373,6 +2467,11 @@
         var a = pega(nome);
         // Replanejada nao conta no total da pessoa (13/11/2026) — ver placarDaSprint.
         if (replanejadaNaSprint(dados, r, m, sit)) { a.replanejadas = (a.replanejadas || 0) + 1; return; }
+        if (separa && separa(m, sit === 'pausada') !== 'previsto') {
+          a.extra = (a.extra || 0) + 1;
+          if (sit === 'entregue' || sit === 'aguardando') a.extraEntregues = (a.extraEntregues || 0) + 1;
+          return;
+        }
         a.total += 1; a.pontosTotal += pts / qn;
         if (sit === 'entregue') { a.validados += 1; a.pontos += pts / qn; a.pontosEnt = (a.pontosEnt || 0) + pts / qn; }
         else if (sit === 'aguardando') { a.aguardando += 1; a.pontosEnt = (a.pontosEnt || 0) + pts / qn; }
@@ -2416,6 +2515,7 @@
                pontosTotal: Math.round(a.pontosTotal), dupla: !!a.dupla,
                pct: a.total ? Math.round(ent / a.total * 100) : 0 };
       if (regraNova) o.entregues = ent;
+      if (a.extra) { o.extra = a.extra; o.extraEntregues = a.extraEntregues || 0; }
       return o;
     }).sort(function (x, y) {
       return (y.entregues || y.validados) - (x.entregues || x.validados) ||
@@ -2790,6 +2890,7 @@
     esteveNaSprint: esteveNaSprint,
     demandasDaSprint: demandasDaSprint,
     placarDaSprint: placarDaSprint,
+    aberturaDe: aberturaDe, separadorDaSprint: separadorDaSprint, textoForaDaConta: textoForaDaConta,
     REGRA_ENTREGA_DESDE: REGRA_ENTREGA_DESDE,
     primeiraIdaValidacao: primeiraIdaValidacao, idaQueConta: idaQueConta,
     sprintDaIdaValidacao: sprintDaIdaValidacao, fechamentoEm: fechamentoEm, sprintsAnteriores: sprintsAnteriores,
