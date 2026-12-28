@@ -1967,9 +1967,34 @@
     var flag = doPO(m);
     if (fech && rotuloValido(flag) && peloDia && chaveOrdem(flag) < chaveOrdem(peloDia)) {
       var fe = fech[flag];
-      if (!fe || d <= fe) return flag;
+      if (!fe || (d <= fe && !depoisDoFechamento(m, flag, d, fech))) return flag;
     }
-    return peloDia;
+    return sprintAbertaNaEntrega(m, peloDia, d, feriados, fech);
+  }
+
+  /* ENTREGUE COM A SPRINT JA FECHADA (28/12/2026): "deverá fazer parte da sprint
+     tudo que foi encerrado dentro da sprint aberta". A S4-12 fechou no domingo
+     27/12; onze entregas do mesmo domingo, depois do fechamento, recuavam para a
+     S4-12 (regra do fim de semana), que nao as tinha na foto, e a S5-12 as
+     recusava por serem "da S4": nao contavam em sprint nenhuma. A entrega feita
+     depois do fechamento conta na sprint seguinte, a que estava aberta.
+
+     A FOTO decide o dia do fechamento, porque os carimbos sao por dia: entregue
+     na foto ('v', 'a', 'p') e de antes; fora dela, ou em curso nela, e de depois.
+     Sem foto (sprint fechada antes desta regra), nada muda. A que entrou na
+     fechada com o registro `fechado_fora_do_prazo` conta na flutuante dela.
+     Espelho no Worker: `sprintAbertaNaEntregaW`. */
+  function depoisDoFechamento(m, rotulo, d, fech) {
+    var foto = fotoDe(fech, rotulo), fe = fech && fech[rotulo];
+    if (!foto || !fe || d < fe || concluidaForaDoPrazo(m, rotulo)) return false;
+    return ['v', 'a', 'p'].indexOf(foto[(m || {}).id]) < 0;
+  }
+  function sprintAbertaNaEntrega(m, rotulo, d, feriados, fech) {
+    var r = rotulo;
+    for (var i = 0; r && i < 6 && depoisDoFechamento(m, r, d, fech); i++) {
+      r = sprintSeguinte(r, feriados) || r;
+    }
+    return r;
   }
 
   /* IDA PARA VALIDAÇÃO NO FIM DE SEMANA OU FERIADO É DA SEMANA TRABALHADA
@@ -2091,12 +2116,13 @@
    *  "lancado fora do prazo". Uma demanda assim nao recebe sprint POSTERIOR a
    *  essa (`repassar`, e o Worker em `ancoraSprintNaEntrega`): senao o quadro a
    *  mostra numa sprint e a conta a poe em outra. */
-  function sprintDaEntregaFeita(m, feriados) {
+  function sprintDaEntregaFeita(m, feriados, fech) {
     var e = txt((m || {}).status_planejamento);
     if (!aguardaValidacao(e) && !validadaPeloPO(e)) return '';
     var lf = (m || {}).lancado_fora_do_prazo;
     if (lf && typeof lf === 'object' && txt(lf.sprint)) return '';
-    return sprintDaIdaValidacao(m, feriados, null);
+    // `fech` so para a entrega feita depois do fechamento (`sprintAbertaNaEntrega`).
+    return sprintAbertaNaEntrega(m, sprintDaIdaValidacao(m, feriados, null), primeiraIdaValidacao(m), feriados, fech);
   }
 
   /** ONDE ESTA DEMANDA CONTA, quando nao e na sprint do quadro (a do PO).
@@ -2516,7 +2542,7 @@
     }
     /* JA ENTREGUE FICA NA SPRINT DA ENTREGA (10/12/2026) — ver `sprintDaEntregaFeita`.
        O pedido de uma sprint posterior vira a sprint da ida para validacao. */
-    var pedida = s, ent = sprintDaEntregaFeita(m, feriadosDe(opts));
+    var pedida = s, ent = sprintDaEntregaFeita(m, feriadosDe(opts), opts && opts.dados ? fechamentoEm(opts.dados) : null);
     if (ent && chaveOrdem(s) > chaveOrdem(ent)) s = ent;
     if (doPO(m) === s) {
       return { ok: false, erro: s !== pedida

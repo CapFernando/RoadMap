@@ -2845,8 +2845,26 @@ function diaUtilAteW(d, fer) {
   }
   return d;
 }
+/* ENTREGUE COM A SPRINT JA FECHADA (28/12/2026): conta na seguinte, a que estava
+ * aberta. Espelho de `sprintAbertaNaEntrega` (sprint.js): a foto do fechamento
+ * diz se a entrega e de antes ('v', 'a', 'p') ou de depois. */
+function sprintAbertaNaEntregaW(m, rotulo, d, fer, servidor) {
+  const regs = (servidor && Array.isArray(servidor.sprints)) ? servidor.sprints : [];
+  let r = rotulo;
+  for (let i = 0; r && i < 6; i++) {
+    const s = regs.find(x => x && String(x.rotulo || '') === r && String(x.em || '').trim());
+    const itens = s && s.foto && typeof s.foto === 'object' ? s.foto.itens : null;
+    if (!itens || typeof itens !== 'object' || d < String(s.em).slice(0, 10)) return r;
+    const ff = m.fechado_fora_do_prazo;
+    if ((ff && typeof ff === 'object' && String(ff.sprint || '') === r) || ['v', 'a', 'p'].includes(itens[m.id])) return r;
+    const prox = sprintSeguinteW(fimDaSprintW(r, fer), fer);
+    if (!prox) return r;
+    r = prox;
+  }
+  return r;
+}
 /** A sprint em que a entrega conta, se a demanda ja saiu da mao do dev. "" se nao. */
-function sprintDaEntregaW(m, fer) {
+function sprintDaEntregaW(m, fer, servidor) {
   if (!m || !ETAPAS_JA_ENTREGUES.includes(String(m.status_planejamento || ''))) return '';
   const lf = m.lancado_fora_do_prazo;
   if (lf && typeof lf === 'object' && String(lf.sprint || '').trim()) return '';   // registro explicito vale
@@ -2856,7 +2874,7 @@ function sprintDaEntregaW(m, fer) {
     d = a && e ? (a < e ? a : e) : (a || e);
   }
   if (!d || d < '2026-11-01') return '';   // antes da regra de entrega (REGRA_ENTREGA_DESDE)
-  return sprintDaDataW(diaUtilAteW(d, fer), fer);
+  return sprintAbertaNaEntregaW(m, sprintDaDataW(diaUtilAteW(d, fer), fer), d, fer, servidor);
 }
 /** Prende na sprint da entrega a demanda ja entregue que recebeu sprint posterior.
  *  Devolve [{ codigo, pedida, sprint }] para a tela dizer o que fez. */
@@ -2872,7 +2890,7 @@ function ancoraSprintNaEntrega(recebido, servidor) {
     const velha = antes.get(m.id);
     const orig = velha ? String(velha.sprint_po || '') : '', nova = String(m.sprint_po || '');
     if (!nova || nova === orig) continue;
-    const ent = sprintDaEntregaW(m, fer);
+    const ent = sprintDaEntregaW(m, fer, servidor);
     if (!ent || chaveSprintW(nova) <= chaveSprintW(ent)) continue;
     if (ent === orig) {
       // Ja estava na sprint da entrega: o pedido vira nada.
@@ -2926,7 +2944,7 @@ function mexeuEmSprintFechada(recebido, servidor) {
     const nova = String(m.sprint_po || '');
     if (orig === nova) continue;
     // A SPRINT DA ENTREGA entra mesmo fechada: a demanda ja contava la (ancoraSprintNaEntrega).
-    if (fechadas.has(nova) && !fechadas.has(orig) && sprintDaEntregaW(m, ferF) === nova) continue;
+    if (fechadas.has(nova) && !fechadas.has(orig) && sprintDaEntregaW(m, ferF, servidor) === nova) continue;
     // OS DOIS LADOS: entrar numa fechada, e sair de uma fechada. Conferir so o
     // destino deixaria a demanda ESCAPAR, e o numero mudaria por subtracao.
     if (fechadas.has(nova)) {
