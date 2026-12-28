@@ -237,8 +237,34 @@
     if (a && e) return a < e ? a : e;
     return a || e || '';
   }
+  /* A ULTIMA IDA PARA VALIDACAO (28/12/2026): "usar a regra da última ida para
+     validação e não a primeira". Vale para a ida a partir de 28/12 (S5-12): o que
+     ja foi apresentado nao muda. A data sai da trilha de etapas (`qa_trilha`): a
+     ultima passagem de uma etapa aberta para uma entregue; passar do QA para a area
+     ou da area para o PM/PO nao e nova entrega. O `entregue_em` so serve com HORA:
+     ao concluir, a tela grava nele a data da conclusao, sem hora. */
+  var REGRA_ULTIMA_IDA_DESDE = '2026-12-28';
+  var IDA_ENTREGUES = ['analise_qa', 'validacao_area', 'validacao', 'release', 'teste_release', 'concluido'];
+  function diaBR(v) {
+    var s = String(v == null ? '' : v);
+    if (!/^\d{4}-\d{2}-\d{2}/.test(s)) return '';
+    var t = s.length > 10 ? Date.parse(s) : NaN;
+    return isNaN(t) ? s.slice(0, 10) : new Date(t - 3 * 36e5).toISOString().slice(0, 10);
+  }
+  function idaQueConta(m) {
+    var pri = primeiraIdaValidacao(m), ult = '';
+    if (!pri) return '';
+    (Array.isArray((m || {}).qa_trilha) ? m.qa_trilha : []).forEach(function (t) {
+      if (!t || !t.de || IDA_ENTREGUES.indexOf(t.para) < 0 || IDA_ENTREGUES.indexOf(t.de) >= 0) return;
+      var d = diaBR(t.em);
+      if (d > ult) ult = d;
+    });
+    var e = String((m || {}).entregue_em || '');
+    if (e.length > 10 && diaBR(e) > ult) ult = diaBR(e);
+    return ult >= REGRA_ULTIMA_IDA_DESDE && ult > pri ? ult : pri;
+  }
   function idaNoRegime(m) {
-    var d = primeiraIdaValidacao(m);
+    var d = idaQueConta(m);
     return d && d >= REGRA_ENTREGA_DESDE ? d : '';
   }
 
@@ -481,7 +507,7 @@
     ETAPAS_ESPERANDO: ETAPAS_ESPERANDO,
     REGRA_PONTOS_DESDE: REGRA_PONTOS_DESDE,
     REGRA_ENTREGA_DESDE: REGRA_ENTREGA_DESDE,
-    primeiraIdaValidacao: primeiraIdaValidacao,
+    primeiraIdaValidacao: primeiraIdaValidacao, idaQueConta: idaQueConta,
     regraNova: regraNova,
     liberaPontos: liberaPontos,
     aguardando: aguardando,

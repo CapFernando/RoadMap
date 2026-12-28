@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="d13718d043">
+<html lang="pt-BR" data-build="cba7470317">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -1186,7 +1186,7 @@
   <script src="resumo-dev.js?v=d113e5ce31"></script>
 <script src="tema.js?v=5d9c25fd66"></script>
 <script src="prazo.js?v=ec3731c458"></script>
-<script src="capacidade.js?v=d428c35e75"></script>
+<script src="capacidade.js?v=310c416de1"></script>
 <script src="dialogo.js?v=bdef211258"></script>
 <script src="leitura-estado.js?v=0242a709f1"></script>
 <script src="historico-cliente.js?v=cc73a0f8b0"></script>
@@ -1204,7 +1204,7 @@
 <script src="mensageria-abrir.js?v=2b19b49af3"></script>
 <script src="selo-validacao.js?v=b4c09d0a6d"></script>
 <script src="entrega-usuario.js?v=1b8aac9457"></script>
-<script src="sprint.js?v=6e1fa207b5"></script>
+<script src="sprint.js?v=d6752a7c7c"></script>
 <script src="pausa.js?v=c70d0a1967"></script>
 <script src="ordem-kanban.js?v=7ebf61b647"></script>
 </head>
@@ -6384,7 +6384,7 @@ function renderResumoMes() {
   // `primeiraIdaValidacao` em capacidade.js. Ida antes da regra: aprovacao.
   const CAPm = window.CAPACIDADE;
   const diaEntregaMes = m => {
-    const ida = CAPm && CAPm.primeiraIdaValidacao ? CAPm.primeiraIdaValidacao(m) : '';
+    const ida = CAPm && CAPm.idaQueConta ? CAPm.idaQueConta(m) : '';
     return ida && ida >= CAPm.REGRA_ENTREGA_DESDE ? ida : String(m.concluido_em || '').slice(0, 10);
   };
   const entregues = (state.melhorias || []).filter(m =>

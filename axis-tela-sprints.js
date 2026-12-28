@@ -401,7 +401,7 @@
     };
     return '<section class="sp-pn" style="display:flex;flex-direction:column;gap:12px"><div class="hh"><h2 class="h2">O quadro e a conta</h2>' +
       '<span class="note" style="font-size:11.5px">por que o Kanban filtrado nesta sprint mostra outro número</span></div>' +
-      linha('No quadro desta sprint, mas contadas em outra', 'Já tinham ido para validação antes: a entrega conta na sprint da primeira ida.',
+      linha('No quadro desta sprint, mas contadas em outra', 'Já tinham ido para validação antes: a entrega conta na sprint da última ida.',
         noQuadro.map(function (x) { return link(x.m, 'conta na ' + x.oc.sprint + ' (foi para validação em ' + H.dm(x.oc.dia) + ')') + ' <span class="note">→ ' + esc(S.rotuloCurto(x.oc.sprint)) + '</span>'; })) +
       linha('Contadas aqui, mas com outra sprint (ou nenhuma) no quadro', 'Foram para validação nesta sprint: a entrega conta aqui, mesmo marcadas para outra.',
         aqui.map(function (m) { var s = S.doPO(m); return link(m, s ? 'no quadro da ' + s : 'sem sprint no quadro') + ' <span class="note">' + esc(s ? S.rotuloCurto(s) : 'sem sprint') + '</span>'; })) +
