@@ -765,6 +765,11 @@
       if (oc) c.push(H.chip(H.ico('alert') + ' conta na ' + SPRINTPO.rotuloCurto(oc.sprint), 'wn',
         'Foi para validação em ' + H.dm(oc.dia) + ': a entrega conta na ' + oc.sprint + ', não na ' + SPRINTPO.doPO(m) + ' do quadro.'));
     }
+    /* NO QUADRO, MAS FORA DA CONTA (29/12/2026): a reentrega e a pausada nao somam na
+       sprint; sem o aviso, os cards da coluna e o placar parecem divergir. */
+    var fdc = window.SPRINTPO && SPRINTPO.foraDaConta ? SPRINTPO.foraDaConta(AX.APP.D, m, col) : '';
+    if (fdc) c.push(H.chip(fdc === 'pausada' ? 'fora da conta' : 'reentrega: fora da conta', 'bk', fdc === 'pausada'
+      ? 'Pausada: não conta como entregue nem como pendente na sprint.' : 'Já contou como entregue numa sprint fechada: não soma de novo nesta.'));
     var ffp = m.fechado_fora_do_prazo;
     if (ffp && typeof ffp === 'object' && ffp.sprint) c.push(H.chip('fora do prazo da ' + (window.SPRINTPO ? SPRINTPO.rotuloCurto(ffp.sprint) : ffp.sprint), 'in',
       'Item da ' + ffp.sprint + ' que entrou depois do fechamento: a conclusão fica fora da contagem do fechamento.'));

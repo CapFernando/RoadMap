@@ -329,6 +329,18 @@
       (o.extra || '') + '</' + tag + '>';
   }
 
+  /* O QUE NAO SOMOU NA SPRINT, ao lado do numero (`SPRINTPO.resumoDaPessoa`):
+     "+ 9 sem sprint · 1 em outra". `fila` = os cards sem dono que a coluna mostra. */
+  function notaFora(f, fila) {
+    var l = [];
+    if (f.semSprint.length) l.push(f.semSprint.length + ' sem sprint');
+    if (f.outraSprint.length) l.push(f.outraSprint.length + ' em outra sprint');
+    if (f.reentrega.length) l.push(H.plural(f.reentrega.length, 'reentrega', 'reentregas'));
+    if (f.pausada.length) l.push(H.plural(f.pausada.length, 'pausada', 'pausadas'));
+    if (fila) l.push(fila + ' da fila do time');
+    return l.length ? '<span class="note" style="margin-top:-2px" title="Não somam na conta da sprint">+ ' + l.join(' · ') + '</span>' : '';
+  }
+
   // ═════════════════════════════════════════════════════════════════════
   //  VISAO GERAL
   // ═════════════════════════════════════════════════════════════════════
@@ -354,9 +366,12 @@
       '<div class="row" style="flex-wrap:wrap">' + acoes + '</div></header>';
 
     // ── Indicadores ──
-    var emDev = base.filter(function (m) { return H.colunaDe(m) === 'em_andamento'; });
+    // Em desenvolvimento e o da sprint, a mesma conta do Meu trabalho e da Sprint; o resto vai na nota.
+    var rs = S && S.resumoDaPessoa && sprint ? S.resumoDaPessoa(ctx.D, sprint, dev ? H.minha : null, H.colunaDe) : null;
+    var emDev = rs ? rs.itens.andamento : base.filter(function (m) { return H.colunaDe(m) === 'em_andamento'; });
     var vHoje = base.filter(venceHoje).sort(ordemDeAtencao);
-    var emVal = base.filter(function (m) { return EM_VALIDACAO.indexOf(H.colunaDe(m)) >= 0; });
+    // O dev ve o da sprint, como no Meu trabalho; a fila do PM/PO e a inteira.
+    var emVal = dev && rs ? rs.itens.validacao : base.filter(function (m) { return EM_VALIDACAO.indexOf(H.colunaDe(m)) >= 0; });
     var comPO = emVal.filter(function (m) { return H.colunaDe(m) === 'validacao'; }).length;
     var atr = base.filter(atrasada).sort(ordemDeAtencao);
     var emDevAtr = emDev.filter(atrasada).length;
@@ -390,11 +405,11 @@
     }
     var podeVer = papel !== 'consulta';
     var kpis = '<div class="ini-kg">' +
-      kpi('Em desenvolvimento', emDev.length, k1nota, { href: podeVer ? '#quadro' : '' }) +
+      kpi('Em desenvolvimento' + (rs ? ' · ' + H.esc(S.rotuloCurto(sprint)) : ''), emDev.length, k1nota, { href: podeVer ? '#quadro' : '', extra: rs ? notaFora(rs.fora.andamento) : '' }) +
       kpi('Vencem hoje', vHoje.length, vHoje.length ? codigos(vHoje) : 'nada vence hoje',
         { cls: vHoje.length ? 'dg' : '', cor: vHoje.length ? 'var(--dg-t)' : '' }) +
-      kpi('Em validação', emVal.length, emVal.length ? comPO + ' com o PO · ' + (emVal.length - comPO) + ' na área' : 'nada esperando validação',
-        { href: papel === 'admin' ? '#backlog/validacao' : '' }) +
+      kpi('Em validação' + (dev && rs ? ' · ' + H.esc(S.rotuloCurto(sprint)) : ''), emVal.length, emVal.length ? comPO + ' com o PO · ' + (emVal.length - comPO) + ' na área' : 'nada esperando validação',
+        { href: papel === 'admin' ? '#backlog/validacao' : '', extra: dev && rs ? notaFora(rs.fora.validacao) : '' }) +
       kpi('Na sprint', pts.itens + ' <small>tasks</small>',
         pts.itens ? pts.feitos + (pts.entregues ? ' entregues' : ' validadas') + ' · ' + pts.pct + '%'
                   : (dev ? 'nada seu na sprint' : 'sprint sem itens'),
@@ -407,7 +422,7 @@
     // ── Lista principal ──
     var lista, tituloLista;
     if (dev) {
-      tituloLista = 'Meus itens na sprint';
+      tituloLista = 'Meus itens na sprint e em curso';
       lista = base.filter(function (m) {
         var c = H.colunaDe(m);
         if (c === 'negada') return false;
@@ -784,15 +799,34 @@
      minha linha (issues, planejado, entregue, % e "sem pontuar"), o aviso do
      que falta e o podio dos tres primeiros; fora do podio, so a minha
      posicao. */
+  /* A SEMANA E A SPRINT (29/12/2026): o planejado da semana saia da data de entrega,
+     que quase nenhum card da sprint tem, e a faixa dizia 0 planejado. Da S5-12 em
+     diante ele e o total da sprint, e o podio sai do `rankingDaSprint`. */
+  function prodDaSprint(ctx) {
+    var S = window.SPRINTPO, r = H.sprintAtual();
+    if (MEU.prod !== 'semana' || !S || !S.resumoDaPessoa || !S.aberturaDe(ctx.D, r)) return null;
+    var rank = S.rankingDaSprint(ctx.D, r, H.colunaDe).filter(function (x) { return x.nome !== '(sem dev)'; }).map(function (x) {
+      return { nome: x.nome, issues: x.validados, pontos: x.pontos, plan: x.pontosTotal };
+    }).sort(function (a, b) { return b.pontos - a.pontos || b.issues - a.issues || String(a.nome).localeCompare(String(b.nome), 'pt-BR'); });
+    return { rotulo: r, rank: rank, eu: S.resumoDaPessoa(ctx.D, r, H.minha, H.colunaDe), totalPts: rank.reduce(function (t, x) { return t + x.pontos; }, 0) };
+  }
   function htmlProdutividade(ctx) {
     if (!window.CAPACIDADE) return '';
     var nomes = H.meusNomes();
     var I = prodIntervalo(MEU.prod, H.hoje());
     var A = prodAgrega((ctx.D || {}).melhorias, I.de, I.ate, H.minha);
+    var PS = prodDaSprint(ctx);
+    if (PS) { A.rank = PS.rank; A.totalPts = PS.totalPts; I.rot = 'na ' + H.esc(window.SPRINTPO.rotuloCurto(PS.rotulo)); }
     var rank = A.rank, temPontos = A.totalPts > 0;
     var eu = rank.find(function (r) { return nomes.indexOf(r.nome) >= 0; });
     var pos = eu ? rank.indexOf(eu) + 1 : 0;
-    var meus = eu
+    var meus = PS && PS.eu.total
+      ? '<span>' + H.ico('check') + ' <b>' + PS.eu.entregues + '</b> de ' + H.plural(PS.eu.total, 'task', 'tasks') + '</span>' +
+        '<span title="Entregue: o que você levou para validação. Aprovado: o que o PM/PO concluiu, e só ele vale ponto.">' + H.ico('cards') + ' <b style="color:var(--ok-t)">' +
+          prodNum(PS.eu.pontosEntregues) + '</b> pt entregues, <b>' + prodNum(PS.eu.pontosAprovados) + '</b> aprovados, de ' + prodNum(PS.eu.pontosTotal) + '</span>' +
+        (PS.eu.semPontuar ? '<span class="ini-pd-sem" title="Suas demandas na sprint sem pontuação: enquanto elas não forem pontuadas, o total aparece menor do que é.">◐ ' + prodNum(PS.eu.semPontuar) + ' sem pontuar</span>' : '') +
+        '<span class="note">' + I.rot + '</span>'
+      : eu
       ? '<span>' + H.ico('check') + ' <b>' + prodNum(eu.issues) + '</b> issue' + (eu.issues !== 1 ? 's' : '') + '</span>' +
         (temPontos || eu.plan ? '<span title="Planejado: pontos das demandas com prazo neste período. Entregue: pontos que você tirou da mão, contados na data em que entregou — não na da aprovação.">' +
           H.ico('cards') + ' <b>' + prodNum(eu.plan) + '</b> pt planejados · <b style="color:var(--ok-t)">' + prodNum(eu.pontos) + '</b> entregues' + (eu.pct != null ? ' (' + eu.pct + '%)' : '') + '</span>' : '') +
@@ -820,7 +854,7 @@
     return '<section class="ini-pd' + (MEU.pdAberto ? ' aberto' : '') + '" aria-label="Produtividade"><span class="ini-pd-t">' + H.ico('trophy') + ' Produtividade</span>' +
       '<button type="button" class="btns ini-pd-tg" data-meu-pd="1" aria-expanded="' + MEU.pdAberto + '">' + (MEU.pdAberto ? 'Recolher' : 'Período e pódio' + (pos ? ' · ' + pos + 'º' : '')) + '</button>' +
       '<select class="in" data-meu="prod" aria-label="Período da produtividade" title="Período do consolidado">' +
-      PROD_PER.map(function (o) { return '<option value="' + o[0] + '"' + (MEU.prod === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>' +
+      PROD_PER.map(function (o) { return '<option value="' + o[0] + '"' + (MEU.prod === o[0] ? ' selected' : '') + '>' + (PS && o[0] === 'semana' ? 'Sprint atual' : o[1]) + '</option>'; }).join('') + '</select>' +
       '<span class="ini-pd-meus">' + meus + '</span>' +
       (partes.length ? '<span class="ini-pd-av" title="' + H.esc(dicas.join('\n\n')) + '">' + H.ico('alert') + ' ' + H.esc(partes.join(' · ')) + '</span>' : '') +
       '<span class="ini-pd-podio">' + podio + '</span></section>';
@@ -851,12 +885,10 @@
     document.head.appendChild(st);
   }
 
-  /* O PADRAO DO FILTRO DE SPRINT (03/12/2026): a janela anterior (enquanto
-     aberta), atual e proxima (`AXIS_ACOES.janelaDoPainel`); sem ela, a atual. */
-  function sprintPadraoMeu() {
-    var AC = window.AXIS_ACOES, cx = AC && AC.contexto ? AC.contexto() : null;
-    return AC && AC.janelaDoPainel && cx && AC.janelaDoPainel(cx).length ? '__janela__' : (H.sprintAtual() || '');
-  }
+  /* O PADRAO DO FILTRO DE SPRINT (29/12/2026): so a sprint atual, para o quadro
+     bater com os numeros do topo. A janela anterior/atual/proxima (03/12) segue
+     como opcao do filtro, e a faixa "fora da tela" lista o que ficou de fora. */
+  function sprintPadraoMeu() { return H.sprintAtual() || ''; }
   function meuTrabalhoDev(ctx) {
     var S = window.SPRINTPO, CAP = window.CAPACIDADE, Q = window.AXIS_QUADRO;
     var vs = H.visiveis();
@@ -910,26 +942,27 @@
       var comCard = cols.filter(function (c) { return c.itens.length; });
       EST.etapa = (porCol.em_andamento || []).length ? 'em_andamento' : comCard.length ? comCard[0].k : '';
     }
-    var andamento = porCol.em_andamento || [];
-    var validacao = (porCol.analise_qa || []).concat(porCol.validacao_area || [], porCol.validacao || []);
+    /* OS NUMEROS DO TOPO SAO OS DA SPRINT (29/12/2026): a escolhida no filtro, ou a
+       atual. Tipo, tema e busca recortam o quadro, e nao a conta. */
+    var spConta = S && S.rotuloValido(EST.sprint) ? EST.sprint : sprint;
+    var rs = S && spConta ? S.resumoDaPessoa(ctx.D, spConta, H.minha, H.colunaDe) : null;
+    var rotSp = rs ? ' · ' + H.esc(S.rotuloCurto(spConta)) : '';
+    var daFila = function (ks) {
+      return ks.reduce(function (t, k) { return t + (porCol[k] || []).filter(function (m) { return !H.minha(m); }).length; }, 0);
+    };
 
     // Pontos entregues no mes: capacidade.porDev, a mesma conta da faixa de
     // produtividade do dev.html (`prodAgrega`).
-    var ent = { entregue: 0, plan: 0, pct: null };
+    var ent = { entregue: 0 };
     if (CAP) {
       var ini = mes + '-01', fim = mes + '-31';
       var nomes = H.meusNomes();
       CAP.porDev(vs, ini, fim).forEach(function (r) {
-        if (nomes.indexOf(r.nome) >= 0) { ent.entregue += r.entregue; ent.plan += r.plan; }
+        if (nomes.indexOf(r.nome) >= 0) ent.entregue += r.entregue;
       });
     }
-    var sp = { total: 0, feitos: 0 };
-    if (S && sprint) {
-      var nm = H.meusNomes();
-      S.rankingDaSprint(ctx.D, sprint, H.colunaDe).forEach(function (r) {
-        if (nm.indexOf(r.nome) >= 0) { sp.total += r.pontosTotal; sp.feitos += r.pontos; }
-      });
-    }
+    // Entregues e aprovados: a Sprint mostra os entregues; o ponto so vale depois do PM/PO.
+    var sp = rs ? { total: rs.pontosTotal, feitos: rs.pontosEntregues, aprov: rs.pontosAprovados } : { total: 0, feitos: 0, aprov: 0 };
     var pct = sp.total ? Math.round(sp.feitos / sp.total * 100) : 0;
     var vHoje = minhas.filter(venceHoje);
     var visiveis = {};
@@ -947,7 +980,7 @@
       }).join('') + '</select></span>' +
       // Sprint (368342d): abre na atual; a contagem e a das demandas no seu nome, como no painel.
       (opsSprint.length ? '<span class="qd-par"><label class="note" for="ini-sprint">Sprint</label>' +
-        '<select id="ini-sprint" class="in" data-ini="sprint" style="height:36px" title="Abre na anterior (se ainda aberta), na atual e na próxima. Escolha outra, Todas ou Fora da sprint.">' +
+        '<select id="ini-sprint" class="in" data-ini="sprint" style="height:36px" title="Abre na sprint atual. Escolha outra, a janela com a anterior e a próxima, Todas ou Fora da sprint.">' +
         opsSprint.map(function (o) {
           var rot = o.v === '' ? 'Todas' : o.v === '__fora__' ? 'Fora da sprint'
             : o.v === '__janela__' ? (o.janela.length === 3 ? 'Anterior, atual e próxima' : 'Atual e próxima') + ' · ' + o.janela.map(function (r) { return S.rotuloCurto(r); }).join(', ')
@@ -979,17 +1012,17 @@
       '<button type="button" class="btnp ini-novo" data-axa-form="novo">+ Nova demanda</button></div></header>';
 
     var kp = '<div class="ini-kg seis">' +
-      kpi('Em andamento', andamento.length, null, { cor: 'var(--ac-t)' }) +
+      kpi('Em andamento' + rotSp, rs ? rs.itens.andamento.length : 0, null, { cor: 'var(--ac-t)', extra: rs ? notaFora(rs.fora.andamento, daFila(['em_andamento'])) : '' }) +
+      kpi('Planejado' + rotSp, rs ? rs.itens.planejado.length : 0, null, { extra: rs ? notaFora(rs.fora.planejado, daFila(['planejado'])) : '' }) +
       kpi('Vencem hoje', vHoje.length, null, { cls: vHoje.length ? 'dg' : '', cor: vHoje.length ? 'var(--dg-t)' : '' }) +
-      kpi('Em validação', validacao.length, null) +
+      kpi('Em validação' + rotSp, rs ? rs.itens.validacao.length : 0, null, { extra: rs ? notaFora(rs.fora.validacao, daFila(['analise_qa', 'validacao_area', 'validacao'])) : '' }) +
       // O numero do prazo vencido leva as demandas (a faixa do dev.html): uma abre direto; mais, a faixa com cada uma.
       kpi('Atrasadas', risco.minhas.length, null, { cls: risco.minhas.length ? 'dg' : '', cor: risco.minhas.length ? 'var(--dg-t)' : '',
         ini: risco.minhas.length ? 'risco' : '', titulo: risco.minhas.length === 1 ? 'Abre ' + (risco.minhas[0].codigo || 'a demanda') : 'Mostra quais são' }) +
       // "No mes" nao depende da sprint escolhida: conta o que o painel mostra no mes inteiro.
       kpi('Entregues no mês', doPainel.filter(function (m) { return H.colunaDe(m) === 'concluido' && noMes(m); }).length, null, { cor: 'var(--ok-t)' }) +
-      kpi('Meus pontos na sprint', sp.feitos + ' / ' + sp.total, null, {
-        extra: '<span class="note" style="margin-top:-2px">' + ent.entregue + ' pts entregues em ' + H.esc(H.MESES[+mes.slice(5, 7) - 1]) +
-          (ent.plan ? ' de ' + ent.plan + ' planejados' : '') + '</span>' +
+      kpi('Meus pontos' + (rotSp || ' na sprint'), sp.feitos + ' / ' + sp.total, '<span style="white-space:normal">entregues · ' + sp.aprov + ' aprovados</span>', {
+        extra: '<span class="note" style="margin-top:-2px">' + ent.entregue + ' pts aprovados em ' + H.esc(H.MESES[+mes.slice(5, 7) - 1]) + '</span>' +
           '<div class="bar"><span style="width:' + pct + '%;background:linear-gradient(90deg,var(--ac),var(--ac-t))"></span></div>' }) +
       '</div>';
 

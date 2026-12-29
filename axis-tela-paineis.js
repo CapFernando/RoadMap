@@ -1370,7 +1370,7 @@
               '<td class="num mono" data-label="No prazo">' + pp + '</td><td class="num" data-tc="topo-fim">' + (c ? chipPct(c.pct) : dash) + '</td>' +
               '<td class="num mono" data-label="Em andamento">' + (d.and || dash) + '</td><td class="num mono" data-label="Atrasadas" style="color:' + (d.atr ? 'var(--dg-t)' : '') + '">' + (d.atr || dash) + '</td></tr>';
           }).join('') + '</tbody></table></div>' +
-          '<span class="note">Comprometidas, entraram, entregues e não saíram vêm da trilha de meses (a aba Mês do admin); % = entregues sobre o que a pessoa teve no mês. No prazo é das concluídas no mês. Em andamento e atrasadas são de hoje. Demanda de dupla conta para os dois.</span>'
+          '<span class="note">Comprometidas, entraram, entregues e não saíram vêm da trilha de meses (a aba Mês do admin); % = entregues sobre o que a pessoa teve no mês. No prazo é das concluídas no mês. Em andamento e atrasadas são de hoje, de todas as sprints e também sem sprint. Demanda de dupla conta para os dois.</span>'
           : H.vazio('users', 'Ninguém com compromisso, entrega ou trabalho em aberto neste mês')) + '</section>';
     return h;
   }

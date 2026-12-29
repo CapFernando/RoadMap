@@ -2529,6 +2529,66 @@
     });
   }
 
+  /** FORA DA CONTA DA PRÓPRIA SPRINT: 'reentrega', 'pausada' ou '' (conta). É o
+   *  que o card diz para o quadro e o placar não parecerem divergentes. */
+  function foraDaConta(dados, m, etapa) {
+    var r = doPO(m), separa = r ? separadorDaSprint(dados, r) : null;
+    if (!separa || !contaNaSprint(m, r)) return '';
+    var sit = situacaoComPausa(m, r, etapa, (dados || {}).feriados || [], fechamentoEm(dados));
+    if (!sit) return '';
+    var g = separa(m, sit === 'pausada');
+    return contaNoPlacar(g) ? '' : g;
+  }
+
+  /** A CONTA DE UMA PESSOA NA SPRINT (29/12/2026): "todos dados devem bater,
+   *  inclusive da sprint". O Início e o Meu trabalho contavam em andamento,
+   *  planejado e pontos cada um com o seu recorte. Aqui os itens saem do
+   *  `placarDaSprint` e os pontos do `rankingDaSprint`, os mesmos da tela da
+   *  Sprint e da TV: total = entregues + andamento + planejado + outras.
+   *
+   *  `ehDele(m)` diz se a demanda é da pessoa (ausente = o time todo). O que é
+   *  dela e não soma vem em `fora`, por etapa e por motivo, para a tela mostrar
+   *  ao lado: sem sprint, em outra sprint, reentrega e pausada. */
+  function resumoDaPessoa(dados, rotulo, ehDele, etapaDe) {
+    var r = txt(rotulo), meu = ehDele || function () { return true; };
+    var et = function (m) { return etapaDe ? etapaDe(m) : txt(m.status_planejamento); };
+    var GRUPO = { em_andamento: 'andamento', planejado: 'planejado', levantar_req: 'planejado',
+                  analise_qa: 'validacao', validacao_area: 'validacao', validacao: 'validacao' };
+    var vazio = function () { return { semSprint: [], outraSprint: [], reentrega: [], pausada: [] }; };
+    var o = { rotulo: r, total: 0, entregues: 0, aprovadas: 0, semPontuar: 0, pontosTotal: 0, pontosEntregues: 0, pontosAprovados: 0,
+              itens: { aprovadas: [], validacao: [], pausadas: [], andamento: [], planejado: [], outras: [] },
+              fora: { andamento: vazio(), planejado: vazio(), validacao: vazio() } };
+    if (!rotuloValido(r)) return o;
+    var p = placarDaSprint(dados, r, etapaDe), naConta = {};
+    var poe = function (k) { return function (m) {
+      if (!meu(m)) return;
+      var g = k || GRUPO[et(m)];
+      o.itens[g === 'andamento' || g === 'planejado' || k ? g : 'outras'].push(m);
+      naConta[m.id] = true; o.total += 1;
+      if (!pontosDe(m) && !ehEpico(m)) o.semPontuar += 1;
+    }; };
+    p.itens.validados.forEach(poe('aprovadas'));
+    p.itens.aguardando.forEach(poe('validacao'));
+    (p.itens.pausadas || []).forEach(poe('pausadas'));   // só nas sprints antes da regra do previsto
+    p.itens.emCurso.concat(p.itens.saiu).forEach(poe(''));
+    o.aprovadas = o.itens.aprovadas.length;
+    o.entregues = o.aprovadas + (p.regraEntrega ? o.itens.validacao.length + o.itens.pausadas.length : 0);
+    rankingDaSprint(dados, r, etapaDe).forEach(function (x) {
+      if (ehDele && !meu({ dev: x.nome })) return;
+      o.pontosTotal += x.pontosTotal; o.pontosEntregues += x.pontosEntregues; o.pontosAprovados += x.pontos;
+    });
+    ((dados || {}).melhorias || []).forEach(function (m) {
+      if (!m || m.oculto || m.mesclado_em || naConta[m.id]) return;
+      var f = o.fora[GRUPO[et(m)]];
+      if (!f || !meu(m)) return;
+      var s = doPO(m);
+      if (!s) f.semSprint.push(m);
+      else if (s !== r) f.outraSprint.push(m);
+      else f[foraDaConta(dados, m, et(m)) === 'pausada' ? 'pausada' : 'reentrega'].push(m);
+    });
+    return o;
+  }
+
   /* ═══ O QUE ESTÁ EM RISCO DE NÃO ENTREGAR ══════════════════════════════════
    *
    * "Deixar um campo para visualizarem todas as demandas da sprint, assim
@@ -2910,6 +2970,7 @@
     naArea: naArea,
     saiuPelaArea: saiuPelaArea,
     rankingDaSprint: rankingDaSprint,
+    foraDaConta: foraDaConta, resumoDaPessoa: resumoDaPessoa,
     riscosDaDemanda: riscosDaDemanda,
     acompanhamentoDaSprint: acompanhamentoDaSprint,
     problemaNoMotivoCarry: problemaNoMotivoCarry,
