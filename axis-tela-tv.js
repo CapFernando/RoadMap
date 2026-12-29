@@ -49,6 +49,7 @@
   // ═══ AS CONTAS (puras: a suite roda sem tela) ═══════════════════════════
   /* `o` = { SP, CAP, etapa(m), efetiva(m), hoje, trilha }. Devolve tudo o que
      a TV desenha, menos a escolha de projetos (`escolhidos`). */
+  var EM_VAL = ['analise_qa', 'validacao_area', 'validacao'], EM_RELEASE = ['release', 'teste_release'];
   function dadosDaTv(D, r, o) {
     var SP = o.SP, CAP = o.CAP, hoje = o.hoje, tr = o.trilha || '';
     var fer = (D && D.feriados) || [];
@@ -145,13 +146,14 @@
       var veio = deOnde(m), e = o.etapa(m);
       if (veio) roladas++;
       txt(m.dev).split('/').map(txt).filter(Boolean).forEach(function (n) {
-        var a = porNome[n] || (porNome[n] = { nome: n, total: 0, entregues: 0, atrasadas: 0, roladas: 0, de: {}, concluidas: 0, validacao: 0, andamento: 0, afazer: 0, itens: [] });
+        var a = porNome[n] || (porNome[n] = { nome: n, total: 0, entregues: 0, atrasadas: 0, roladas: 0, de: {}, concluidas: 0, release: 0, validacao: 0, andamento: 0, afazer: 0, itens: [] });
         a.total++;
         a.itens.push({ m: m, ent: !!ent, veio: veio, atr: !ent && atrasada(m), etapa: e });
         if (ent) a.entregues++; else if (atrasada(m)) a.atrasadas++;
         if (veio) { a.roladas++; a.de[veio] = (a.de[veio] || 0) + 1; }
         if (e === 'concluido') a.concluidas++;
-        else if (e === 'validacao' || e === 'validacao_area') a.validacao++;
+        else if (EM_RELEASE.indexOf(e) >= 0) a.release++;
+        else if (EM_VAL.indexOf(e) >= 0) a.validacao++;
         else if (e === 'em_andamento') a.andamento++;
         else if (!ent) a.afazer++;
       });
@@ -170,7 +172,10 @@
     return {
       grupos: p.grupos || null, rotulo: r, faixa: f, total: total, entregues: entregues, fora: foraLista.length, roladas: roladas,
       concluidas: itEnt.filter(function (m) { return o.etapa(m) === 'concluido'; }).length,
-      emValidacao: itEnt.filter(function (m) { var e = o.etapa(m); return e === 'validacao' || e === 'validacao_area'; }).length,
+      // A Analise QA e a Release (29/12/2026) contavam como entregues e nao apareciam em grupo nenhum.
+      emValidacao: itEnt.filter(function (m) { return EM_VAL.indexOf(o.etapa(m)) >= 0; }).length,
+      valQA: itEnt.filter(function (m) { return o.etapa(m) === 'analise_qa'; }).length,
+      emRelease: itEnt.filter(function (m) { return EM_RELEASE.indexOf(o.etapa(m)) >= 0; }).length,
       valArea: itEnt.filter(function (m) { return o.etapa(m) === 'validacao_area'; }).length,
       // As em aberto por etapa, da mais perto da entrega para a mais longe.
       abertosPorEtapa: (function () {
@@ -249,7 +254,7 @@
     ms.forEach(function (m) {
       var e = etapa(m);
       if (e === 'concluido') { c.concluidas++; var dc = iso(m.concluido_em) || iso(m.entregue_em); if (dc > fimFeita) fimFeita = dc; }
-      else if (e === 'validacao' || e === 'validacao_area') c.validacao++;
+      else if (EM_VAL.indexOf(e) >= 0 || EM_RELEASE.indexOf(e) >= 0) c.validacao++;
       else if (e === 'em_andamento') c.andamento++;
       else c.afazer++;
       if (e !== 'concluido' && efetiva(m) === 'atrasado') c.atrasadas++;
@@ -566,6 +571,8 @@
   function cartoes(x) {
     var pct = function (n) { return x.total ? Math.min(100, n / x.total * 100) : 0; };
     var bEnt = '<div class="kb"><i style="width:' + pct(x.concluidas) + '%;background:var(--ok)" title="Concluídas"></i>' +
+      '<i style="width:' + pct(x.emRelease) + '%;background:var(--tl)" title="Release"></i>' +
+      '<i style="width:' + pct(x.valQA) + '%;background:var(--wn)" title="Análise QA"></i>' +
       '<i style="width:' + pct(x.valPO) + '%;background:var(--in)" title="Validação PM/PO"></i>' +
       '<i style="width:' + pct(x.valArea) + '%;background:var(--pu)" title="Validação da área"></i>' +
       '<i style="width:' + pct(x.pausadas) + '%;background:var(--tx4)" title="Pausadas"></i></div>';
@@ -584,7 +591,8 @@
         [['Dia da sprint', x.diasCorridos + ' de ' + x.dias.length], ['Pessoas', x.nPessoas]]) +
       cartao('Entregues', x.entregues, 'de ' + x.total, 'tc-ok', bEnt,
         [['Concluídas', x.concluidas, 'tc-ok'], ['Validação PM/PO', x.valPO, 'tc-in'], ['Validação da área', x.valArea, 'tc-pu']]
-          .concat(x.pausadas ? [['Pausadas', x.pausadas, 'tc-tx3']] : [],
+          .concat(x.valQA ? [['Análise QA', x.valQA, 'tc-wn']] : [], x.emRelease ? [['Release', x.emRelease, 'tc-tl']] : [],
+            x.pausadas ? [['Pausadas', x.pausadas, 'tc-tx3']] : [],
             x.grupos ? [['Previsto', x.grupos.previsto.entregues + ' de ' + x.grupos.previsto.total, 'tc-tx3'], ['Entraram depois', x.grupos.meio.entregues + ' de ' + x.grupos.meio.total, 'tc-tx3'], ['Reentregas', x.grupos.reentrega.entregues + ' de ' + x.grupos.reentrega.total, 'tc-tx3']]
                      : [['Fora da sprint', x.fora, 'tc-tx3']])) +
       cartao('Faltam', x.faltam, 'em aberto', 'tc-wn', bFal,
@@ -679,7 +687,7 @@
      em validacao, atrasadas) e o detalhe inteiro no title. */
   function linhaPessoa(p, cls, pos) {
     var de = Object.keys(p.de || {}).map(function (k) { var S = SP(); return (S && S.rotuloCurto ? S.rotuloCurto(k) : k) + ' (' + p.de[k] + ')'; }).join(', ');
-    var tit = p.nome + ': ' + p.entregues + ' de ' + p.total + ' entregues — ' + (p.concluidas || 0) + ' concluídas, ' + (p.validacao || 0) + ' em validação, ' +
+    var tit = p.nome + ': ' + p.entregues + ' de ' + p.total + ' entregues — ' + (p.concluidas || 0) + ' concluídas, ' + (p.release ? p.release + ' em release, ' : '') + (p.validacao || 0) + ' em validação, ' +
       (p.andamento || 0) + ' em andamento, ' + (p.afazer || 0) + ' a fazer' + (p.atrasadas ? '; ' + p.atrasadas + ' atrasada(s)' : '') +
       (p.roladas ? '; ' + p.roladas + ' rolaram de sprint anterior: ' + de : '');
     return '<div class="tv-ps ' + cls + '" role="button" tabindex="0" data-tv-pessoa="' + esc(p.nome) + '" title="' + esc(tit + ' — clique para ver as tasks') + '">' +
@@ -694,7 +702,7 @@
   /* O DETALHE DA PESSOA (clique numa linha do placar): o resumo e as tasks
      dela nesta sprint — em aberto primeiro (atrasadas no topo), depois as
      entregues. Com login cada task abre o item; no link de visao, so le. */
-  var ORDEM_ETAPA = { em_andamento: 0, planejado: 1, planning: 2, levantar_req: 3, backlog: 4, validacao_area: 5, validacao: 6, concluido: 7 };
+  var ORDEM_ETAPA = { em_andamento: 0, planejado: 1, planning: 2, levantar_req: 3, backlog: 4, analise_qa: 5, validacao_area: 6, validacao: 7, teste_release: 8, release: 8, concluido: 9 };
   function rotEtapa(k) {
     var e = (H.ETAPA_POR_ID && H.ETAPA_POR_ID[k]) || {};
     return [e.rotulo || k || '—', corT(e.cor)];
@@ -727,7 +735,7 @@
     return '<div class="tv-ficha">' +
       '<div class="tv-fh"><span class="tv-br"><i style="width:' + p.pct + '%;background:' + corPct(p.pct) + '"></i></span>' +
         '<b style="color:' + corT(p.pct >= 80 ? 'ok' : p.pct >= 50 ? 'wn' : 'dg') + '">' + p.pct + '%</b><span class="note">' + p.entregues + ' de ' + p.total + ' entregues</span></div>' +
-      '<div class="tv-fns">' + num(p.concluidas || 0, 'concluídas', 'ok') + num(p.validacao || 0, 'em validação', 'in') +
+      '<div class="tv-fns">' + num(p.concluidas || 0, 'concluídas', 'ok') + (p.release ? num(p.release, 'em release', 'tl') : '') + num(p.validacao || 0, 'em validação', 'in') +
         num(p.andamento || 0, 'em andamento', 'ac') + num(p.afazer || 0, 'a fazer', '') + num(p.atrasadas || 0, 'atrasadas', 'dg') + '</div>' +
       (p.roladas ? '<div class="note"><span style="color:var(--ac-t)">↻ ' + p.roladas + ' rolaram de sprints anteriores</span> · ' + de + '</div>' : '') +
       '<div class="tv-fs">Em aberto · ' + abertas.length + '</div>' +

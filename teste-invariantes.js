@@ -27605,12 +27605,12 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       }
     }
     const INI = lerTela('axis-tela-inicio.js'), QDT = lerTela('axis-tela-quadro.js');
-    // 03/12/2026: o padrao e a janela anterior (se aberta) + atual + proxima (`sprintPadraoMeu`), e sem ela a atual.
+    // 29/12/2026: o padrao do Meu trabalho e so a sprint atual (era a janela de 03/12), para o quadro bater com os numeros do topo.
     ok(/if \(padraoSp && \(!EST\.sprintPadrao \|\|[^\n]*\)\) \{\s*EST\.sprintPadrao = true; EST\.sprint = padraoSp; EST\.sprintAuto = padraoSp;/.test(INI) &&
-       /'__janela__' : \(H\.sprintAtual\(\) \|\| ''\)/.test(INI) &&
+       /function sprintPadraoMeu\(\) \{ return H\.sprintAtual\(\) \|\| ''; \}/.test(INI) &&
        /AC\.casaSprintDoPainel\(m, cx, EST\.sprint\)/.test(INI) && /if \(q === 'limpar'\) \{ EST\.sprint = EST\.sprintAuto = sprintPadraoMeu\(\); EST\.sprintManual = false;[^\n]*AXIS_ACOES\.times\(''\)/.test(INI) &&
        /var filtrosAtivos = \(EST\.sprint !== \(padraoSp \|\| ''\) \? 1 : 0\) \+ \(times \? 1 : 0\);/.test(INI) && /data-ini="times"/.test(INI),
-       'Meu trabalho do dev abre na janela anterior/atual/proxima, ela nao conta como filtro, e o Limpar volta para ela e para o seu time');
+       'Meu trabalho do dev abre na sprint atual, ela nao conta como filtro, e o Limpar volta para ela e para o seu time');
     ok(/if \(!F\.sprintPadrao && ctx\.papel === 'dev'\) \{ F\.sprintPadrao = true; if \(sprintPadraoDev\(ctx\)\) F\.sprint = sprintPadraoDev\(ctx\); \}/.test(QDT) &&
        /F\.sprint = sprintPadraoDev\(ctx\); F\.vencidas = false;/.test(QDT) && /var sprintAtivo = sprintPadraoDev\(ctx\) \? !sprintEhPadrao\(ctx\) : !!F\.sprint;/.test(QDT) && /var ativos = \(sprintAtivo \? 1 : 0\)/.test(QDT) &&
        /data-filtro="times"/.test(QDT) && /AXIS_ACOES\.times\(s\.value\)/.test(QDT),
@@ -33102,6 +33102,42 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        /data-axa-acao="epico"/.test(IT) && /VINCULO\.somaEpico\(lista\(\), m\)/.test(IT) &&
        /H\.chip\('Épico', 'pu'/.test(BL) && /epico: async function \(m\)/.test(fs.readFileSync('axis-acoes.js', 'utf8')),
        'epico: a tag ao lado do codigo no card, no Item e no backlog, e o botao de converter no Item');
+  }
+
+  /* OS NUMEROS DO DEV BATEM COM OS DA SPRINT (29/12/2026): "todos dados devem bater,
+     inclusive da sprint". Inicio, Meu trabalho, Sprint e TV com a mesma conta. */
+  sec('A conta da pessoa na sprint: Inicio, Meu trabalho, Sprint e TV');
+  {
+    const S = require('./sprint.js'), TV = require('./axis-tela-tv.js'), CAP = require('./capacidade.js');
+    const S4 = 'S4-12-2026', S5 = 'S5-12-2026', S1 = 'S1-01-2027', et = (m) => m.status_planejamento;
+    const c = (id, etapa, x) => Object.assign({ id, codigo: id, dev: 'Ana', poker_pontos: 3, status_planejamento: etapa, sprint_po: S5, sprint_po_em: '2026-12-26',
+      sprint_po_historico: [{ sprint: S5, em: '2026-12-26' }], primeira_validacao_em: /valid|conclu|qa|release/.test(etapa) ? '2026-12-29' : '' }, x || {});
+    const sem = { sprint_po: '', sprint_po_historico: [] }, out = { sprint_po: S1, sprint_po_historico: [{ sprint: S1, em: '2026-12-28' }] };
+    const D = { feriados: [], projetos: [], sprints: [{ rotulo: S4, em: '2026-12-27', foto: { itens: { re: 'a' } } }, { rotulo: S5, iniciada_em: '2026-12-27', abertura: { itens: { and: 1, pla: 1, dup: 1 } } }],
+      melhorias: [c('and', 'em_andamento'), c('pla', 'planejado'), c('bkl', 'backlog', { poker_pontos: 0 }), c('qa', 'analise_qa'), c('area', 'validacao_area'), c('po', 'validacao'), c('fim', 'concluido'), c('rel', 'release'),
+        c('dup', 'em_andamento', { dev: 'Ana / Bia', poker_pontos: 8 }), c('re', 'em_andamento'), c('pau', 'em_andamento', { pausado_em: '2026-12-28' }),
+        c('s1', 'em_andamento', sem), c('s2', 'planejado', sem), c('o1', 'em_andamento', out), c('bia', 'em_andamento', { dev: 'Bia' }),
+        c('oc', 'em_andamento', { oculto: true }), c('neg', 'negada')] };
+    const daAna = (m) => String(m.dev).split('/').map((x) => x.trim()).includes('Ana'), ids = (l) => l.map((m) => m.id).join();
+    const o = S.resumoDaPessoa(D, S5, daAna, et), rk = S.rankingDaSprint(D, S5, et), ana = rk.find((x) => x.nome === 'Ana');
+    ok(ids(o.itens.andamento) === 'and,dup' && ids(o.itens.planejado) === 'pla' && ids(o.itens.validacao) === 'qa,area,po' && ids(o.itens.aprovadas) === 'fim,rel' && ids(o.itens.outras) === 'bkl',
+       'conta da pessoa: cada task da sprint em uma etapa so', JSON.stringify(Object.keys(o.itens).map((k) => k + ':' + ids(o.itens[k]))));
+    ok(o.total === ana.total && o.entregues === ana.entregues && o.pontosTotal === ana.pontosTotal && o.pontosEntregues === ana.pontosEntregues && o.pontosAprovados === ana.pontos && o.pontosAprovados < o.pontosEntregues &&
+       o.total === o.entregues + o.itens.andamento.length + o.itens.planejado.length + o.itens.outras.length && o.semPontuar === 1,
+       'conta da pessoa: total, entregues e pontos sao os do ranking da Sprint, e as etapas fecham o total', JSON.stringify([o.total, ana.total, o.pontosEntregues, ana.pontosEntregues]));
+    const fa = o.fora.andamento;
+    ok(ids(fa.semSprint) === 's1' && ids(fa.outraSprint) === 'o1' && ids(fa.reentrega) === 're' && ids(fa.pausada) === 'pau' && ids(o.fora.planejado.semSprint) === 's2',
+       'conta da pessoa: sem sprint, outra sprint, reentrega e pausada ficam ao lado, sem somar', JSON.stringify(fa));
+    ok(S.foraDaConta(D, D.melhorias.find((m) => m.id === 're'), 'em_andamento') === 'reentrega' && S.foraDaConta(D, D.melhorias.find((m) => m.id === 'pau'), 'em_andamento') === 'pausada' &&
+       ['and', 'qa', 's1', 'o1'].every((id) => { const m = D.melhorias.find((x) => x.id === id); return S.foraDaConta(D, m, et(m)) === ''; }), 'card: so a reentrega e a pausada da propria sprint dizem que estao fora da conta');
+    const todos = S.resumoDaPessoa(D, S5, null, et), pl = S.placarDaSprint(D, S5, et);
+    ok(todos.total === pl.total && todos.entregues === pl.entregues && todos.pontosTotal === pl.pontosTotal && todos.pontosEntregues === pl.pontosEntregues, 'conta do time (sem pessoa) = placar da sprint');
+    const tv = TV.dadosDaTv(D, S5, { SP: S, CAP, etapa: et, efetiva: et, hoje: '2026-12-29', trilha: '' }), pt = tv.emDia.concat(tv.precisam).find((x) => x.nome === 'Ana');
+    ok(tv.valQA === 1 && tv.emRelease === 1 && tv.concluidas + tv.emRelease + tv.valQA + tv.valArea + tv.valPO + tv.pausadas === tv.entregues, 'TV: a Analise QA e a Release aparecem, e os grupos somam as entregues', JSON.stringify([tv.entregues, tv.concluidas, tv.valQA, tv.emRelease]));
+    ok(pt.total === o.total && pt.entregues === o.entregues && pt.andamento === o.itens.andamento.length && pt.concluidas + pt.release + pt.validacao + pt.andamento + pt.afazer === pt.total, 'TV: a linha da pessoa = a conta dela no Meu trabalho', JSON.stringify(pt));
+    const I = fs.readFileSync('axis-tela-inicio.js', 'utf8');
+    ok(/S\.resumoDaPessoa\(ctx\.D, spConta, H\.minha, H\.colunaDe\)/.test(I) && /S\.resumoDaPessoa\(ctx\.D, sprint, dev \? H\.minha : null, H\.colunaDe\)/.test(I) && /S\.resumoDaPessoa\(ctx\.D, r, H\.minha, H\.colunaDe\)/.test(I) &&
+       /SPRINTPO\.foraDaConta\(AX\.APP\.D, m, col\)/.test(fs.readFileSync('axis-tela-quadro.js', 'utf8')), 'Inicio, Meu trabalho e a produtividade da sprint usam a conta unica, e o card avisa quando esta fora dela');
   }
 
   /* A TV DA SPRINT (#tv, 10/12/2026): os numeros sao os do placar do sistema,
