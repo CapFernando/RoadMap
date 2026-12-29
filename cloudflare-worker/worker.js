@@ -3600,6 +3600,21 @@ function ehDevDoCard(ident, m) {
   return String((m && m.dev) || '').split(/[\/,;]/).map(x => x.trim()).filter(Boolean)
     .some(n => meus.includes(normaNomeQa(n)));
 }
+/* SEM OS DOIS TEXTOS, NAO ENTRA NA ANALISE QA (29/12/2026): "preciso de uma trava
+   pro pessoal nao passar a task pra Analise de QA se o resumo da entrega ou o que
+   foi implementado estiver vazia. Via interface ou API". Vale para toda porta e
+   todo papel, inclusive o admin: por isso mora em `travaMovimentosQa`, por onde
+   passam o publish, o dev-publish e a API. So na ENTRADA: o card que ja esta na
+   Analise QA segue. O fix nao passa por aqui (vai direto a area). */
+function faltaTextoParaQa(m) {
+  const falta = [];
+  if (!String((m && m.resumo_entrega) || '').trim()) falta.push({ campo: 'resumo_entrega', rotulo: 'o resumo da entrega' });
+  if (!String((m && m.implementacao) || '').trim()) falta.push({ campo: 'implementacao', rotulo: 'o que foi implementado' });
+  if (!falta.length) return null;
+  return { campo: falta[0].campo, campos: falta.map(f => f.campo),
+           motivo: 'Para ir à Análise QA, preencha ' + falta.map(f => f.rotulo).join(' e ') +
+                   ' (' + falta.map(f => f.campo).join(', ') + '): é por esses textos que o QA testa.' };
+}
 /** Confere os movimentos de uma gravacao inteira (publish, dev-publish, API).
  *  Devolve as recusas; nos aceitos carimba a esteira, conta a devolucao e
  *  escreve a trilha. O motivo vem no proprio card (`qa_motivo`), que a tela
@@ -3612,9 +3627,16 @@ function travaMovimentosQa(recebido, servidor, ident, papelConta, quem, opcoes) 
   const hoje = hojeBR();
   for (const m of recebido.melhorias) {
     const velha = m && antes.get(m.id);
+    const para = String((m && m.status_planejamento) || '');
+    const faltaQa = m && para === ETAPA_QA && m.epico !== true &&
+                    String((velha && velha.status_planejamento) || '') !== ETAPA_QA ? faltaTextoParaQa(m) : null;
+    if (faltaQa) {
+      recusas.push({ id: m.id, codigo: m.codigo || m.id || m.titulo, de: String((velha && velha.status_planejamento) || ''), para,
+                     campo: faltaQa.campo, motivo: faltaQa.motivo });
+      continue;
+    }
     if (!velha) { if (m) delete m.qa_motivo; continue; }
     const de = String(velha.status_planejamento || '');
-    const para = String(m.status_planejamento || '');
     // O Negar traz o motivo no campo da negativa (AX-2467).
     // O Devolver do PM/PO escreve o motivo em `validacao_obs`; vale o texto NOVO, nao o da devolucao anterior.
     const obsNova = de === 'validacao' && para === 'planejado' && String(m.validacao_obs || '') !== String(velha.validacao_obs || '');
@@ -10088,15 +10110,10 @@ async function rotear(request, env, _histFila) {
         }
         const errLinkE = aplicaLinksGh(m, body, null);
         if (errLinkE) return json({ error: errLinkE.campo, detail: errLinkE.detail }, 400, headers);
-        /* O RESUMO E ACEITO AQUI, E NAO EXIGIDO — e a tela exige.
-           A assimetria e deliberada. Na tela o campo nasceu junto com a regra, e
-           quem entrega ve a exigencia na hora. Esta rota e chamada por integracao
-           que vive FORA deste repositorio: exigir um campo novo aqui transforma
-           toda chamada existente em 400 no minuto do deploy, e o primeiro aviso
-           seria uma entrega que nao entrou.
-           O relatorio nao fica mudo por causa disso: `resumoDaEntrega` cai no
-           texto completo quando nao ha resumo. Apertar isto e uma decisao de
-           quem opera a integracao, depois que ela passar a mandar o campo. */
+        /* O RESUMO E EXIGIDO QUANDO A ENTREGA VAI A ANALISE QA (29/12/2026, pedido
+           do Fernando: "via interface ou API") — ver `faltaTextoParaQa`, conferido
+           logo abaixo, com o destino ja decidido. Vale o que ja esta gravado no
+           card. Na entrega que vai a area ou ao PM/PO (fix) ele segue opcional. */
         if (typeof body.resumo_entrega === 'string') {
           m.resumo_entrega = limpaTexto(body.resumo_entrega, 300);
         }
@@ -10128,6 +10145,8 @@ async function rotear(request, env, _histFila) {
         const vaiDireto = !homologEhEvolucao(m) && !!(regEntrega && regEntrega.ok);
         // NA ESTEIRA DE QA (EP-035) o destino e o do tipo: Analise QA, area ou PM/PO.
         const destinoQa = esteiraQaVale(m) ? destinoDaEntregaQa(m) : '';
+        const faltaTx = destinoQa === ETAPA_QA ? faltaTextoParaQa(m) : null;
+        if (faltaTx) return json({ error: faltaTx.campo, detail: faltaTx.motivo }, 400, headers);
         if ((destinoQa ? destinoQa === HOMOLOG_AREA : !vaiDireto) && !String(m.solicitante || '').trim()) {
           return json({ error: 'solicitante',
                         detail: 'Informe o solicitante antes de entregar: e ele quem ' +

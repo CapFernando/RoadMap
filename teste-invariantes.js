@@ -6023,7 +6023,7 @@ ok(/ETAPAS_APOS_O_DEV = \['analise_qa', 'validacao', 'release', 'teste_release',
  * RODADO contra os casos que importam; a forma pode mudar a vontade, o
  * comportamento nao.                                                          */
 (() => {
-  const us = corpo(DEV, 'async function updateStatus(id, colKey, horasRealizadas, implementacao) {');
+  const us = corpo(DEV, 'async function updateStatus(id, colKey, horasRealizadas, implementacao, resumo) {');
   const i = us ? us.indexOf('const agoraISO') : -1;
   const j = us ? us.indexOf('// Espera o anexo') : -1;
   if (i < 0 || j < 0 || j <= i) {
@@ -12341,9 +12341,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        tetos + ' de ' + tetosQuaisquer);
     ok(/resumo_entrega: m\.resumo_entrega/.test(WC),
        'a API devolve o resumo na leitura da demanda');
-    /* E O `demanda-entregar` NAO EXIGE o campo: a rota e chamada por integracao
-       fora deste repositorio, e um campo novo obrigatorio viraria 400 em toda
-       chamada existente no minuto do deploy. */
+    /* E O `demanda-entregar` EXIGE o campo quando a entrega vai a Analise QA
+       (29/12/2026); para a area e o PM/PO segue opcional. */
     /* A JANELA E O BLOCO DA ROTA, contado por chaves. Antes era um `slice` de
        2500 caracteres a partir da PRIMEIRA aparicao do nome da acao \u2014 que e um
        `if` de outro assunto, 100 linhas acima. A janela nao alcancava a rota, e
@@ -12351,8 +12350,10 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const rota = corpo(WC, "if (body.action === 'demanda-entregar') {");
     ok(!!rota && rota.indexOf('m.resumo_entrega') > 0,
        'a rota de entrega da API foi localizada e grava o resumo');
-    ok(rota && !/error:\s*'resumo_entrega'/.test(rota),
-       'a API nao recusa entrega por falta de resumo \u2014 so a tela exige');
+    ok(rota && /destinoQa === ETAPA_QA \? faltaTextoParaQa\(m\) : null/.test(rota) &&
+       rota.indexOf('m.resumo_entrega = limpaTexto(') < rota.indexOf('faltaTextoParaQa(m)') &&
+       rota.indexOf('m.implementacao = impl') < rota.indexOf('faltaTextoParaQa(m)'),
+       'a API recusa a entrega sem resumo so quando ela vai a Analise QA, ja lendo o corpo');
   }
 
   sec('De quem e a demanda \u2014 e por que o card sumia');
@@ -23734,7 +23735,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     }
 
     // ── A AREA TAMBEM E ENTREGA, E AVANCAR DELA NAO E ENTREGAR DE NOVO ──────
-    const us = corpo(DEV, 'async function updateStatus(id, colKey, horasRealizadas, implementacao) {');
+    const us = corpo(DEV, 'async function updateStatus(id, colKey, horasRealizadas, implementacao, resumo) {');
     const usc = semComentario(us || '');
     ok(/colKey === 'validacao_area'/.test(usc) && /m\.entregue_em = agoraISO/.test(usc),
        'mover para a validacao da area tambem carimba a entrega do dev');
@@ -24334,7 +24335,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const doo = semComentario(corpo(DEV, 'function onDragOver(e, colKey) {') || '');
     ok(/travaSprintBarra\(dragId, colKey\)/.test(doo),
        'a coluna recusa ANTES do solta — senao o dev descobre a regra errando');
-    const upd = semComentario(corpo(DEV, 'async function updateStatus(id, colKey, horasRealizadas, implementacao) {') || '');
+    const upd = semComentario(corpo(DEV, 'async function updateStatus(id, colKey, horasRealizadas, implementacao, resumo) {') || '');
     ok(/travaSprintBarra\(id, colKey\)/.test(upd),
        'e o funil tambem barra: o modal chega por outro caminho que o arraste');
     /* ANTES DA ATUALIZACAO OTIMISTA. Depois dela o card pularia para a coluna e
@@ -27044,7 +27045,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
               { id: 'd', tipo: 'evolucao', status_planejamento: 'em_andamento' } ] };
             const rec = { melhorias: [
               { id: 'a', tipo: 'evolucao', status_planejamento: 'em_andamento', qa_motivo: 'faltou o teste de borda', qa_devolucoes: 0 },
-              { id: 'b', tipo: 'evolucao', status_planejamento: 'analise_qa' },
+              { id: 'b', tipo: 'evolucao', status_planejamento: 'analise_qa', resumo_entrega: 'filtro novo', implementacao: 'rota e tela' },
               { id: 'c', tipo: 'evolucao', status_planejamento: 'validacao' },
               { id: 'd', tipo: 'evolucao', status_planejamento: 'validacao_area' } ] };
             // Conta dev + QA (Marina), que nao e a dev destes cards.
@@ -27055,6 +27056,26 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
                rb.esteira_qa_em === '2026-12-22' && !rc.qa_trilha,
                'QA: a gravacao conta a devolucao (o corpo nao reescreve o contador), carimba a esteira e deixa o card antigo nas regras de antes',
                JSON.stringify({ recus, ra, rb, rc }));
+            /* SEM OS DOIS TEXTOS NAO ENTRA NA ANALISE QA (29/12/2026): toda porta, todo papel. */
+            {
+              const tenta = (textos, papel, de, extra) => {
+                const base = Object.assign({ id: 't', codigo: 'AX-9', tipo: 'evolucao', status_planejamento: de || 'em_andamento' }, extra);
+                return Q.travaMovimentosQa({ melhorias: [Object.assign({}, base, { status_planejamento: 'analise_qa', qa_motivo: 'movido pelo produto' }, textos)] },
+                  { melhorias: [base] }, { usuario: { nome: 'Ana' } }, papel, 'Ana');
+              };
+              const cheio = { resumo_entrega: 'r', implementacao: 'i' };
+              ok(['dev', 'analista', 'admin'].every(p => !tenta(cheio, p).length &&
+                   (tenta({ implementacao: 'i' }, p)[0] || {}).campo === 'resumo_entrega' &&
+                   (tenta({ resumo_entrega: 'r' }, p)[0] || {}).campo === 'implementacao' &&
+                   tenta({ resumo_entrega: '  ', implementacao: '\n' }, p).length === 1),
+                 'Analise QA: sem o resumo ou sem o que foi implementado (ou so com espacos) nao entra, nem pelo admin');
+              ok(tenta({}, 'admin', 'validacao').length === 1 && !tenta({}, 'dev', 'analise_qa').length && !tenta({}, 'admin', '', { epico: true }).length,
+                 'Analise QA: vale vindo de qualquer etapa; quem ja estava la e o epico nao sao barrados');
+              ok(Q.travaMovimentosQa({ melhorias: [{ id: 'n', status_planejamento: 'analise_qa' }] }, { melhorias: [] }, {}, 'admin', 'x').length === 1,
+                 'Analise QA: demanda nova nao nasce la sem os textos');
+              ok((WK.match(/recusaMovimentosQa\(travaMovimentosQa\((atual|data|todasGit), /g) || []).length === 3,
+                 'Analise QA: a API, o publish e o dev-publish (com as contas livres) passam pela trava');
+            }
             const Q0 = mk(false);
             const rec0 = { melhorias: [{ id: 'd', tipo: 'evolucao', status_planejamento: 'validacao_area' }] };
             ok(Q0.travaMovimentosQa(rec0, srv, {}, 'dev', 'x').length === 0 && !Q0.esteiraQaVale(srv.melhorias[1]),
@@ -33502,7 +33523,17 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       ok(/ctx\.papel === 'dev' && H\.minha\(m\) && \(col === 'em_andamento'/.test(IT) && /tv\.prox && \(ctx\.papel === 'admin' \|\| ctx\.papel === 'analista'\)/.test(IT),
          'e nao ganha "Registrar entrega" nem "Mover para" no card alheio');
     }
-    const r = AC.REGRAS.entregar(evo, { destino: 'analise_qa', horas: 3, implementacao: 'feito' }, c);
+    const r = AC.REGRAS.entregar(evo, { destino: 'analise_qa', horas: 3, implementacao: 'feito', resumo: 'filtro novo' }, c);
+    ok(AC.REGRAS.entregar(evo, { destino: 'analise_qa', horas: 3, implementacao: 'feito', resumo: ' ' }, c).campo === 'resumo', 'a Analise QA pede o resumo da entrega');
+    {
+      const cA = Object.assign({}, c, { papel: 'admin' });
+      const mv = (x) => AC.REGRAS.mover(Object.assign({}, evo, { horas_realizadas: 3, sprint_po: 'S4-12-2026' }, x), { destino: 'analise_qa', motivo: 'movido pelo produto' }, cA);
+      ok(mv({ implementacao: 'i' }).campo === 'resumo' && mv({ resumo_entrega: 'r' }).campo === 'implementacao' && mv({ resumo_entrega: 'r', implementacao: 'i' }).ok,
+         'o admin tambem nao move para a Analise QA sem os dois textos', JSON.stringify(mv({ resumo_entrega: 'r', implementacao: 'i' })));
+      const DV = fs.readFileSync(__dirname + '/dev.html', 'utf8');
+      ok((DV.match(/if \(msFaltaResumo\(atual\)\) return;/g) || []).length === 2 && /if \(resumo\) campos\.resumo_entrega = resumo;/.test(DV),
+         'o painel dev antigo pede o resumo na entrega e o envia');
+    }
     ok(r.ok && r.patch.status_planejamento === 'analise_qa' && !!r.patch.entregue_em, 'entregar na Analise QA grava a etapa e carimba a entrega');
     ok(!AC.REGRAS.entregar(evo, { destino: 'validacao_area', horas: 3, implementacao: 'feito' }, c).ok, 'a evolucao nao vai direto a area');
     ok(!AC.REGRAS.entregar(evo, { destino: 'analise_qa', horas: 3, implementacao: '' }, c).ok, 'a Analise QA pede o texto do que foi feito');
@@ -34405,6 +34436,30 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       const g7 = mundo({ base: base((b) => { naVal(b).validacao_obs = 'motivo da devolucao anterior'; }) });
       const r7 = await pede(g7, 'admin', { patch: { m0: { status_planejamento: 'planejado', status: 'estimada' } } });
       ok(r6.ok && !r7.ok && r7.codigo === 'movimento_qa', 'Devolver pela tela antiga (so `validacao_obs`) tambem grava; o motivo da devolucao anterior nao serve para a nova', JSON.stringify([r6.erro, r7.codigo]));
+      /* SEM RESUMO OU SEM O QUE FOI IMPLEMENTADO NAO ENTRA NA ANALISE QA (29/12/2026), de ponta a
+         ponta: painel dev, dev antigo (manda "para a area"), admin e API. Recusado, nada e gravado. */
+      {
+        const and = (x) => mundo({ base: base((b) => Object.assign(b.melhorias[0], { status_planejamento: 'em_andamento', status: 'iniciada', sprint_po: 'S5-12-2026',
+          horas_realizadas: 3, dados_bi: true, dev: 'Ana' }, x)) });
+        const portas = {
+          'painel dev': (g, t) => pede(g, 'dev', { patch: { m0: Object.assign({ status_planejamento: 'analise_qa', status: 'iniciada' }, t) } }),
+          'painel dev antigo': (g, t) => pede(g, 'dev', { patch: { m0: Object.assign({ status_planejamento: 'validacao_area', status: 'iniciada' }, t) } }, true),
+          'admin': (g, t) => pede(g, 'admin', { patch: { m0: Object.assign({ status_planejamento: 'analise_qa', status: 'iniciada', qa_motivo: 'movido pelo produto' }, t) } }),
+          'API': (g, t) => g.chama({ action: 'demanda-entregar', senha: 'adm', codigo: 'AX-001', horas_realizadas: 3, ...t }),
+        };
+        for (const [nome, vai] of Object.entries(portas)) {
+          const saida = [];
+          for (const t of [{ implementacao: 'tela nova' }, { resumo_entrega: 'filtro' }, { resumo_entrega: 'filtro', implementacao: 'tela nova' }]) {
+            const g = and(), res = await vai(g, t);
+            saida.push({ et: em(g, 'm0').status_planejamento, n: g.commits.length, erro: String(res.erro || (res.corpo && res.corpo.detail) || '') });
+          }
+          const [semR, semI, tudo] = saida;
+          ok(semR.et === 'em_andamento' && !semR.n && /resumo/.test(semR.erro) && semI.et === 'em_andamento' && !semI.n && /implementado/.test(semI.erro) &&
+             tudo.et === 'analise_qa' && tudo.n === 1, 'Analise QA pelo ' + nome + ': sem um dos textos recusa e nada grava; com os dois entra', JSON.stringify(saida));
+        }
+        const gF = and({ tipo: 'sustentacao' }), rF = await portas.API(gF, { implementacao: 'corrigido' });
+        ok(rF.status === 200 && em(gF, 'm0').status_planejamento === 'validacao_area', 'a sustentacao, que nao passa pela Analise QA, segue entregando sem o resumo', JSON.stringify(rF.corpo).slice(0, 200));
+      }
       // Devolvido e de volta a area: a validacao anterior sai.
       const g8 = mundo({ base: base((b) => { naVal(b).status_planejamento = 'analise_qa'; }) });
       const r8 = await g8.chama({ action: 'qa-mover', senha: 'adm', id: 'm0', etapa: 'validacao_area', roteiro: 'testado de novo, ok', motivo: 'seguiu depois da devolucao' });

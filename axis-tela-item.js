@@ -752,7 +752,7 @@
     }
     var erro = '';
     var ok = ds.some(function (d) {
-      var r = AC.REGRAS.entregar(m, { destino: d, horas: 1, implementacao: '-' }, c);
+      var r = AC.REGRAS.entregar(m, { destino: d, horas: 1, implementacao: '-', resumo: '-' }, c);
       if (!r.ok && !r.campo && !erro) erro = r.erro;
       return r.ok || !!r.campo;
     });

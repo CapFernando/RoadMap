@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="2dfd4b8484">
+<html lang="pt-BR" data-build="100b812ae5">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -1985,9 +1985,9 @@ function epFuncoesHTML() {
       acao: 'demanda-entregar',
       o_que: 'Manda para a validação do PM/PO. Exige o texto do que foi implementado e as ' +
              'horas — é por esse texto que o PM/PO valida, e as horas alimentam o relatório ' +
-             'do comitê. Mande também o <code>resumo_entrega</code>: pela tela ele é ' +
-             'obrigatório, e é ele que vai para a apresentação. Se vier vazio, o relatório ' +
-             'usa o texto completo — que costuma ser longo demais para um slide.',
+             'do comitê. O <code>resumo_entrega</code> também é obrigatório quando a entrega vai ' +
+             'à Análise QA (evolução e spike): sem ele a API recusa com 400. É ele que vai ' +
+             'para a apresentação.',
       corpo: '{"action":"demanda-entregar","token":"TOKEN","codigo":"' + cod +
         '","resumo_entrega":"Parecer passa a destacar os trechos críticos em vermelho.",' +
         '"implementacao":"O que foi feito","horas_realizadas":6}',
@@ -6409,6 +6409,19 @@ async function salvarEntrega() {
   }
 }
 
+/* A ENTREGA QUE O SERVIDOR LEVA A ANALISE QA PEDE O RESUMO (29/12/2026): evolucao e
+   spike saindo de Em andamento. Este painel os manda "para a area" e o Worker troca o
+   destino (`travaEtapaDoDev`); sem o resumo ele recusa — ver `faltaTextoParaQa`. */
+function msFaltaResumo(m) {
+  const campo = document.getElementById('ms-resumo');
+  if (!m || campo.value.trim()) return false;
+  if (String(m.status_planejamento || '') !== 'em_andamento') return false;
+  if (String(m.tipo || '').trim().toLowerCase() === 'sustentacao' && m.spike !== true) return false;
+  toast('Escreva o resumo da entrega — sem ele a demanda não vai à Análise QA.', 'err');
+  campo.focus();
+  return true;
+}
+
 async function saveStatus() {
   const id = document.getElementById('ms-id').value;
   const atual = state.melhorias.find(x => x.id === id);
@@ -6509,8 +6522,9 @@ async function saveStatus() {
       document.getElementById('ms-implementacao').focus();
       return;
     }
+    if (msFaltaResumo(atual)) return;
     closeModal('modal-status');
-    await updateStatus(id, newColKey, horas, impl);
+    await updateStatus(id, newColKey, horas, impl, document.getElementById('ms-resumo').value.trim());
     return;
   }
   if (newColKey === 'validacao') {
@@ -6524,8 +6538,9 @@ async function saveStatus() {
       document.getElementById('ms-implementacao').focus();
       return;
     }
+    if (msFaltaResumo(atual)) return;
     closeModal('modal-status');
-    await updateStatus(id, newColKey, horas, impl);
+    await updateStatus(id, newColKey, horas, impl, document.getElementById('ms-resumo').value.trim());
     toast('📋 Entregue para validação do PM/PO.', 'ok');
   } else {
     // Fora da conclusão o texto é opcional, mas se já existir não se perde
@@ -6535,7 +6550,7 @@ async function saveStatus() {
   }
 }
 
-async function updateStatus(id, colKey, horasRealizadas, implementacao) {
+async function updateStatus(id, colKey, horasRealizadas, implementacao, resumo) {
   const m = state.melhorias.find(x => x.id === id);
   if (!m) return;
   /* A TRAVA DE ALOCAÇÃO, NO FUNIL. Aqui e não só no `onDrop`: o modal de
@@ -6549,6 +6564,7 @@ async function updateStatus(id, colKey, horasRealizadas, implementacao) {
   const stAnterior = m.status;
   const hrAnterior = m.horas_realizadas;
   const implAnterior = m.implementacao;
+  const resumoAnterior = m.resumo_entrega;
   const projAnterior = m.projeto_id;
   const anexosAnterior = m.anexos;
   const devAnterior = m.dev;
@@ -6565,6 +6581,7 @@ async function updateStatus(id, colKey, horasRealizadas, implementacao) {
   m.status = statusDaEtapa(colKey);
   if (horasRealizadas !== undefined) m.horas_realizadas = horasRealizadas;
   if (implementacao !== undefined) m.implementacao = implementacao;
+  if (resumo) m.resumo_entrega = resumo;
   if (_msAnexosMexidos) m.anexos = _msAnexos;
   renderKanban();
   // Persiste — reverte se falhar. O patch leva SÓ os campos alterados: o
@@ -6618,6 +6635,8 @@ async function updateStatus(id, colKey, horasRealizadas, implementacao) {
   if (assumiu) campos.dev = m.dev;
   if (m.entregue_em) campos.entregue_em = m.entregue_em;
   if (implementacao !== undefined) campos.implementacao = implementacao;
+  // O resumo digitado no card se perdia na entrega: so o "salvar texto" o mandava.
+  if (resumo) campos.resumo_entrega = resumo;
   if (_msAnexosMexidos) campos.anexos = _msAnexos;
   // Vinculo de projeto entra no patch so se mexeu: mandar sempre sobrescreveria
   // um vinculo feito no Admin entre a leitura desta tela e a gravacao.
@@ -6646,6 +6665,7 @@ async function updateStatus(id, colKey, horasRealizadas, implementacao) {
     m.status = stAnterior;
     m.horas_realizadas = hrAnterior;
     m.implementacao = implAnterior;
+    m.resumo_entrega = resumoAnterior;
     m.anexos = anexosAnterior;
     m.projeto_id = projAnterior;
     m.dev = devAnterior;
