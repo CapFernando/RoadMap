@@ -174,12 +174,12 @@
       },
       {
         id: 'demanda-entregar', grupo: 'GRAVAR', d: 'manda para validação', quem: DEV_ADMIN + '; o dev só nas suas', grava: true,
-        o_que: 'Entrega. Exige o texto do que foi implementado e as horas — é por esse texto que se valida, e as horas alimentam o relatório do comitê. Evolução cai na <b>Validação da área</b> (o solicitante homologa; sem solicitante é recusada); sustentação com <code>homologacao</code> registrada vai direto ao PM/PO. Mande também o <code>resumo_entrega</code>: sem ele o relatório usa o texto inteiro. Não entrega o que já está em validação nem o concluído (409).',
+        o_que: 'Entrega. Exige o texto do que foi implementado e as horas — é por esse texto que se valida, e as horas alimentam o relatório do comitê. Evolução cai na <b>Validação da área</b> (o solicitante homologa; sem solicitante é recusada); sustentação com <code>homologacao</code> registrada vai direto ao PM/PO. Evolução e spike vão à <b>Análise QA</b> quando a esteira vale para o card, e aí o <code>resumo_entrega</code> também é obrigatório (400 sem ele). Não entrega o que já está em validação nem o concluído (409).',
         campos: [
           ['codigo ou id', 'obrigatório', 'a demanda'],
           ['implementacao', 'obrigatório*', 'o que foi feito. *pode já estar gravado na demanda'],
           ['horas_realizadas', 'obrigatório*', 'maior que zero. *pode já estar gravado'],
-          ['resumo_entrega', 'opcional', 'até 300'],
+          ['resumo_entrega', 'obrigatório*', 'até 300. *para ir à Análise QA; pode já estar gravado na demanda'],
           ['homologacao', 'opcional', 'registro de quem validou (sustentação vai direto ao PM/PO)'],
           ['link_externo, link_pr...', 'opcional', 'como em <code>demanda-atualizar</code>']
         ],

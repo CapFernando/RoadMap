@@ -459,6 +459,17 @@
     return null;
   }
 
+  /* SEM OS DOIS TEXTOS, NAO ENTRA NA ANALISE QA (29/12/2026) — a mesma regra do
+     Worker (`faltaTextoParaQa`), para todo papel. Aqui so poupa a ida ao servidor. */
+  function faltaTextoParaQa(m, destino) {
+    if (destino !== 'analise_qa' || etapa(m) === 'analise_qa' || ehEpico(m)) return null;
+    var falta = [];
+    if (!txt((m || {}).resumo_entrega)) falta.push('o resumo da entrega');
+    if (!txt((m || {}).implementacao)) falta.push('o que foi implementado');
+    return falta.length ? falha('Para ir à Análise QA, preencha ' + falta.join(' e ') + ' no card: é por esses textos que o QA testa.',
+                                falta[0] === 'o resumo da entrega' ? 'resumo' : 'implementacao') : null;
+  }
+
   /** MOVER DE ETAPA. `a` = { destino }. */
   function mover(m, a, c) {
     var destino = txt((a || {}).destino);
@@ -466,6 +477,8 @@
     if (destino === etapa(m)) return falha('A demanda já está em ' + rotulo(destino) + '.');
     if (destino === 'negada') return falha('Negar pede o motivo: use "Negar".');
     if (ehEpico(m)) return moverEpico(m, destino, c);
+    var semTexto = faltaTextoParaQa(m, destino);
+    if (semTexto && (!ehDev(c) || salesOpsLivre(m, c))) return semTexto;
     if (salesOpsLivre(m, c)) {
       var pl = { status_planejamento: destino, status: STATUS_DEV[destino] || m.status };
       Object.assign(pl, marcaConclusao(m, destino, c.hoje), marcaSemSprint(m, destino, c));
@@ -765,6 +778,8 @@
     if (destino === 'validacao_area' && !impl) return falha('Descreva o que foi implementado — a área e o PM/PO validam por este texto.', 'implementacao');
     // Na Analise QA tambem (`entrandoEmValidacaoSemEntrega` do Worker): o QA testa por este texto.
     if (destino === 'analise_qa' && !impl) return falha('Descreva o que foi implementado — o QA testa por este texto.', 'implementacao');
+    // E o resumo (29/12/2026, `faltaTextoParaQa` do Worker).
+    if (destino === 'analise_qa' && !txt(a.resumo)) return falha('Escreva o resumo da entrega — sem ele a demanda não vai à Análise QA.', 'resumo');
     var VI = mod(c, 'VINCULO');
     /* A DEPENDENCIA BARRA O PM/PO, E NAO A AREA (10/12/2026, `checkDepBlock`). */
     if (destino === 'validacao' && VI && VI.abertos(c.lista || [], m.id).length) {
@@ -1330,7 +1345,9 @@
        pedindo as horas e o que foi feito, porque e a entrega que as registra. */
     if (salesOpsLivre(m, c)) {
       if (destino === 'negada') return falhaVia('Negar é do PM/PO.', '');
-      return { via: (destino === 'validacao' || destino === 'validacao_area') ? 'entregar' : 'mover', destino: destino };
+      var entregaL = destino === 'validacao' || destino === 'validacao_area' ||
+                     (destino === 'analise_qa' && destinosDeEntrega(m, c).indexOf(destino) >= 0);
+      return { via: entregaL ? 'entregar' : 'mover', destino: destino };
     }
     // A Analise QA recebe a entrega do dev na esteira de QA (EP-035).
     var qaEntregaD = destino === 'analise_qa' && destinosDeEntrega(m, c).indexOf(destino) >= 0;
@@ -2675,7 +2692,7 @@
         recusa(m, { erro: hb ? hb.motivo : 'Daqui não há para onde entregar.', campo: hb && hb.campo });
         return;
       }
-      var NOTA = { analise_qa: 'O QA testa primeiro. Pede as horas e o que foi implementado.',
+      var NOTA = { analise_qa: 'O QA testa primeiro. Pede as horas, o que foi implementado e o resumo da entrega.',
                    validacao_area: 'A área (quem pediu) confere primeiro. Pede as horas e o que foi implementado.',
                    validacao: 'Vai direto ao PM/PO. Pede as horas e o que foi implementado.' };
       var campos = [];
@@ -2693,7 +2710,8 @@
                hp ? 'Planejado: ' + hp.horas + ' h (' + hp.dias + (hp.dias === 1 ? ' dia útil' : ' dias úteis') + ' × 8 h).' : ''].filter(Boolean).join(' ') });
       campos.push({ nome: 'implementacao', rotulo: 'O que foi implementado', tipo: 'area', valor: m.implementacao || (rasc && rasc.texto) || '', dica: 'É o texto que a área e o PM/PO leem para validar.', obrig: true,
         nota: !m.implementacao && rasc && rasc.texto ? 'Veio do seu rascunho da entrega.' : '' });
-      campos.push({ nome: 'resumo', rotulo: 'Resumo da entrega', tipo: 'area', linhas: 2, valor: m.resumo_entrega || '', dica: 'Vai para o relatório e a apresentação.' });
+      campos.push({ nome: 'resumo', rotulo: 'Resumo da entrega', tipo: 'area', linhas: 2, max: 300, valor: m.resumo_entrega || '', dica: 'Vai para o relatório e a apresentação.',
+        obrig: ds.length === 1 && ds[0] === 'analise_qa' });
       var fixo = campos[0].nome === 'destino' ? {} : { destino: ds[0] };
       fixo.naCaixa = { horas: 1 };
       /* SEM CODIGO NO GIT, SO O ALERTA (22/12/2026): o dev entrega; quem decide
