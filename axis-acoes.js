@@ -1263,6 +1263,28 @@
     return out.sort(function (a, b) { return b.em < a.em ? -1 : b.em > a.em ? 1 : 0; });
   }
 
+  /* ═══ OS AVISOS DO QA (30/12/2026) ═════════════════════════════════════
+   * A demanda chegou para esta conta testar (`m.qa`), nas etapas do QA
+   * (`DEVOLUCAO.noQa`). Carimbo: a hora da entrada, entao voltar ao QA depois
+   * de uma devolucao e outro aviso. So 7 dias: a fila antiga esta no quadro. */
+  var AVISO_QA_DIAS = 7;
+  function avisosDoQa(lista, c, hoje) {
+    var DV = mod(c, 'DEVOLUCAO'), DN = mod(c, 'DEVNOME');
+    if (!DV || !DV.noQa || !(c && c.eu && c.eu.qa)) return [];
+    var nomes = (Array.isArray(c.nomes) && c.nomes.length) ? c.nomes : [txt(c.quem)];
+    var q = txt(hoje).slice(0, 10).split('-');
+    var corte = q.length === 3 ? new Date(Date.UTC(+q[0], +q[1] - 1, +q[2] - AVISO_QA_DIAS)).toISOString().slice(0, 10) : '';
+    var out = [];
+    (lista || []).forEach(function (m) {
+      if (!m || !m.id || txt(m.mesclado_em) || m.oculto) return;
+      var a = DV.noQa(m);
+      if (!a || !a.qa || !a.em || a.em.slice(0, 10) < corte) return;
+      if (!nomes.some(function (n) { return txt(n) && (DN ? DN.eDe({ dev: a.qa }, n) : a.qa === txt(n)); })) return;
+      out.push({ chave: 'qa_entrou:' + m.id + ':' + a.em, tipo: 'qa_entrou', id: m.id, codigo: m.codigo || '', titulo: txt(m.titulo), em: a.em.slice(0, 10) });
+    });
+    return out.sort(function (a, b) { return b.em < a.em ? -1 : b.em > a.em ? 1 : 0; });
+  }
+
   /* ═══ OS AVISOS DO PRODUTO NO SINO (10/12/2026) ════════════════════════
    *
    * O canal dos avisos ao time de produto e o SINO do Axis (decisao do PO em
@@ -1768,7 +1790,7 @@
                        devsParaVincular: devsParaVincular, pessoasDaConversa: pessoasDaConversa,
                        sugestoesArroba: sugestoesArroba, escolheArroba: escolheArroba });
   Object.assign(api, { soltarEm: soltarEm, podeSoltar: podeSoltar, arrastavel: arrastavel, COLUNAS_BLOQUEADAS_MSG: COLUNAS_BLOQUEADAS_MSG,
-                       salesOpsLivre: salesOpsLivre, contaLivre: contaLivre, avisosDoDev: avisosDoDev, avisosDoProduto: avisosDoProduto, horasPlanejadas: horasPlanejadas });
+                       salesOpsLivre: salesOpsLivre, contaLivre: contaLivre, avisosDoDev: avisosDoDev, avisosDoQa: avisosDoQa, avisosDoProduto: avisosDoProduto, horasPlanejadas: horasPlanejadas });
   Object.assign(api, { soLeitura: soLeitura });
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
 

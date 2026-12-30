@@ -1744,6 +1744,7 @@
     nova: ['user', 'var(--in-t)', function (c) { return '<b>' + c + '</b> passou para o seu nome'; }],
     devolvida: ['undo', 'var(--wn-t)', function (c) { return '<b>' + c + '</b> devolvida pelo PM/PO: leia o motivo'; }],
     devolvida_qa: ['undo', 'var(--wn-t)', function (c) { return '<b>' + c + '</b> voltou para você: leia o motivo'; }],
+    qa_entrou: ['check', 'var(--in-t)', function (c) { return '<b>' + c + '</b> chegou para você testar'; }],
     pausa_aprovada: ['pause', 'var(--ok-t)', function (c) { return 'Pausa aprovada em <b>' + c + '</b>'; }],
     pausa_recusada: ['ban', 'var(--dg-t)', function (c) { return 'Pausa recusada em <b>' + c + '</b>: leia o motivo'; }],
     grill: ['flame', 'var(--wn-t)', function (c) { return '<b>' + c + '</b> pede o seu parecer (Grill)'; }],
@@ -1752,15 +1753,103 @@
     pausa_pedida: ['pause', 'var(--wn-t)', function (c, q) { return (q ? esc(q) + ' pediu' : 'Pedido de') + ' pausa em <b>' + c + '</b>: aprove ou recuse'; }],
     justificativa_git: ['info', 'var(--wn-t)', function (c, q) { return '<b>' + c + '</b>: entrega sem código no git' + (q ? ', justificada por ' + esc(q) : '') + ' — aprove ou recuse'; }]
   };
-  function avisosAbertos() {
+  function avisosAbertos() { return avisosNaoLidos().slice(0, 12); }
+  function avisosNaoLidos() {
     var AC = raiz.AXIS_ACOES;
-    if (!AC || !AC.avisosDoDev || APP.papel === 'consulta' || !APP.token) return [];
+    // A consulta so tem avisos quando e QA: os da fila de teste dela.
+    var consulta = APP.papel === 'consulta';
+    if (!AC || !AC.avisosDoDev || (consulta && !souQa()) || !APP.token) return [];
     var lidos = APP.lidos || {};
     var ctx = AC.contexto();
-    var produto = AC.avisosDoProduto ? AC.avisosDoProduto(visiveis(), ctx) : [];
-    var dev = AC.avisosDoDev(visiveis(), ctx, hoje());
+    var produto = !consulta && AC.avisosDoProduto ? AC.avisosDoProduto(visiveis(), ctx) : [];
+    var dev = consulta ? [] : AC.avisosDoDev(visiveis(), ctx, hoje());
+    var qa = souQa() && AC.avisosDoQa ? AC.avisosDoQa(visiveis(), ctx, hoje()) : [];
     // Os do produto primeiro: esperam uma decisao, e o corte de 12 nao os esconde.
-    return produto.concat(dev).filter(function (a) { return !lidos[a.chave]; }).slice(0, 12);
+    return produto.concat(dev).concat(qa).filter(function (a) { return !lidos[a.chave]; });
+  }
+
+  /* ═══ OS AVISOS DE TELA (30/12/2026) ══════════════════════════════════════
+   *
+   * "Nao apenas no card, avisos de tela tambem." A demanda que volta para o dev
+   * e a que chega ao QA abrem um aviso no canto da tela, em qualquer tela do
+   * AXIS, na entrada e a cada releitura (30 s). Sao os mesmos avisos do sino:
+   *   - abrir a demanda conta como lido, em qualquer aparelho;
+   *   - fechar tira so daqui, neste navegador: segue no sino ate ser aberta.
+   * Nao some sozinho e nao toma o foco. So aparece depois de saber o que a
+   * conta ja leu (`APP.lidos`), para nao repetir aviso antigo ao entrar. */
+  var TELA_VISTOS = 'axis_avisos_tela', TELA_MAX = 2;
+  function telaVistos() {
+    try { var l = JSON.parse(localStorage.getItem(TELA_VISTOS) || '[]'); return Array.isArray(l) ? l : []; } catch (_) { return []; }
+  }
+  function fecharAvisoDeTela(chaves) {
+    try { localStorage.setItem(TELA_VISTOS, JSON.stringify(telaVistos().concat(chaves).slice(-500))); } catch (_) {}
+    APP.telaFechados = (APP.telaFechados || []).concat(chaves);
+    avisosDeTela();
+  }
+  function tiraAvisosDeTela() {
+    var v = document.getElementById('axa-avisos-tela');
+    if (v) v.remove();
+  }
+  /** O que vai para a tela: ate 2 devolucoes, uma a uma, e a fila do QA num aviso so. */
+  function cartoesDeTela(avisos, fechados) {
+    var fora = {}; (fechados || []).forEach(function (k) { fora[k] = true; });
+    var l = (avisos || []).filter(function (a) { return !fora[a.chave]; });
+    var volta = l.filter(function (a) { return a.tipo === 'devolvida' || a.tipo === 'devolvida_qa'; });
+    var qa = l.filter(function (a) { return a.tipo === 'qa_entrou'; });
+    var out = volta.slice(0, TELA_MAX).map(function (a) { return { tipo: 'volta', itens: [a] }; });
+    if (volta.length > TELA_MAX) out.push({ tipo: 'mais', itens: volta.slice(TELA_MAX) });
+    if (qa.length) out.push({ tipo: 'qa', itens: qa });
+    return out;
+  }
+  function htmlCartaoDeTela(c, i) {
+    var a = c.itens[0], n = c.itens.length, um = n === 1;
+    var cod = esc(a.codigo || 'Demanda'), tit, corpo = '', href = '#item/' + encodeURIComponent(a.codigo || a.id), rot = 'Ver demanda';
+    if (c.tipo === 'volta') {
+      var m = visiveis().filter(function (x) { return x.id === a.id; })[0];
+      var DV = raiz.DEVOLUCAO, d = DV && DV.atual ? DV.atual(m) : null;
+      tit = cod + ' voltou para você';
+      corpo = '<span class="avt-tit">' + esc(a.titulo) + '</span>' +
+        (d ? '<span class="avt-mot"><b>' + esc(d.rotulo + (d.por ? ' (' + d.por + ')' : '')) + (d.motivo ? ':' : '') + '</b> ' + esc(d.motivo) + '</span>' : '');
+    } else if (c.tipo === 'mais') {
+      tit = 'Mais ' + plural(n, 'demanda voltou', 'demandas voltaram') + ' para você'; href = '#inicio/meu'; rot = 'Ver meu trabalho';
+    } else if (um) {
+      tit = cod + ' chegou para você testar';
+      corpo = '<span class="avt-tit">' + esc(a.titulo) + '</span>';
+    } else {
+      tit = plural(n, 'demanda chegou', 'demandas chegaram') + ' para você testar'; href = '#quadro'; rot = 'Ver no quadro';
+    }
+    if (!um) corpo = '<span class="avt-tit">' + c.itens.slice(0, 6).map(function (x) { return esc(x.codigo || x.titulo); }).join(', ') + (n > 6 ? ' e mais ' + (n - 6) : '') + '</span>';
+    return '<div class="avt-c avt-' + (c.tipo === 'qa' ? 'qa' : 'volta') + '">' +
+      '<b class="avt-cab">' + ico(c.tipo === 'qa' ? 'check' : 'undo') + '<span>' + tit + '</span></b>' + corpo +
+      '<span class="avt-pe"><a class="btnp" href="' + href + '" data-avt-ver="' + i + '">' + rot + '</a>' +
+      '<button type="button" class="btn" data-avt-fechar="' + i + '">Fechar</button></span></div>';
+  }
+  function avisosDeTela() {
+    if (!APP.token || APP.visao || !APP.lidos || !APP.D || document.querySelector('.app-cheia')) { tiraAvisosDeTela(); return; }
+    var cs = cartoesDeTela(avisosNaoLidos(), telaVistos().concat(APP.telaFechados || []));
+    if (!cs.length) { tiraAvisosDeTela(); return; }
+    // Igual ao que ja esta na tela: nao redesenha (o leitor de tela anunciaria de novo).
+    var marca = cs.map(function (c) { return c.itens.map(function (a) { return a.chave; }).join(); }).join('|');
+    var v = document.getElementById('axa-avisos-tela');
+    if (v && v.getAttribute('data-marca') === marca) return;
+    if (!v) {
+      v = document.createElement('div');
+      v.id = 'axa-avisos-tela'; v.className = 'avt';
+      v.setAttribute('role', 'region'); v.setAttribute('aria-label', 'Avisos'); v.setAttribute('aria-live', 'polite');
+      document.body.appendChild(v);
+    }
+    v.setAttribute('data-marca', marca);
+    v.innerHTML = cs.map(htmlCartaoDeTela).join('');
+    v.onclick = function (e) {
+      var b = e.target.closest('[data-avt-fechar],[data-avt-ver]');
+      if (!b) return;
+      var ver = b.hasAttribute('data-avt-ver');
+      var c = cs[Number(b.getAttribute(ver ? 'data-avt-ver' : 'data-avt-fechar'))];
+      if (!c) return;
+      var ks = c.itens.map(function (a) { return a.chave; });
+      // Abrir UMA demanda e ler; a lista de varias so sai da tela e segue no sino.
+      if (ver && ks.length === 1) marcarLidos(ks); else fecharAvisoDeTela(ks);
+    };
   }
   function carregarLidos() {
     return api('avisos-lidos', { op: 'listar' }).then(function (j) {
@@ -1780,6 +1869,7 @@
   /* O numero do sino sem redesenhar a tela inteira (o clique num aviso ja
      navega; marcar todos nao). */
   function atualizaSino() {
+    avisosDeTela();
     var b = document.querySelector('[data-acao="ntf"]');
     if (!b) return;
     var n = notificacoes().length, d = b.querySelector('.dot');
@@ -2011,7 +2101,7 @@
        horizontal (`#qd-rolo`) se perdiam. Ao manter a rolagem, guarda a de todo
        bloco rolado da vista que tenha id ou `data-col` e devolve depois. */
     var rolagens = manterRolagem === true ? rolagensDaVista() : null;
-    if (!APP.token) { _noVinculo = false; desenharLogin(); return; }
+    if (!APP.token) { _noVinculo = false; tiraAvisosDeTela(); desenharLogin(); return; }
     // O passo do vinculo esta na tela: a releitura e a troca de rota nao passam por cima dele.
     if (_noVinculo) return;
     if (!APP.D) {
@@ -2053,6 +2143,7 @@
     /* TELA CHEIA (`cheia: true`, a TV da sprint): sem menu, sem barra do topo
        e sem abas — a vista ocupa a tela inteira. */
     if (t && t.cheia) {
+      tiraAvisosDeTela();
       raizEl.innerHTML = '<div class="app bare app-cheia"><main class="main"><div class="view" id="vista"></div></main></div>';
       var vistaC = raizEl.querySelector('#vista');
       document.title = (t.titulo ? t.titulo(r) : t.rotulo) + ' — AXIS';
@@ -2080,6 +2171,7 @@
       '<a href="#conta" class="tb-av" aria-label="Minha conta" style="background:var(--ac);color:var(--on-ac)">' + esc(iniciais((APP.eu || {}).nome || (APP.eu || {}).login || '')) + '</a>' +
       '</div><div id="axa-faixas"></div>' + abasHtml + '<div class="view" id="vista"></div></main>' + htmlBarra(ativoMenu) + '</div>';
     pintaFaixas();
+    avisosDeTela();
     var vista = raizEl.querySelector('#vista');
     if (!t) {
       vista.innerHTML = vazio('package', 'Esta tela ainda está sendo montada', 'Use o menu para ir a outra tela.');

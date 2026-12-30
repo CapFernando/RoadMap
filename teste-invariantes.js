@@ -12119,6 +12119,22 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       const aq = ACq.avisosDoDev([Object.assign({ id: 'q1', dev: 'Ana' }, dev), Object.assign({ id: 'q2', dev: 'Bia' }, dev), Object.assign({ id: 'q3', dev: 'Ana' }, re)], cq, '2026-12-30');
       ok(aq.length === 1 && aq[0].tipo === 'devolvida_qa' && aq[0].id === 'q1' && /devolvida_qa: \[/.test(lerTela('axis-app.js')),
          'a volta do QA avisa no sino so o dono, e some ao reentregar', JSON.stringify(aq));
+      /* OS AVISOS DE TELA: o dev de quem voltou e o QA de quem chegou. */
+      const cQa = Object.assign({}, cq, { quem: 'Marina', nomes: ['Marina'], eu: { qa: true } });
+      const naFila = [Object.assign({ id: 'q4', codigo: 'AX-4' }, qa), Object.assign({ id: 'q5' }, qa, { qa: 'Outro' })];
+      const aQa = ACq.avisosDoQa(naFila, cQa, '2026-12-30');
+      ok(aQa.length === 1 && aQa[0].id === 'q4' && aQa[0].chave === 'qa_entrou:q4:' + ida.em && !ACq.avisosDoQa(naFila, Object.assign({}, cQa, { eu: {} }), '2026-12-30').length &&
+         !ACq.avisosDoQa(naFila, cQa, '2027-01-15').length,
+         'a chegada ao QA avisa so quem testa, com a marca QA, e por 7 dias', JSON.stringify(aQa));
+      const APq = lerTela('axis-app.js');
+      const cart = new Function('TELA_MAX', corpo(APq, 'function cartoesDeTela(avisos, fechados) {') + '\nreturn cartoesDeTela;')(2);
+      const av = (t, i) => ({ tipo: t, id: i, chave: t + i });
+      const cs = cart([av('nova', 0), 1, 2, 3, 4, 5].map((x) => (typeof x === 'number' ? av('devolvida_qa', x) : x)).concat([av('qa_entrou', 8), av('qa_entrou', 9)]), ['devolvida_qa1']);
+      ok(cs.map((c) => c.tipo + c.itens.length).join() === 'volta1,volta1,mais2,qa2' && cs[0].itens[0].id === 2 && !cart([av('nova', 0)], []).length,
+         'na tela: ate 2 devolucoes uma a uma, o resto e a fila do QA agrupados, e o fechado nao volta', JSON.stringify(cs));
+      ok(/!APP\.lidos/.test(corpo(APq, 'function avisosDeTela() {')) && /avisosDeTela\(\);/.test(corpo(APq, 'function atualizaSino() {')) && /avisosDeTela\(\);\s+var vista/.test(APq) &&
+         /\(consulta && !souQa\(\)\)/.test(APq) && /\.axa \.avt \{/.test(lerTela('axis-app.css')),
+         'o aviso de tela espera os lidos, acompanha o sino e a releitura, e vale para a conta de consulta que e QA');
       ok(['admin.html', 'dev.html'].every((t) => /-devolucao-qa \{/.test(lerTela(t))) && /qd-devol-qa\{/.test(lerTela('axis-tela-quadro.js')),
          'os tres quadros tem a cor do alerta do QA');
     }
