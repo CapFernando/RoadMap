@@ -681,6 +681,7 @@ const HIST_CAMPOS = {
    * quando esta vazio e nao troca o que ja existe. Trava sem rastro e trava que
    * ninguem consegue auditar — e e o solicitante quem homologa a entrega. */
   sprint_po:           'sprint do PM/PO',
+  sprint_faixa:        'faixa da sprint',   // Planejado ou Sustentacao e por fora; so o produto troca
   solicitante:         'solicitante',
   /* A CLASSIFICACAO ENTRA NO HISTORICO porque ela virou CHAVE: Sustentacao
    * comeca sem passar pela sprint (ver `alocacaoSemSprint`). Campo que decide
@@ -2814,6 +2815,13 @@ function travaSprintDoPO(recebido, servidor, papel) {
     if (JSON.stringify(m.sprint_prioritaria || null) !== JSON.stringify(prioOrig)) {
       m.sprint_prioritaria = prioOrig;
       revertidas.push((m.codigo || m.id) + '.sprint_prioritaria');
+    }
+    /* A FAIXA DA SPRINT (30/12/2026) decide se o card pesa no % da sprint: so o
+       produto troca (`SPRINTPO.mudarFaixa`). */
+    const faixaOrig = velha ? String(velha.sprint_faixa || '') : '';
+    if (String(m.sprint_faixa || '') !== faixaOrig) {
+      if (faixaOrig) m.sprint_faixa = faixaOrig; else delete m.sprint_faixa;
+      revertidas.push((m.codigo || m.id) + '.sprint_faixa');
     }
     const orig = velha ? String(velha.sprint_po || '') : '';
     if (String(m.sprint_po || '') === orig) continue;
@@ -9260,6 +9268,7 @@ async function rotear(request, env, _histFila) {
       qa_devolucoes: Number(m.qa_devolucoes) || 0,
       dados_bi: !!m.dados_bi,
       sprint_prioritaria: m.sprint_prioritaria || null,
+      sprint_faixa: m.sprint_faixa || '',
       impacto: m.impacto || '', urgencia: m.urgencia || '',
       caso_uso_status: (m.caso_uso && m.caso_uso.status) || '',
       bis_impactados: bisDaDemanda(m),

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="9a9e75709e">
+<html lang="pt-BR" data-build="dbfb5c2970">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -1699,7 +1699,7 @@
 <script src="selo-validacao.js?v=b4c09d0a6d"></script>
 <script src="devolucao.js?v=c9fa82ae51"></script>
 <script src="entrega-usuario.js?v=1b8aac9457"></script>
-<script src="sprint.js?v=f26bde88d1"></script>
+<script src="sprint.js?v=60767a1a98"></script>
 <script src="ordem-kanban.js?v=7ebf61b647"></script>
 </head>
 <body>
@@ -10567,7 +10567,7 @@ function renderGerSprint() {
            p.aguardando + ' em validação) · '
          : p.validados + ' de ' + p.total + ' validada' + (p.validados === 1 ? '' : 's') +
            ' pelo PM/PO (' + p.pct + '%) · ') + p.pontosValidados + ' de ' +
-        p.pontosTotal + ' pts' +
+        p.pontosTotal + ' pts' + (p.duasFaixas ? ' · ' + esc(SPRINTPO.textoDaConta(p)) : '') +
         (fech ? ' · <span class="spr-fechada">🔒 fechada em ' +
                 esc(formatDate(fech.em)) + '</span>' : '')
       : 'Nada nesta sprint ainda — o PM/PO repassa pelo quadro ou pelo “Sprint em lote”.';
@@ -10747,6 +10747,15 @@ async function sprintIniciar(rotulo) {
   /* AS VENCIDAS QUE VÃO SER PUXADAS, à vista antes de confirmar: iniciar muda a
      sprint e a prioridade delas, e o PO precisa ver quais são. */
   const optsIni = { prazo: window.PRAZO, etapaDe: m => statusKey(m) };
+  // A reserva da sustentação (duas faixas, S1-01-2027 em diante); outro percentual se escolhe no AXIS.
+  if (SPRINTPO.duasFaixas(r)) {
+    const fora = new Set((state.devs_removidos || []).concat(state.devs_inativos || []).map(n => String(n).trim().toLowerCase()));
+    optsIni.capacidade = SPRINTPO.capacidadeDoInicio(state, r, {
+      devs: (state.desenvolvedores || []).filter(n => !fora.has(String(n).trim().toLowerCase())),
+      frenteDoDev: n => PIPELINES.doDev(n, state.devs_perfil), frenteDados: PIPELINES.FRENTE_DADOS,
+      etapaDe: m => statusKey(m),
+    });
+  }
   const venc = SPRINTPO.vencidasParaPriorizar(state, r, PRAZO.hojeISO(), optsIni);
   // E AS PAUSADAS, que transbordam para a sprint (sem mudar prioridade nem pausa).
   const vencIds = new Set(venc.map(m => m.id));
@@ -10762,6 +10771,7 @@ async function sprintIniciar(rotulo) {
                ') e ' + (semDev.length === 1 ? 'vai aparecer' : 'vão aparecer') +
                ' no backlog de todos os devs, para quem pegar primeiro.'
              : '\n\nTodas já têm dev alocado.') +
+           (SPRINTPO.duasFaixas(r) ? '\n\nReserva para sustentação e demandas por fora: ' + SPRINTPO.RESERVA_PADRAO + '% da capacidade.' : '') +
            (venc.length
              ? '\n\n⚡ ' + venc.length + (venc.length === 1 ? ' demanda alocada está vencida e entra' : ' demandas alocadas estão vencidas e entram') +
                ' nesta sprint como prioritária (prioridade Alta): ' + venc.map(m => m.codigo || m.id).join(', ') + '.'
@@ -12713,7 +12723,7 @@ function relPptSprint(j) {
   return {
     rotulo: SPRINTPO.rotuloCurto(j.sprint) +
             (_sprTrilha === 'tecnologia' ? '' : ' · ' + (SPRINTPO.TRILHAS.find(t => t.k === _sprTrilha) || {}).nome),
-    sub: j.rot.replace(/^\S+\s*/, '').replace(/^\(|\)$/g, '') + '  ·  ' + ROT[sit],
+    sub: j.rot.replace(/^\S+\s*/, '').replace(/^\(|\)$/g, '') + '  ·  ' + ROT[sit] + (p.duasFaixas ? '  ·  ' + SPRINTPO.textoDaConta(p) : ''),
     total: p.total, validados: p.validados, aguardando: p.aguardando, saiu: p.saiu,
     pontosTotal: p.pontosTotal, pontosValidados: p.pontosValidados,
     pct: p.pct, pctPontos: p.pctPontos,
@@ -13215,7 +13225,7 @@ function relRenderSprint(j) {
   box.innerHTML =
     '<div class="ger-section-title"><span>🏃 ' + esc(SPRINTPO.rotuloCurto(j.sprint)) +
       '</span><span class="ger-section-hint">' + esc(SIT_ROT[sit]) + ' · ' +
-      esc(j.rot.replace(/^\S+\s*/, '')) + '</span></div>' +
+      esc(j.rot.replace(/^\S+\s*/, '')) + (p.duasFaixas ? ' · ' + esc(SPRINTPO.textoDaConta(p)) : '') + '</span></div>' +
     '<div class="spr-placar">' +
       '<div class="spr-b pts"><div class="spr-b-n">' + p.pontosValidados + ' / ' +
         p.pontosTotal + '</div><div class="spr-b-r">pontos validados</div></div>' +
@@ -15238,6 +15248,7 @@ async function saveMelhoria() {
        nao neste formulario. Repassar o que existe evita que salvar qualquer
        outro campo a apague — a armadilha de sempre da lista fechada. */
     sprint_prioritaria:  existing.sprint_prioritaria || null,
+    sprint_faixa:        existing.sprint_faixa || '',
     /* A LISTA VEM DO ESTADO DA TELA, e nao do campo de texto: o campo e so a
        porta de entrada, e o que vale sao as marcas ja incluidas. Na lista
        fechada pelo mesmo motivo de todas as outras — fora dela, salvar pela aba

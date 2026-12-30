@@ -1739,6 +1739,17 @@
     return { ok: true, patch: patch, msg: msg, entrouAtrasada: !!r.entrouAtrasada, pulos: r.pulos || 0 };
   }
 
+  /* A FAIXA DO CARD NA SPRINT (30/12/2026): Planejado (pesa no %) ou Sustentacao
+     e por fora. So o produto troca; o Worker devolve a troca de quem nao e. */
+  function faixa(m, a, c) {
+    var SP = mod(c, 'SPRINTPO');
+    if (!SP) return falha('sprint.js não carregado');
+    if (!c.dono) return falha('Só a área de produto troca a faixa do card na sprint.');
+    var x = copia(m), r = SP.mudarFaixa(c.D || {}, x, (a || {}).faixa);
+    if (!r.ok) return falha(r.erro, 'faixa');
+    return { ok: true, patch: { sprint_faixa: x.sprint_faixa }, msg: 'Faixa na sprint: ' + SP.nomeDaFaixa(r.faixa) + '.' };
+  }
+
   /* QUEM PEDIU, EDITADO NO ITEM (o campo `m-solicitante` do modal do admin,
      gravado pelo `saveMelhoria`): o nome digitado e o e-mail do colaborador
      (`COLABORADORES.emailPara`, que guarda o de antes quando o nome e o
@@ -1776,7 +1787,7 @@
     mover: mover, validar: validar, devolver: devolver, homologar: homologar, replanejar: replanejar,
     pausar: pausar, pedirPausa: pedirPausa, desistirPausa: desistirPausa, aprovarPausa: aprovarPausa,
     recusarPausa: recusarPausa, retomar: retomar, negar: negar, entregar: entregar,
-    sprint: sprint, solicitante: solicitante, epico: epico
+    sprint: sprint, faixa: faixa, solicitante: solicitante, epico: epico
   };
   var api = {
     REGRAS: REGRAS, fluxoDe: fluxoDe, esteiraVale: esteiraVale, gestoSemDev: gestoSemDev, marcaConclusao: marcaConclusao, destinosDeEntrega: destinosDeEntrega,
@@ -3114,6 +3125,18 @@
       }) }],
       ok: atual ? 'Mover' : 'Repassar', valida: validaCom('sprint', m, { naCaixa: { sprint: 1 } }) });
     if (v) return aplicar('sprint', m, { sprint: v.sprint });
+  };
+
+  GESTOS.faixa = async function (m) {
+    var c = contexto(), SP = raiz.SPRINTPO;
+    if (!c.dono) { H.toast('Só a área de produto troca a faixa do card na sprint.', 'erro'); return; }
+    var v = await caixa({ titulo: 'Faixa de ' + cod(m) + ' na ' + SP.rotuloCurto(SP.doPO(m)), texto: m.titulo || '',
+      campos: [{ nome: 'faixa', rotulo: 'Faixa', tipo: 'opcoes', valor: SP.faixaEscolhida(m, SP.doPO(m)), opcoes: [
+        { v: '', r: 'Automática', d: 'Planejado se já estava na sprint ao iniciar; sustentação sem projeto e o que entrou depois ficam por fora.' },
+        { v: 'planejado', r: 'Planejado', d: 'Pesa no percentual da sprint.' },
+        { v: 'sustentacao', r: 'Sustentação e por fora', d: 'Usa a reserva e não pesa no percentual.' }] }],
+      ok: 'Salvar', valida: validaCom('faixa', m, { naCaixa: { faixa: 1 } }) });
+    if (v) return aplicar('faixa', m, { faixa: v.faixa });
   };
 
   /* QUEM PEDIU (`m-solicitante` do modal do admin), com a sugestao dos

@@ -158,8 +158,10 @@
         else if (!ent) a.afazer++;
       });
     };
-    itEnt.forEach(function (m) { conta(m, true); });
-    itAbe.forEach(function (m) { conta(m, false); });
+    // Nas duas faixas o % e do Planejado, mas a pessoa aparece com tudo que e dela.
+    var pp = p.duasFaixas ? SP.placarDaSprint(D, r, o.etapa, tr, { faixa: 'ambas' }).itens : null;
+    (pp ? pp.validados.concat(pp.aguardando) : itEnt).forEach(function (m) { conta(m, true); });
+    (pp ? pp.emCurso.concat(pp.saiu) : itAbe).forEach(function (m) { conta(m, false); });
     var pessoas = Object.keys(porNome).map(function (n) {
       var a = porNome[n]; a.aberto = a.total - a.entregues; a.pct = a.total ? Math.round(a.entregues / a.total * 100) : 0; return a;
     });
@@ -170,7 +172,7 @@
       .sort(function (a, b) { return b.aberto - a.aberto || a.pct - b.pct || a.nome.localeCompare(b.nome, 'pt-BR'); });
 
     return {
-      grupos: p.grupos || null, rotulo: r, faixa: f, total: total, entregues: entregues, fora: foraLista.length, roladas: roladas,
+      grupos: p.grupos || null, reserva: p.reserva || null, duasFaixas: !!p.duasFaixas, rotulo: r, faixa: f, total: total, entregues: entregues, fora: foraLista.length, roladas: roladas,
       concluidas: itEnt.filter(function (m) { return o.etapa(m) === 'concluido'; }).length,
       // A Analise QA e a Release (29/12/2026) contavam como entregues e nao apareciam em grupo nenhum.
       emValidacao: itEnt.filter(function (m) { return EM_VAL.indexOf(o.etapa(m)) >= 0; }).length,
@@ -593,14 +595,14 @@
         [['Concluídas', x.concluidas, 'tc-ok'], ['Validação PM/PO', x.valPO, 'tc-in'], ['Validação da área', x.valArea, 'tc-pu']]
           .concat(x.valQA ? [['Análise QA', x.valQA, 'tc-wn']] : [], x.emRelease ? [['Release', x.emRelease, 'tc-tl']] : [],
             x.pausadas ? [['Pausadas', x.pausadas, 'tc-tx3']] : [],
-            x.grupos ? [['Previsto', x.grupos.previsto.entregues + ' de ' + x.grupos.previsto.total, 'tc-tx3'], ['Entraram depois', x.grupos.meio.entregues + ' de ' + x.grupos.meio.total, 'tc-tx3'], ['Reentregas', x.grupos.reentrega.entregues + ' de ' + x.grupos.reentrega.total, 'tc-tx3']]
+            x.grupos ? [[x.duasFaixas ? 'Planejado' : 'Previsto', x.grupos.previsto.entregues + ' de ' + x.grupos.previsto.total, 'tc-tx3'], [x.duasFaixas ? 'Sustentação e por fora' : 'Entraram depois', x.grupos.meio.entregues + ' de ' + x.grupos.meio.total, 'tc-tx3'], ['Reentregas', x.grupos.reentrega.entregues + ' de ' + x.grupos.reentrega.total, 'tc-tx3']]
                      : [['Fora da sprint', x.fora, 'tc-tx3']])) +
       cartao('Faltam', x.faltam, 'em aberto', 'tc-wn', bFal,
         (x.abertosPorEtapa || []).map(function (g) { return [etp(g.k)[0], g.n, etp(g.k)[2]]; })
           .concat([['Atrasadas', x.atrasadas, x.atrasadas ? 'tc-dg' : 'tc-tx3']])) +
       cartao('Sprint entregue', x.pctTotal + '%', 'do total', corPctT(x.pctParcial), bSp,
         [['Contra a meta de hoje', x.pctParcial + '%', corPctT(x.pctParcial)], ['Meta hoje', x.meta + ' <small>(' + x.ritmo + '%)</small>'],
-         ['Faltam para a meta', x.faltamMeta, x.faltamMeta ? 'tc-dg' : 'tc-ok']]) +
+         ['Faltam para a meta', x.faltamMeta, x.faltamMeta ? 'tc-dg' : 'tc-ok']].concat(x.reserva && x.reserva.pctUsado !== null ? [['Reserva usada', x.reserva.pctUsado + '%', x.reserva.estourou ? 'tc-dg' : 'tc-tx3']] : [])) +
       '</div>';
   }
 

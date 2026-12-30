@@ -804,6 +804,10 @@
       h += '<label class="note" for="cfg-frente">Frente</label>' +
         (edita ? '<select class="in" id="cfg-frente"' + dDev + '>' + opcoesFrente(p.nomeDev, D) + '</select>'
                : '<span class="in">' + (p.frente.txt ? esc(p.frente.txt) : '<span style="color:var(--tx4)">— sem frente —</span>') + '</span>') +
+        '<label class="note" for="cfg-faixa">Faixa principal na sprint</label>' +
+        (edita ? '<select class="in" id="cfg-faixa"' + dDev + '>' + raiz.SPRINTPO.FAIXAS.map(function (f) {
+          return '<option value="' + f.k + '"' + (raiz.SPRINTPO.faixaDaPessoa(D, p.nomeDev) === f.k ? ' selected' : '') + '>' + esc(f.nome) + '</option>';
+        }).join('') + '</select>' : '<span class="in">' + esc(raiz.SPRINTPO.nomeDaFaixa(raiz.SPRINTPO.faixaDaPessoa(D, p.nomeDev))) + '</span>') +
         '<div class="cfg-lin"><span>Lista de devs <span class="note" style="display:block;font-size:11.5px">' +
         (naLst ? 'entra na capacidade · ' + raiz.SPRINTPO.PONTOS_POR_DEV + ' pts por sprint' : 'fora da capacidade') + '</span></span>' +
         (edita ? (naLst ? b('dev-tirar', 'Tirar da lista', 'btns', dDev) : b('dev-incluir', 'Incluir na lista', 'btns', dDev)) : '') + '</div>';
@@ -1261,6 +1265,12 @@
       if (!nome) return;
       return gravaRaiz(function (base) { return { ok: true, raiz: { devs_perfil: perfilCom(base.devs_perfil, nome, 'pipeline', valor) } }; },
         valor ? 'Frente de "' + nome + '": ' + valor + '.' : 'Frente de "' + nome + '" volta ao padrão.');
+    },
+    'perfil-faixa': function (el) {
+      var nome = el.getAttribute('data-cfg-dev'), sus = el.value === 'sustentacao';
+      if (!nome) return;
+      return gravaRaiz(function (base) { return { ok: true, raiz: { devs_perfil: perfilCom(base.devs_perfil, nome, 'faixa', sus ? 'sustentacao' : '') } }; },
+        'Faixa principal de "' + nome + '": ' + raiz.SPRINTPO.nomeDaFaixa(sus ? 'sustentacao' : 'planejado') + '.');
     },
     'dev-tirar': async function (el) {
       var nome = el.getAttribute('data-cfg-dev');
@@ -2308,6 +2318,7 @@
         if (e.target.id === 'cfg-u-nomedem') roda(CFG_ACOES['u-nomedem'], e.target);
         else if (e.target.id === 'cfg-u-v2') roda(CFG_ACOES['u-v2'], e.target);
         else if (e.target.id === 'cfg-frente') roda(CFG_ACOES['perfil-frente'], e.target);
+        else if (e.target.id === 'cfg-faixa') roda(CFG_ACOES['perfil-faixa'], e.target);
       });
       el.addEventListener('keydown', function (e) {
         if (e.key !== 'Enter' && e.key !== ' ') return;

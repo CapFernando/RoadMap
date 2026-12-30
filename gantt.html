@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="bd0439d356">
+<html lang="pt-BR" data-build="614ac831cf">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -1204,7 +1204,7 @@
 <script src="mensageria-abrir.js?v=2b19b49af3"></script>
 <script src="selo-validacao.js?v=b4c09d0a6d"></script>
 <script src="entrega-usuario.js?v=1b8aac9457"></script>
-<script src="sprint.js?v=f26bde88d1"></script>
+<script src="sprint.js?v=60767a1a98"></script>
 <script src="pausa.js?v=c70d0a1967"></script>
 <script src="ordem-kanban.js?v=7ebf61b647"></script>
 </head>
@@ -5235,6 +5235,7 @@ async function saveTask() {
     /* A marca de prioritaria nasce no inicio da sprint (Admin). Sem esta linha,
        salvar aqui a apagaria — a armadilha de sempre da lista fechada. */
     sprint_prioritaria: existing.sprint_prioritaria || null,
+    sprint_faixa:       existing.sprint_faixa || '',
     /* ESTA TELA TEM A MARCA DADOS/BI, MAS NAO TEM A LISTA DE BIs NEM A DE LINKS
        — e a lista de campos e FECHADA. Sem estas duas linhas, abrir uma demanda
        aqui e salvar apagava os BIs impactados e os links de referencia que

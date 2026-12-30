@@ -1076,7 +1076,9 @@
        total da sprint fechada (a S2-11 e a S4-11 perderam uma demanda apagada). */
     var det = {};
     ((dados || {}).melhorias || []).forEach(function (m) {
-      if (m && m.id && itens[m.id]) det[m.id] = [txt(m.codigo), pontosDe(m), txt(m.dev), trilhaDe(m)];
+      if (!m || !m.id || !itens[m.id]) return;
+      det[m.id] = [txt(m.codigo), pontosDe(m), txt(m.dev), trilhaDe(m)];
+      if (duasFaixas(r)) det[m.id].push(faixaDaDemanda(dados, m, r));
     });
     return { total: p.total, entregues: p.entregues, pct: p.pct,
              pontosTotal: p.pontosTotal, pontosEntregues: p.pontosEntregues, itens: itens, det: det };
@@ -1085,12 +1087,13 @@
   /** A demanda como estava no fechamento, para a conta da sprint fechada:
    *  pontos, dev e trilha da foto; o resto (etapa, título) é o de hoje. A que
    *  foi APAGADA volta como um registro mínimo, para não sumir do total. */
-  function comoNaFoto(m, id, det) {
+  function comoNaFoto(m, id, det, rotulo) {
     var d = det && det[id];
     var o = Object.assign({}, m || { id: id, codigo: d ? d[0] : id, titulo: '(apagada depois do fechamento)', apagada: true });
     if (d) {
       o.poker_pontos = d[1]; o.dev = d[2];
       o.dados_bi = d[3] === 'dados_bi';
+      if (d[4]) o.sprint_faixa = txt(rotulo) + ':' + d[4];
     }
     return o;
   }
@@ -1295,6 +1298,13 @@
         (pa.itens[k] || []).forEach(function (m) { if (m && m.id) ab[m.id] = 1; });
       });
       reg.abertura = { em: dia, itens: ab };
+      if (duasFaixas(r)) {
+        // A faixa de cada uma no início: mudar o tipo do card depois não mexe na conta.
+        var fx = {};
+        ((dados || {}).melhorias || []).forEach(function (m) { if (m && ab[m.id]) fx[m.id] = faixaDaDemanda({}, m, r); });
+        reg.abertura.faixas = fx;
+        reg.abertura.reserva = { pct: reservaValida((opts || {}).reserva), capacidade: (opts || {}).capacidade || {} };
+      }
     }
     var dem = demandasDaSprint(dados, r);
     return { ok: true, demandas: dem.length,
@@ -2254,12 +2264,12 @@
       ((dados || {}).melhorias || []).forEach(function (m) {
         if (!m || !m.id || !foto[m.id]) return;
         vistos[m.id] = true;
-        var c = comoNaFoto(m, m.id, det);
+        var c = comoNaFoto(m, m.id, det, r);
         if (daTrilha(c, trilha)) lista.push(c);
       });
       Object.keys(foto).forEach(function (id) {
         if (vistos[id]) return;
-        var c = comoNaFoto(null, id, det);
+        var c = comoNaFoto(null, id, det, r);
         if (daTrilha(c, trilha)) lista.push(c);
       });
       return lista;
@@ -2311,12 +2321,116 @@
   function separadorDaSprint(dados, rotulo) {
     var ab = aberturaDe(dados, rotulo);
     if (!ab) return null;
-    var ja = jaContadas(dados, rotulo);
+    var ja = jaContadas(dados, rotulo), dupla = duasFaixas(rotulo);
     return function (m, pausada) {
-      return pausada ? 'pausada' : ja[m.id] ? 'reentrega' : ab[m.id] ? 'previsto' : 'meio';
+      return pausada ? 'pausada' : ja[m.id] ? 'reentrega'
+        : (dupla ? faixaDaDemanda(dados, m, rotulo) === 'planejado' : ab[m.id]) ? 'previsto' : 'meio';
     };
   }
+
+  /* ═══ AS DUAS FAIXAS DA SPRINT (30/12/2026) ════════════════════════════════
+   *
+   * "Preciso ter dois controles de sprint, talvez uma dentro da outra: uma para
+   *  projetos e de fato planejado e uma à parte de sustentação e time que pega
+   *  demandas por fora." / "Não mude o comportamento e resultados atuais. Será
+   *  válido para a próxima sprint."
+   *
+   * A SPRINT CONTINUA UMA SÓ (datas, início e fechamento). O que se separa, da
+   * S1-01-2027 em diante, é a conta:
+   *   'planejado'   — o que estava na sprint ao iniciar e não é sustentação sem
+   *                   projeto. É o % da sprint.
+   *   'sustentacao' — a sustentação sem projeto e tudo que entrou depois do
+   *                   início. Mede volume, tempo e quanto da reserva foi usado.
+   * Antes de iniciar, a faixa é a do tipo; ao iniciar, ela fica gravada na lista
+   * de abertura, com a reserva. Só o produto troca a faixa de um card
+   * (`sprint_faixa`, "<sprint>:<faixa>"), e a troca vale só naquela sprint.
+   * Nos `grupos` do placar, 'previsto' é o Planejado e 'meio' é a outra faixa. */
+  var FAIXAS_DESDE = 'S1-01-2027';
+  var FAIXAS = [{ k: 'planejado', nome: 'Planejado' }, { k: 'sustentacao', nome: 'Sustentação e por fora' }];
+  var RESERVA_PADRAO = 40;   // % da capacidade
+  function duasFaixas(rotulo) {
+    var r = txt(rotulo);
+    return rotuloValido(r) && chaveOrdem(r) >= chaveOrdem(FAIXAS_DESDE);
+  }
+  function nomeDaFaixa(k) { var f = FAIXAS.filter(function (x) { return x.k === k; })[0]; return f ? f.nome : ''; }
+  function reservaValida(v) {
+    var n = v === '' || v == null ? NaN : Number(v);
+    return n >= 0 && n <= 100 ? Math.round(n) : RESERVA_PADRAO;
+  }
+  /** A faixa que o produto escolheu para o card NESTA sprint, ou ''. */
+  function faixaEscolhida(m, rotulo) {
+    var v = txt((m || {}).sprint_faixa).split(':');
+    return v[0] === txt(rotulo) && nomeDaFaixa(v[1]) ? v[1] : '';
+  }
+  /** A faixa da demanda na sprint; '' quando a sprint não usa as duas faixas. */
+  function faixaDaDemanda(dados, m, rotulo) {
+    var r = txt(rotulo) || doPO(m);
+    if (!m || !duasFaixas(r)) return '';
+    var escolha = faixaEscolhida(m, r);
+    if (escolha) return escolha;
+    var a = (registroDe(dados, r) || {}).abertura;
+    if (a && a.itens) {
+      if (!a.itens[m.id]) return 'sustentacao';            // entrou depois do início
+      if (a.faixas && nomeDaFaixa(a.faixas[m.id])) return a.faixas[m.id];
+    }
+    return txt(m.tipo) === 'sustentacao' && !txt(m.projeto_id) ? 'sustentacao' : 'planejado';
+  }
+  /** O produto troca a faixa do card na sprint em que ele está. '' = automática. */
+  function mudarFaixa(dados, m, faixa) {
+    var r = doPO(m), k = txt(faixa);
+    if (!duasFaixas(r)) return { ok: false, erro: 'As duas faixas valem a partir da ' + rotuloCurto(FAIXAS_DESDE) + ' de 2027.' };
+    if (estaFechada(dados, r)) return { ok: false, erro: 'A sprint ' + rotuloCurto(r) + ' já foi fechada.' };
+    if (k && !nomeDaFaixa(k)) return { ok: false, erro: 'Faixa inválida.' };
+    var novo = k ? r + ':' + k : '';
+    if (novo === txt(m.sprint_faixa)) return { ok: false, erro: 'O card já está assim.' };
+    m.sprint_faixa = novo;
+    return { ok: true, faixa: faixaDaDemanda(dados, m, r) };
+  }
+  /** A faixa principal da pessoa, do cadastro; sem marcação, Planejado. */
+  function faixaDaPessoa(dados, nome) {
+    var p = ((dados || {}).devs_perfil || {})[txt(nome)];
+    return p && p.faixa === 'sustentacao' ? 'sustentacao' : 'planejado';
+  }
+  /** Os pontos de capacidade por trilha, para gravar a reserva ao iniciar. */
+  function capacidadeDoInicio(dados, rotulo, o) {
+    var c = {};
+    capacidadePorTrilha(dados, rotulo, o).forEach(function (g) { c[g.k] = g.capacidade; });
+    return c;
+  }
+  /** { pct, pontos, usado, pctUsado, estourou } — `usado` em pontos; null sem reserva gravada. */
+  function reservaDaSprint(dados, rotulo, trilha, usado) {
+    var a = (registroDe(dados, rotulo) || {}).abertura, rv = a && a.reserva;
+    if (!duasFaixas(rotulo) || !rv) return null;
+    var cap = 0, t = txt(trilha);
+    Object.keys(rv.capacidade || {}).forEach(function (k) { if (!t || k === t) cap += Number(rv.capacidade[k]) || 0; });
+    var pct = reservaValida(rv.pct), pontos = Math.round(cap * pct / 100), u = Number(usado) || 0;
+    return { pct: pct, pontos: pontos, usado: u, pctUsado: pontos ? Math.round(u / pontos * 100) : null, estourou: u > pontos };
+  }
+  /** O TEMPO DE ATENDIMENTO: dias corridos do pedido (`criado_em`) até a ida para
+   *  validação ou a conclusão, na mediana — um card antigo não puxa o número. */
+  function tempoDeAtendimento(itens) {
+    var d = (itens || []).map(function (m) {
+      var de = iso(m.criado_em), ate = idaQueConta(m) || iso(m.concluido_em);
+      return de && ate && ate >= de ? Math.round((Date.parse(ate) - Date.parse(de)) / 864e5) : null;
+    }).filter(function (x) { return x !== null; }).sort(function (a, b) { return a - b; });
+    var n = d.length, k = Math.floor(n / 2);
+    return { n: n, dias: n ? (n % 2 ? d[k] : (d[k - 1] + d[k]) / 2) : null };
+  }
+  /** "usou 120 de 252 pts da reserva (48%)" */
+  function textoDaReserva(p) {
+    var v = p && p.reserva;
+    if (!v) return '';
+    return 'usou ' + v.usado + ' de ' + v.pontos + ' pts da reserva' + (v.pctUsado === null ? '' : ' (' + v.pctUsado + '%)') +
+      (v.estourou ? ' · reserva estourada em ' + (v.usado - v.pontos) + ' pts' : '');
+  }
   function contaNoPlacar(g) { return g === 'previsto' || g === 'meio'; }
+  /** Os grupos que somam no placar pedido. Nas sprints de duas faixas o padrão é
+   *  só o Planejado; `opts.faixa`: 'sustentacao' ou 'ambas'. */
+  function somaNaFaixa(g, rotulo, opts) {
+    if (!duasFaixas(rotulo)) return contaNoPlacar(g);
+    var f = txt((opts || {}).faixa);
+    return f === 'ambas' ? contaNoPlacar(g) : g === (f === 'sustentacao' ? 'meio' : 'previsto');
+  }
   function grupoVazio() { return { total: 0, entregues: 0, pontosTotal: 0, pontosEntregues: 0, itens: [] }; }
 
   /** O PLACAR. */
@@ -2335,7 +2449,7 @@
         var x = p.grupos[g];
         x.total += 1; x.pontosTotal += pts; x.itens.push(m);
         if (ent) { x.entregues += 1; x.pontosEntregues += pts; }
-        if (!contaNoPlacar(g)) return;
+        if (!somaNaFaixa(g, q.rotulo, opts)) return;
         p.itens[k].push(m); p[k] += 1; p.total += 1; p.pontosTotal += pts;
         if (!pts) p.semPontuacao += 1;
         if (k === 'validados') p.pontosValidados += pts;
@@ -2346,12 +2460,19 @@
     p.pontosEntregues = p.pontosValidados + p.pontosAguardando;
     p.pct = p.total ? Math.round(p.entregues / p.total * 100) : 0;
     p.pctPontos = p.pontosTotal ? Math.round(p.pontosEntregues / p.pontosTotal * 100) : null;
+    if (duasFaixas(q.rotulo)) {
+      p.duasFaixas = true;
+      p.reserva = reservaDaSprint(dados, q.rotulo, trilha, p.grupos.meio.pontosTotal);
+      p.atendimento = tempoDeAtendimento(q.itens.validados.concat(q.itens.aguardando).filter(function (m) { return separa(m, false) === 'meio'; }));
+    }
     return p;
   }
   /** "previsto 9 de 60 · entraram depois 28 de 51": as duas partes da conta. */
   function textoDaConta(p) {
     if (!p || !p.grupos) return '';
     var g = p.grupos;
+    if (p.duasFaixas) return 'planejado ' + g.previsto.entregues + ' de ' + g.previsto.total + ' · sustentação e por fora ' + g.meio.entregues + ' de ' + g.meio.total +
+      (p.reserva ? ', ' + textoDaReserva(p) : '');
     return 'previsto ' + g.previsto.entregues + ' de ' + g.previsto.total + ' · entraram depois ' + g.meio.entregues + ' de ' + g.meio.total;
   }
   /** "Fora da conta: ..." — o que o placar deixou ao lado, em texto. */
@@ -2486,6 +2607,13 @@
           return;
         }
         a.total += 1; a.pontosTotal += pts / qn;
+        if (separa && duasFaixas(r)) {
+          // Os totais da pessoa são das duas faixas; `faixas` diz quanto é de cada uma.
+          var fa = (a.faixas = a.faixas || { planejado: { total: 0, entregues: 0, pontosTotal: 0 }, sustentacao: { total: 0, entregues: 0, pontosTotal: 0 } })[
+            separa(m, false) === 'previsto' ? 'planejado' : 'sustentacao'];
+          fa.total += 1; fa.pontosTotal += pts / qn;
+          if (sit === 'entregue' || sit === 'aguardando') fa.entregues += 1;
+        }
         if (sit === 'entregue') { a.validados += 1; a.pontos += pts / qn; a.pontosEnt = (a.pontosEnt || 0) + pts / qn; }
         else if (sit === 'aguardando') { a.aguardando += 1; a.pontosEnt = (a.pontosEnt || 0) + pts / qn; }
         else if (sit === 'pausada') { a.pausadas += 1; a.pontosEnt = (a.pontosEnt || 0) + pts / qn; }   // pausada = entregue, pontos tambem (13/11)
@@ -2528,6 +2656,10 @@
                pontosTotal: Math.round(a.pontosTotal), dupla: !!a.dupla,
                pct: a.total ? Math.round(ent / a.total * 100) : 0 };
       if (regraNova) o.entregues = ent;
+      if (a.faixas) {
+        ['planejado', 'sustentacao'].forEach(function (k) { a.faixas[k].pontosTotal = Math.round(a.faixas[k].pontosTotal); });
+        o.faixas = a.faixas; o.faixaPrincipal = faixaDaPessoa(dados, a.nome);
+      }
       if (a.extra) { o.extra = a.extra; o.extraEntregues = a.extraEntregues || 0; }
       return o;
     }).sort(function (x, y) {
@@ -2567,7 +2699,7 @@
               itens: { aprovadas: [], validacao: [], pausadas: [], andamento: [], planejado: [], outras: [] },
               fora: { andamento: vazio(), planejado: vazio(), validacao: vazio() } };
     if (!rotuloValido(r)) return o;
-    var p = placarDaSprint(dados, r, etapaDe), naConta = {};
+    var p = placarDaSprint(dados, r, etapaDe, '', { faixa: 'ambas' }), naConta = {};   // o trabalho da pessoa é das duas faixas
     var poe = function (k) { return function (m) {
       if (!meu(m)) return;
       var g = k || GRUPO[et(m)];
@@ -2908,14 +3040,18 @@
     r = agora;
     for (k = 0; k < depois; k++) { r = sprintSeguinte(r, feriados); if (!r) break; rot.push(r); }
     return rot.map(function (s) {
-      var f = faixaDaSprint(s, feriados) || {}, p = placarDaSprint(dados, s, etapaDe, o.trilha || '');
+      var f = faixaDaSprint(s, feriados) || {}, p = placarDaSprint(dados, s, etapaDe, o.trilha || ''), g = p.duasFaixas ? p.grupos : null;
       return { rotulo: s, de: f.de || '', ate: f.ate || '', agora: s === agora, passada: !!f.ate && f.ate < iso(hoje),
-               situacao: situacaoDaSprint(dados, s), demandas: p.total, pontos: p.pontosTotal, pct: p.pct };
+               situacao: situacaoDaSprint(dados, s), demandas: g ? g.previsto.total + g.meio.total : p.total,
+               pontos: g ? g.previsto.pontosTotal + g.meio.pontosTotal : p.pontosTotal, pct: p.pct };
     });
   }
 
   var api = {
     linhaDasSprints: linhaDasSprints,
+    FAIXAS_DESDE: FAIXAS_DESDE, FAIXAS: FAIXAS, RESERVA_PADRAO: RESERVA_PADRAO, duasFaixas: duasFaixas, nomeDaFaixa: nomeDaFaixa,
+    faixaDaDemanda: faixaDaDemanda, faixaEscolhida: faixaEscolhida, mudarFaixa: mudarFaixa, faixaDaPessoa: faixaDaPessoa,
+    capacidadeDoInicio: capacidadeDoInicio, reservaDaSprint: reservaDaSprint, textoDaReserva: textoDaReserva,
     TRILHAS: TRILHAS,
     CORES_SPRINT: CORES_SPRINT,
     corDaSprint: corDaSprint,

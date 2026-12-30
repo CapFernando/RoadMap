@@ -34545,6 +34545,87 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        'a tela guarda a base do servidor sem a fila por cima, e e ela que serve de "antes" no pre-voo');
   }
 
+  // ═══ AS DUAS FAIXAS DA SPRINT (30/12/2026) ═════════════════════════════
+  {
+    console.log('\n== As duas faixas da sprint: Planejado x Sustentacao e por fora ==');
+    const S = require('./sprint.js'), AC = require('./axis-acoes.js'), igual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const R = 'S1-01-2027', R5 = 'S5-12-2026', et = (m) => m.status_planejamento;
+    const card = (id, sp, x) => Object.assign({ id, codigo: 'AX-' + id, titulo: id, dev: 'Ana', tipo: 'evolucao', poker_pontos: 3, status_planejamento: 'planejado',
+      criado_em: '2027-01-01', sprint_po: sp, sprint_po_em: '2026-12-30', sprint_po_historico: [{ sprint: sp, em: '2026-12-30' }] }, x);
+    const monta = (sp) => ({ feriados: [], sprints: [], devs_perfil: { Bia: { faixa: 'sustentacao' } }, melhorias: [
+      card('evo', sp), card('proj', sp, { tipo: 'sustentacao', projeto_id: 'p1' }), card('sus', sp, { tipo: 'sustentacao', dev: 'Bia' }), card('semtipo', sp, { tipo: '' })] });
+    const inicia = (sp, dia, o) => { const D = monta(sp); const r = S.iniciar(D, sp, 'PO', dia, Object.assign({ etapaDe: et }, o)); return { D, r }; };
+    const entregue = (m) => Object.assign(m, { status_planejamento: 'validacao', primeira_validacao_em: '2027-01-05', ultima_validacao_em: '2027-01-05', entregue_em: '2027-01-05' });
+
+    // Ate a S5-12 nada muda: sem faixa, sem reserva, e o % com o previsto e o que entrou.
+    const v = inicia(R5, '2026-12-28', { reserva: 10, capacidade: { tecnologia: 100 } }).D;
+    v.melhorias.push(card('tarde', R5, { tipo: 'evolucao' }));
+    const p5 = S.placarDaSprint(v, R5, et, '');
+    ok(!S.duasFaixas(R5) && !S.duasFaixas('S4-12-2026') && S.duasFaixas(R) && S.duasFaixas('S2-02-2027') &&
+       p5.total === 5 && !p5.duasFaixas && !p5.reserva && !v.sprints[0].abertura.reserva && !v.sprints[0].abertura.faixas &&
+       S.faixaDaDemanda(v, v.melhorias[0], R5) === '' && !S.mudarFaixa(v, v.melhorias[0], 'planejado').ok && /^previsto /.test(S.textoDaConta(p5)) &&
+       !S.rankingDaSprint(v, R5, et, '')[0].faixas, 'ate a S5-12 a sprint continua com uma conta so, inclusive o texto e o registro');
+
+    // Montando: a conta de sempre. Iniciada: o % e so do Planejado.
+    const m0 = monta(R);
+    ok(S.placarDaSprint(m0, R, et, '').total === 4 && S.faixaDaDemanda(m0, m0.melhorias[2]) === 'sustentacao' && S.faixaDaDemanda(m0, m0.melhorias[1]) === 'planejado',
+       'antes de iniciar, a faixa sai do tipo: sustentacao sem projeto por fora, a de projeto no Planejado');
+    const { D } = inicia(R, '2027-01-04', { reserva: 50, capacidade: { tecnologia: 12, dados_bi: 8 } });
+    const id = (x) => D.melhorias.find((m) => m.id === x);
+    D.melhorias.push(card('tarde', R, { dev: 'Bia', poker_pontos: 8 }));
+    entregue(id('evo')); entregue(id('tarde'));
+    const p = S.placarDaSprint(D, R, et, ''), pS = S.placarDaSprint(D, R, et, '', { faixa: 'sustentacao' }), pA = S.placarDaSprint(D, R, et, '', { faixa: 'ambas' });
+    ok(p.duasFaixas && p.total === 3 && p.entregues === 1 && p.pct === 33 && pS.total === 2 && pS.entregues === 1 && pA.total === 5 && pA.entregues === 2,
+       'o % da sprint conta so o Planejado; a outra faixa tem a propria conta e as duas somam a sprint', JSON.stringify([p.total, p.pct, pS.total, pA.total]));
+    ok(p.reserva.pontos === 10 && p.reserva.usado === 11 && p.reserva.estourou && /reserva estourada em 1 pts/.test(S.textoDaConta(p)) &&
+       S.placarDaSprint(D, R, et, 'dados_bi').reserva.pontos === 4 && p.atendimento.n === 1 && p.atendimento.dias === 4,
+       'a reserva mede os pontos por fora, avisa quando estoura, e o atendimento conta do pedido a entrega', JSON.stringify([p.reserva, p.atendimento]));
+
+    // Burlas: trocar o tipo depois do inicio nao tira o card do %.
+    id('evo').tipo = 'sustentacao'; id('proj').projeto_id = ''; id('sus').tipo = 'evolucao';
+    ok(S.placarDaSprint(D, R, et, '').total === 3 && S.faixaDaDemanda(D, id('sus')) === 'sustentacao', 'mudar o tipo ou o projeto depois do inicio nao muda a faixa');
+    // A troca do produto vale so nesta sprint.
+    ok(S.mudarFaixa(D, id('tarde'), 'planejado').ok && S.placarDaSprint(D, R, et, '').total === 4 && !S.mudarFaixa(D, id('tarde'), 'planejado').ok &&
+       !S.mudarFaixa(D, id('tarde'), 'xx').ok && S.faixaEscolhida(id('tarde'), 'S2-01-2027') === '' && S.mudarFaixa(D, id('tarde'), '').ok &&
+       S.placarDaSprint(D, R, et, '').total === 3, 'o produto troca a faixa do card e pode voltar para a automatica; a escolha nao segue para a sprint seguinte');
+
+    // Pessoa: o trabalho das duas faixas aparece, com a divisao e a faixa principal.
+    const bia = S.rankingDaSprint(D, R, et, '').find((x) => x.nome === 'Bia'), ana = S.rankingDaSprint(D, R, et, '').find((x) => x.nome === 'Ana');
+    const rs = S.resumoDaPessoa(D, R, (m) => m.dev === 'Bia', et);
+    ok(bia.total === 2 && bia.faixas.sustentacao.total === 2 && bia.faixas.planejado.total === 0 && bia.faixaPrincipal === 'sustentacao' &&
+       ana.faixaPrincipal === 'planejado' && rs.total === 2 && rs.entregues === 1 && rs.pontosTotal === bia.pontosTotal,
+       'quem atende por fora nao some: a pessoa ve as duas faixas, e o resumo bate com o ranking', JSON.stringify([bia, rs.total]));
+
+    // Fechamento: a conta apresentada nao muda depois, nem trocando a faixa do card.
+    const dec = {}; S.balancoDaSprint(D, R, et).pendentes.forEach((m) => { dec[m.id] = { destino: 'S2-01-2027', motivo: 'dependeu de terceiro para concluir' }; });
+    const antes = S.placarDaSprint(D, R, et, ''), f = S.fechar(D, R, 'PO', '2027-01-11', dec, et), dep = S.placarDaSprint(D, R, et, '');
+    id('tarde').sprint_faixa = R + ':planejado'; id('evo').sprint_faixa = R + ':sustentacao';
+    const dep2 = S.placarDaSprint(D, R, et, '');
+    ok(f.ok && [dep, dep2].every((x) => x.total === antes.total && x.pct === antes.pct && x.grupos.meio.total === antes.grupos.meio.total) && !S.mudarFaixa(D, Object.assign({}, id('tarde'), { sprint_po: R }), '').ok,
+       'fechada, cada faixa fica como foi apresentada', JSON.stringify([antes.pct, dep.pct, dep2.pct, f.erro]));
+    ok(inicia(R, '2027-01-04').D.sprints[0].abertura.reserva.pct === 40 && inicia(R, '2027-01-04', { reserva: 0 }).D.sprints[0].abertura.reserva.pct === 0 &&
+       inicia(R, '2027-01-04', { reserva: '140' }).D.sprints[0].abertura.reserva.pct === 40, 'a reserva nasce em 40%, aceita zero e nao aceita valor fora de 0 a 100');
+
+    // So o produto: na regra da tela e no Worker, de ponta a ponta.
+    const D2 = inicia(R, '2027-01-04').D, m2 = D2.melhorias[0];
+    ok(!AC.REGRAS.faixa(m2, { faixa: 'sustentacao' }, { D: D2, dono: false, R: { SPRINTPO: S } }).ok && igual(AC.REGRAS.faixa(m2, { faixa: 'sustentacao' }, { D: D2, dono: true, R: { SPRINTPO: S } }).patch, { sprint_faixa: R + ':sustentacao' }) && !m2.sprint_faixa,
+       'na tela so o produto troca a faixa, e o card so muda depois de gravar');
+    const W2 = fs.readFileSync(__dirname + '/cloudflare-worker/worker.js', 'utf8');
+    const trava = new Function(corpo(W2, 'function travaSprintDoPO(recebido, servidor, papel) {') + '\nreturn travaSprintDoPO;')();
+    const servidor = () => ({ melhorias: [{ id: 'a', sprint_po: R, sprint_faixa: R + ':planejado' }, { id: 'b', sprint_po: R }] });
+    const rec = { melhorias: [{ id: 'a', sprint_po: R }, { id: 'b', sprint_po: R, sprint_faixa: R + ':sustentacao' }, { id: 'nova', sprint_faixa: R + ':planejado' }] };
+    const rev = trava(rec, servidor(), false), livre = { melhorias: [{ id: 'b', sprint_po: R, sprint_faixa: R + ':sustentacao' }] };
+    ok(rev.length === 3 && rec.melhorias[0].sprint_faixa === R + ':planejado' && !('sprint_faixa' in rec.melhorias[1]) && !('sprint_faixa' in rec.melhorias[2]) &&
+       trava(livre, servidor(), true).length === 0 && livre.melhorias[0].sprint_faixa === R + ':sustentacao',
+       'no servidor, quem nao e do produto nao troca, nao apaga e nao cria card com faixa escolhida', JSON.stringify(rev));
+    const pres = new Function(corpo(W2, 'function preservaAbertura(recebido, servidor) {') + '\nreturn preservaAbertura;')();
+    const sv = { sprints: JSON.parse(JSON.stringify(D2.sprints)) }, mexido = { sprints: JSON.parse(JSON.stringify(D2.sprints)) };
+    mexido.sprints[0].abertura.reserva.pct = 90; mexido.sprints[0].abertura.faixas.sus = 'planejado';
+    ok(pres(mexido, sv) === 1 && igual(mexido.sprints, sv.sprints), 'a reserva e as faixas do inicio nao mudam depois de gravadas');
+    ok(/sprint_faixa:\s+'faixa da sprint'/.test(W2) && ['admin.html', 'gantt.html'].every((t) => /sprint_faixa:\s*existing\.sprint_faixa/.test(fs.readFileSync(__dirname + '/' + t, 'utf8'))),
+       'a troca de faixa entra no historico, e salvar o card nas telas antigas nao a apaga');
+  }
+
   Promise.all(pendentes).then(() => {
     console.log('\n' + (falhas ? falhas + ' INVARIANTE(S) VIOLADA(S)' : 'todas as invariantes de pe'));
     process.exit(falhas ? 1 : 0);
