@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="69a38c503b">
+<html lang="pt-BR" data-build="9a9e75709e">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -1699,7 +1699,7 @@
 <script src="selo-validacao.js?v=b4c09d0a6d"></script>
 <script src="devolucao.js?v=c9fa82ae51"></script>
 <script src="entrega-usuario.js?v=1b8aac9457"></script>
-<script src="sprint.js?v=4fe0fbc38f"></script>
+<script src="sprint.js?v=f26bde88d1"></script>
 <script src="ordem-kanban.js?v=7ebf61b647"></script>
 </head>
 <body>
@@ -6917,6 +6917,10 @@ function populateDevSelect(currentVal) {
     manual.style.display = 'none';
     manual.value = '';
   }
+  // Trocar o responsável é do produto (30/12/2026); o servidor recusa igual.
+  const editando = !!(document.getElementById('m-id') || {}).value;
+  sel.disabled = manual.disabled = editando && !SPRINTPO.ehDonoDaSprint(_eu);
+  sel.title = sel.disabled ? SPRINTPO.SO_PRODUTO_TROCA_DEV : '';
 }
 
 function onDevSelectChange() {
@@ -10707,6 +10711,7 @@ function renderGerSprint() {
 async function sprDirecionar(id, nome) {
   const m = (state.melhorias || []).find(x => x.id === id);
   if (!m || !nome) return;
+  if (!SPRINTPO.ehDonoDaSprint(_eu)) { toast(SPRINTPO.SO_PRODUTO_TROCA_DEV, 'err'); renderAll(); return; }
   const antes = m.dev || '';
   m.dev = nome;
   _dirtyMelhoriaIds.add(m.id);

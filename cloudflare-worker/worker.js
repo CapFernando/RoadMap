@@ -2745,6 +2745,58 @@ function nascendoForaDoBacklog(recebido, servidor) {
   return ajustadas;
 }
 
+/* ═══ O RESPONSAVEL E DO PRODUTO (30/12/2026) ══════════════════════════════
+ *
+ * "Os devs conseguem abrir task e cai em backlog para eles mesmos; para alterar
+ *  para outro dev e sprint dependem do produto. Garanta via interface e api."
+ *
+ * Trocar o responsavel de demanda que ja existe e so de quem e dono da sprint.
+ * Passa sem ele um caso: a demanda SEM dono que a pessoa pega para si (a fila do
+ * time). RECUSA, e nao reverte: quem trocou precisa saber que nao trocou.
+ * Copia de `SPRINTPO.trocaDeResponsavel`, com invariante rodando as duas. */
+const SO_PRODUTO_TROCA_DEV = 'Só o time de produto troca o responsável de uma demanda. Peça ao PM/PO.';
+function nomesDaConta(ident) {
+  const u = (ident && ident.usuario) || null;
+  if (!u) return null;   // senha compartilhada: nao ha nome para conferir
+  return [...String(u.nome_demandas || '').split(/[\/,;]/), nomeDemandasDoEmail(u.email || '', String(u.nome || '')), String(u.nome || '')]
+    .map(x => String(x || '').trim()).filter(Boolean);
+}
+function chaveDoResponsavel(dev) {
+  return String(dev || '').split(/[\/,;]/).map(normaNomeQa).filter(Boolean).sort().join('|');
+}
+function trocaDeResponsavel(antes, depois, produto, meus) {
+  const de = chaveDoResponsavel(antes), para = chaveDoResponsavel(depois);
+  if (produto || de === para) return false;
+  if (de) return true;
+  return !!meus && !meus.map(chaveDoResponsavel).includes(para);
+}
+function trocandoResponsavel(recebido, servidor, ident) {
+  if (!recebido || !Array.isArray(recebido.melhorias)) return [];
+  const produto = ehDonoDaSprint(ident), meus = nomesDaConta(ident);
+  const antes = new Map();
+  for (const m of (servidor && servidor.melhorias) || []) if (m && m.id) antes.set(m.id, m);
+  return recebido.melhorias.filter(m => m && antes.has(m.id) && trocaDeResponsavel(antes.get(m.id).dev, m.dev, produto, meus))
+    .map(m => ({ id: m.id, codigo: m.codigo || m.id, dev: antes.get(m.id).dev || '' }));
+}
+function recusaTrocaDeResponsavel(presos, headers) {
+  if (!presos.length) return null;
+  return json({ error: 'responsavel_do_produto', codigos: presos.map(p => p.codigo), demandas: presos,
+                detail: SO_PRODUTO_TROCA_DEV + ' (' + presos.map(p => p.codigo).join(', ') + ')' }, 403, headers);
+}
+/** O que o dev abre nasce no nome dele, tambem o vinculo aberto para outra pessoa. */
+function nascendoParaOutroDev(recebido, servidor, ident) {
+  const meus = nomesDaConta(ident);
+  if (!meus || !recebido || !Array.isArray(recebido.melhorias)) return [];
+  const antes = new Set(((servidor && servidor.melhorias) || []).filter(m => m && m.id).map(m => m.id));
+  const proprios = meus.map(chaveDoResponsavel), ajustadas = [];
+  for (const m of recebido.melhorias) {
+    if (!m || !m.id || antes.has(m.id) || proprios.includes(chaveDoResponsavel(m.dev))) continue;
+    m.dev = nomeNaDemanda(ident);
+    ajustadas.push(m.codigo || m.titulo || m.id);
+  }
+  return ajustadas;
+}
+
 function travaSprintDoPO(recebido, servidor, papel) {
   // `true` = dono da sprint (ver `ehDonoDaSprint`); a string 'admin' segue
   // valendo para quem chama pelo papel.
@@ -9692,6 +9744,18 @@ async function rotear(request, env, _histFila) {
            chamada que move para `em_andamento` e registra o inicio no mesmo
            corpo tem de passar, e olhando o estado final ela travaria. */
         const etapaAntes = String(m.status_planejamento || '');
+        /* RESPONSAVEL E SPRINT SAO DO PRODUTO (30/12/2026): eram ignorados em
+           silencio quando vinha outro campo junto. `dev` igual ao da demanda ou
+           ao de quem chama e identificacao, e nao troca. */
+        const pedeDev = body.dev !== undefined && chaveDoResponsavel(body.dev) !== chaveDoResponsavel(m.dev) &&
+                        !(nomesDaConta(ident) || [eu]).map(chaveDoResponsavel).includes(chaveDoResponsavel(body.dev));
+        const pedeSprint = body.sprint_po !== undefined && !soLivre &&
+                           String(body.sprint_po || '').trim() !== String(m.sprint_po || '').trim();
+        if (pedeDev || pedeSprint) {
+          return json({ error: pedeDev ? 'responsavel_do_produto' : 'sprint_do_produto', codigos: [m.codigo || m.id],
+                        detail: (pedeDev ? SO_PRODUTO_TROCA_DEV : 'Só o time de produto define a sprint de uma demanda. Peça ao PM/PO.') +
+                                ' Por esta rota esses campos não mudam: o PM/PO altera pela tela. Nada foi gravado.' }, 403, headers);
+        }
         /* Lista fechada, de proposito. DEV e PONTOS ficam FORA: sao decisao de
            planejamento, e abrir isso pela API tiraria do PM/PO o controle do
            funil sem ninguem perceber. A ETAPA entra so ate `em_andamento`.
@@ -11514,7 +11578,13 @@ async function rotear(request, env, _histFila) {
        * responsavel, nas duas telas e aqui. Forcar na entrada e dizer na
        * resposta e melhor do que aceitar `em_andamento` e mover em silencio —
        * quem automatiza veria a etapa mudar sozinha e nao saberia por que. */
-      const semDono = body.dev === null || body.sem_dono === true;
+      /* O QUE O DEV ABRE E DELE (30/12/2026): sem dono, ou no nome de outro, so o
+         produto. A conta sem nome (senha compartilhada) segue como estava. */
+      const devIdentificado = String(ident.papel || '') === 'dev' && !!ident.usuario;
+      const pediuSemDono = body.dev === null || body.sem_dono === true;
+      const semDono = pediuSemDono && !devIdentificado;
+      const pediuOutroDev = devIdentificado && (pediuSemDono ||
+        (!!String(body.dev || '').trim() && !nomesDaConta(ident).map(chaveDoResponsavel).includes(chaveDoResponsavel(body.dev))));
       const devNomeCru = semDono ? '' : (nomeNaDemanda(ident) || limpaTexto(body.dev, 80));
       // A conta ROBO nao tem task: o dono e o `DEV_DO_ROBO` (ver `corrigeDevRobo`).
       const devNome = (DEV_DO_ROBO && ehRobo(devNomeCru)) ? DEV_DO_ROBO : devNomeCru;
@@ -11685,6 +11755,9 @@ async function rotear(request, env, _histFila) {
                     ...((!donoNova && !semDono && spPedido !== 'backlog')
                       ? { aviso: 'Demanda aberta no backlog: so o PM/PO coloca demanda em ' +
                                  'outra etapa e na sprint.' } : {}),
+                    ...(pediuOutroDev ? { aviso_responsavel: 'A demanda ficou no seu nome: ' + SO_PRODUTO_TROCA_DEV } : {}),
+                    ...(String(body.sprint_po || '').trim()
+                      ? { aviso_sprint: 'A demanda nasce fora da sprint: quem define a sprint é o PM/PO.' } : {}),
                     impacto: salva.impacto || '', urgencia: salva.urgencia || '',
                     ...((!salva.impacto || !salva.urgencia)
                       ? { aviso_classificacao: 'Informe impacto (baixo|medio|alto) e urgencia ' +
@@ -12921,6 +12994,8 @@ async function rotear(request, env, _histFila) {
          oito pessoas: sem isto, qualquer uma delas repassava, iniciava e
          fechava sprint pelo Admin ou pelo Gantt. */
       const _donoPub = ehDonoDaSprint(_ident);
+      const trocaPub = recusaTrocaDeResponsavel(trocandoResponsavel(data, antesPub, _ident), headers);
+      if (trocaPub) return trocaPub;
       const sprintsRevPub = travaSprintDoPO(data, antesPub, _donoPub);
       const nascidasNoBacklogPub = _donoPub ? [] : nascendoForaDoBacklog(data, antesPub);
       // O que volta e DITO (22/12/2026): a tela dizia "em curso" e a sprint nao iniciava.
@@ -13284,6 +13359,9 @@ async function rotear(request, env, _histFila) {
         const c = _casoAntes.get(m.id);
         if (c === undefined) delete m.caso_uso; else m.caso_uso = c;
       }
+      const trocaDev = recusaTrocaDeResponsavel(trocandoResponsavel({ melhorias: _todasDev }, antesDev, _ident), headers);
+      if (trocaDev) return trocaDev;
+      const responsaveisRevertidos = _papelDev === 'dev' ? nascendoParaOutroDev(data, antesDev, _ident) : [];
       const nascidasNoBacklogDev = _donoDev ? [] : nascendoForaDoBacklog(data, antesDev);
       // NO MAXIMO 10 NA FILA DO DEV (10/12/2026): abrir a 11a e recusado.
       const alemDaFila = abrindoAlemDaFila(data, antesDev, _papelDev, sprintDaDataW(hojeBR(), feriadosSetW(antesDev)));
@@ -13556,6 +13634,7 @@ async function rotear(request, env, _histFila) {
                     git_sem_codigo: ((tgDev && tgDev.avisos) || []).map(a => a.codigo),
                     solicitantes_revertidos: solicitantesRevertidos,
                     sprints_revertidas: sprintsRevertidas,
+                    responsaveis_revertidos: responsaveisRevertidos,
                     nascidas_no_backlog: nascidasNoBacklogDev,
                     tipos_revertidos: tiposRevertidos,
                     comite_revertidas: comiteRevDev,

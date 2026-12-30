@@ -676,12 +676,13 @@
     // QUEM
     h += '<section class="axf-sec"><span class="lab">QUEM</span>' +
       campo('axf-solicitante', dev ? 'Quem pediu' : 'Solicitante', entrada('axf-solicitante', m ? m.solicitante : '', { dica: 'Nome de quem pediu — é quem homologa' }), { obrig: !m });
-    if (!dev) {
+    /* TROCAR O RESPONSAVEL E DO PRODUTO (30/12/2026): quem nao e so escolhe ao abrir. */
+    if (!dev && (!m || po)) {
       var od = opcoesDev(m ? m.dev : '');
       h += campo('axf-dev', 'Responsável', '<select class="in" id="axf-dev">' + od.html + '</select>' +
         entrada('axf-dev-manual', od.manual ? m.dev : '', { dica: 'Ana / Bruno', extra: od.manual ? '' : ' style="display:none"' }));
     } else {
-      h += campo('axf-dev-ro', 'Responsável', entrada('axf-dev-ro', m ? (m.dev || '') : quem(), { desligado: true }), { nota: m ? '' : 'A demanda nasce com o seu nome.' });
+      h += campo('axf-dev-ro', 'Responsável', entrada('axf-dev-ro', m ? (m.dev || '') : quem(), { desligado: true }), { nota: m ? 'Só a área de produto troca o responsável.' : 'A demanda nasce no Backlog, com o seu nome. Passar para outro dev e pôr na sprint é com o PM/PO.' });
     }
     h += campo('axf-projeto', 'Projeto', '<select class="in" id="axf-projeto">' + opcoesProjeto(m ? m.projeto_id : '') + '</select>',
       { nota: dev && !m ? 'Demanda de projeto entra no Backlog e é dimensionada no planning junto das outras.' : '' });
@@ -827,7 +828,7 @@
     if (el('axf-etapa')) f.etapa = val('axf-etapa');
     f.impacto = val('axf-impacto'); f.urgencia = val('axf-urgencia');
     if (!dev) {
-      f.dev = val('axf-dev') === '__manual__' ? val('axf-dev-manual') : val('axf-dev');
+      if (el('axf-dev')) f.dev = val('axf-dev') === '__manual__' ? val('axf-dev-manual') : val('axf-dev');
       f.prioridade = val('axf-prioridade');
       f.entrega_usuario = val('axf-entrega-usuario');
       f.data_solicitacao = val('axf-data-solicitacao');

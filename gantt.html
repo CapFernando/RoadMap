@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="44db41e6f6">
+<html lang="pt-BR" data-build="bd0439d356">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -1204,7 +1204,7 @@
 <script src="mensageria-abrir.js?v=2b19b49af3"></script>
 <script src="selo-validacao.js?v=b4c09d0a6d"></script>
 <script src="entrega-usuario.js?v=1b8aac9457"></script>
-<script src="sprint.js?v=4fe0fbc38f"></script>
+<script src="sprint.js?v=f26bde88d1"></script>
 <script src="pausa.js?v=c70d0a1967"></script>
 <script src="ordem-kanban.js?v=7ebf61b647"></script>
 </head>
@@ -4507,6 +4507,7 @@ function onDayDrop(e) {
 
   document.querySelectorAll('.gantt-card.dragging').forEach(el => el.classList.remove('dragging'));
 
+  if (SPRINTPO.trocaDeResponsavel(m.dev, targetDev, SPRINTPO.ehDonoDaSprint(typeof _gEu !== 'undefined' ? _gEu : null), [])) { dragData = { type: null, id: null }; toast(SPRINTPO.SO_PRODUTO_TROCA_DEV, 'err'); return; }
   if (dragData.type === 'backlog') {
     m.dev = targetDev;
     m.inicio = targetDate;
@@ -4639,6 +4640,7 @@ function onLayerDrop(e, dev) {
   if (!m) return;
   document.querySelectorAll('.gantt-card.dragging').forEach(el => el.classList.remove('dragging'));
   const targetDate = d.str;
+  if (SPRINTPO.trocaDeResponsavel(m.dev, dev, SPRINTPO.ehDonoDaSprint(typeof _gEu !== 'undefined' ? _gEu : null), [])) { dragData = { type: null, id: null }; toast(SPRINTPO.SO_PRODUTO_TROCA_DEV, 'err'); return; }
   if (dragData.type === 'backlog') {
     m.dev = dev; m.inicio = targetDate; m.entrega = targetDate;
     promoveAoAgendar(m);
@@ -4717,6 +4719,9 @@ function openModal(id, prefillDev, prefillDate) {
       const puro = d.replace(' (inativo)', '');
       return `<option value="${esc(puro)}" ${devToSelect===puro?'selected':''}>${esc(d)}</option>`;
     }).join('');
+  // Trocar o responsável é do produto (30/12/2026); o servidor recusa igual.
+  ed.disabled = !!m && !!window.SPRINTPO && !SPRINTPO.ehDonoDaSprint(typeof _gEu !== 'undefined' ? _gEu : null);
+  ed.title = ed.disabled ? SPRINTPO.SO_PRODUTO_TROCA_DEV : '';
 
   document.getElementById('e-id').value        = m?.id || '';
   document.getElementById('e-titulo').value    = m?.titulo || '';

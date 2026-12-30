@@ -1566,11 +1566,13 @@
     if (etapa(m) === 'concluido') return falha('Concluída não recebe vínculo novo: o total dela já entrou no relatório.');
     var titulo = txt(a.titulo);
     if (!titulo) return falha('Informe o que está aguardando.', 'titulo');
-    if (!a.dev) return falha('Selecione o responsável.', 'dev');
+    // O que o dev abre e dele (30/12/2026): outro responsavel, so o produto escolhe.
+    var resp = ehDev(c) ? txt(c.quem) : a.dev;
+    if (!resp) return falha('Selecione o responsável.', 'dev');
     var sol = txt(c.quem) || txt(m.solicitante);
     var CO = mod(c, 'COLABORADORES');
     var novo = {
-      id: a.id || c.id, titulo: titulo, descricao: txt(a.descricao), dev: a.dev,
+      id: a.id || c.id, titulo: titulo, descricao: txt(a.descricao), dev: resp,
       tema_id: m.tema_id, tipo: m.tipo || '', impacto: m.impacto || '', urgencia: m.urgencia || '',
       entrega: a.entrega || '',
       horas_realizadas: 0, criado_em: c.agora, solicitante: sol, solicitante_email: CO ? CO.emailPara(sol, null) : ''
@@ -2049,6 +2051,7 @@
     if ((rs.etapas_revertidas || []).length) partes.push('a etapa voltou (' + rs.etapas_revertidas.join(', ') + ') — recarregue a tela (Ctrl+F5) e entregue de novo');
     if ((rs.datas_revertidas || []).length) partes.push('a data voltou ao valor do PM/PO (' + rs.datas_revertidas.join(', ') + ')');
     if ((rs.sprints_revertidas || []).length) partes.push('a sprint é do PM/PO (' + rs.sprints_revertidas.join(', ') + ')');
+    if ((rs.responsaveis_revertidos || []).length) partes.push('a demanda ficou no seu nome — só o PM/PO passa para outro dev (' + rs.responsaveis_revertidos.join(', ') + ')');
     if ((rs.tipos_revertidos || []).length) partes.push('a classificação ficou a de antes (' + rs.tipos_revertidos.join(', ') + ')');
     if ((rs.solicitantes_revertidos || []).length) partes.push('o solicitante ficou o de antes (' + rs.solicitantes_revertidos.join(', ') + ')');
     // Quem nao e dono da sprint so abre no Backlog (`nascendoForaDoBacklog`).
@@ -3048,19 +3051,19 @@
     },
 
     vincular: async function (m) {
-      var devs = devsParaVincular(AX.APP.D || {});
+      var soMeu = AX.APP.papel === 'dev', devs = devsParaVincular(AX.APP.D || {});
       var fixo = { id: uid(), naCaixa: { dev: 1 } };
       var v = await caixa({ titulo: 'Vincular demanda a ' + cod(m),
         texto: 'Principal: "' + (m.titulo || '') + '"' + (m.tema_id ? ' · ' + H.caminho(m.tema_id) : '') +
-          '. A nova nasce no Backlog, fora da sprint — quem a coloca na sprint é o PM/PO.',
+          '. A nova nasce no Backlog, fora da sprint' + (soMeu ? ' e no seu nome' : '') + ' — quem a coloca na sprint' + (soMeu ? ' ou a passa para outro dev' : '') + ' é o PM/PO.',
         campos: [{ nome: 'tipo', rotulo: 'Que tipo de vínculo?', tipo: 'opcoes', valor: 'parte', opcoes: [
                     { v: 'parte', r: 'Vinculada', d: 'Faz parte deste card e soma pontos nele. Não trava o avanço.' },
                     { v: 'dependencia', r: 'Dependência', d: 'Este card não avança enquanto ela estiver aberta.' }] },
                  { nome: 'titulo', rotulo: 'O que faz parte deste card, ou o que está aguardando?', dica: 'Ex.: Tela de conferência do cadastro', obrig: true },
-                 { nome: 'dev', rotulo: 'Responsável', tipo: 'lista', valor: '', obrig: true,
+                 soMeu ? null : { nome: 'dev', rotulo: 'Responsável', tipo: 'lista', valor: '', obrig: true,
                    opcoes: [{ v: '', r: '— Selecione o responsável —' }].concat(devs.map(function (d) { return { v: d, r: d }; })) },
                  { nome: 'entrega', rotulo: 'Data prevista de retorno', tipo: 'data' },
-                 { nome: 'descricao', rotulo: 'Descrição / contexto', tipo: 'area', linhas: 3, dica: 'O que precisa da outra parte' }],
+                 { nome: 'descricao', rotulo: 'Descrição / contexto', tipo: 'area', linhas: 3, dica: 'O que precisa da outra parte' }].filter(Boolean),
         ok: 'Vincular', valida: validaCom('vincular', m, fixo) });
       if (!v) return;
       var r = REGRAS.vincular(m, Object.assign({}, v, { id: fixo.id }), contexto());

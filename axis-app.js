@@ -1099,8 +1099,24 @@
     if (o.raiz && o.base) { antes = {}; Object.keys(o.raiz).forEach(function (k) { if (o.base[k] !== undefined) antes[k] = o.base[k]; }); }
     return { visto: visto, raizAntes: o.raizAntes || antes || undefined };
   }
+  /** Trocar o responsavel e do produto: a regra e do servidor (`trocandoResponsavel`); aqui ela
+   *  poupa a ida, em qualquer tela que grave o campo. */
+  function trocaRecusada(patch) {
+    var SP = raiz.SPRINTPO;
+    if (!SP || !SP.trocaDeResponsavel) return false;
+    var produto = donoDaSprint(), meus = meusNomes();
+    return ((APP.D || {}).melhorias || []).some(function (m) {
+      var p = m && patch && patch[m.id];
+      return !!p && 'dev' in p && SP.trocaDeResponsavel(m.dev, p.dev, produto, meus.length ? meus : null);
+    });
+  }
   function gravar(patch, opts) {
     var o = opts || {};
+    if (!o.daFila && trocaRecusada(patch)) {
+      toast(raiz.SPRINTPO.SO_PRODUTO_TROCA_DEV, 'erro');
+      desenhar(true);
+      return Promise.resolve({ ok: false, status: 403, codigo: 'responsavel_do_produto', erro: raiz.SPRINTPO.SO_PRODUTO_TROCA_DEV });
+    }
     if (!o.daFila) o = Object.assign({}, o, dePartida(patch, o));
     /* A ALTERACAO DE DEMANDA NAO ESPERA A GRAVACAO EM CURSO (24/12/2026, AX-2740:
        "gravar justificativas, alterar sprints, alterar dev ... esta demorado").

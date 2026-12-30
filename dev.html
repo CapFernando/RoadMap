@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="94de793c02">
+<html lang="pt-BR" data-build="4c3431de45">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -765,7 +765,7 @@
      pelo vencimento a partir de novembro. Sem o modulo, o quadro do dev
      desempataria por uma data e os do PM/PO por outra. -->
 <script src="entrega-usuario.js?v=1b8aac9457"></script>
-<script src="sprint.js?v=4fe0fbc38f"></script>
+<script src="sprint.js?v=f26bde88d1"></script>
 <!-- A frente de cada um (`pipelines.js`): a vitrine e o backlog sem dono da
      sprint aparecem só para o time da mesma frente — ver `doMeuTime`. -->
 <script src="requisitos.js?v=cac792c192"></script>
@@ -5130,10 +5130,11 @@ function openDepModal(parentId, event) {
   document.getElementById('dep-titulo').value = '';
   document.getElementById('dep-desc').value = '';
   document.getElementById('dep-entrega').value = '';
-  const devs = getDevList();
-  document.getElementById('dep-dev').innerHTML =
-    '<option value="">— Selecione o responsável —</option>' +
-    devs.map(d => `<option value="${d}">${d}</option>`).join('');
+  /* O QUE O DEV ABRE É DELE (30/12/2026): passar para outro dev é do PM/PO. */
+  const depDev = document.getElementById('dep-dev');
+  depDev.innerHTML = `<option value="${escAttr(currentDev)}">${escAttr(currentDev || '— Sem nome na conta —')}</option>`;
+  depDev.disabled = true;
+  depDev.title = SPRINTPO.SO_PRODUTO_TROCA_DEV;
   const parte = document.querySelector('input[name="dep-tipo"][value="parte"]');
   if (parte) parte.checked = true;   // o padrao é o que NÃO trava
   depTipoMudou();
@@ -5161,7 +5162,7 @@ function depTipoMudou() {
   if (inp) inp.placeholder = dep
     ? 'Ex: Validação de regra pela área de Crédito'
     : 'Ex: Tela de conferência do cadastro';
-  if (dv)  dv.textContent = dep ? 'Responsável (outra área / dev) *' : 'Responsável *';
+  if (dv)  dv.textContent = 'Responsável (só o PM/PO passa para outro dev)';
   if (bt)  bt.textContent = dep ? 'Abrir dependência' : 'Vincular';
 }
 

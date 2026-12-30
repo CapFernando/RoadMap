@@ -2758,6 +2758,22 @@
     return !!eu.area_produto;
   }
 
+  /* O RESPONSÁVEL É DO PRODUTO (30/12/2026): "para alterar para outro dev e
+   * sprint dependem do produto". Espelho de `trocaDeResponsavel` do Worker, que
+   * é quem garante. Passa sem o produto só pegar para si o que não tem dono. */
+  var SO_PRODUTO_TROCA_DEV = 'Só o time de produto troca o responsável de uma demanda. Peça ao PM/PO.';
+  function chaveDoResponsavel(dev) {
+    return String(dev || '').split(/[\/,;]/).map(function (x) {
+      return x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+    }).filter(Boolean).sort().join('|');
+  }
+  function trocaDeResponsavel(antes, depois, produto, meus) {
+    var de = chaveDoResponsavel(antes), para = chaveDoResponsavel(depois);
+    if (produto || de === para) return false;
+    if (de) return true;
+    return !!meus && meus.map(chaveDoResponsavel).indexOf(para) < 0;
+  }
+
   /** O PM/PO REPASSA a demanda para uma sprint. */
   function repassar(m, sprint, quem, hoje, opts) {
     if (!m) return { ok: false, erro: 'Demanda não encontrada.' };
@@ -2999,6 +3015,8 @@
     proximasSprints: proximasSprints,
     podeRepassar: podeRepassar,
     ehDonoDaSprint: ehDonoDaSprint,
+    trocaDeResponsavel: trocaDeResponsavel,
+    SO_PRODUTO_TROCA_DEV: SO_PRODUTO_TROCA_DEV,
     repassar: repassar,
     retirar: retirar,
     nasceForaDaSprint: nasceForaDaSprint,

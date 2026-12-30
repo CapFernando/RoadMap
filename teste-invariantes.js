@@ -21462,8 +21462,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(!!rota, 'a rota de criacao foi encontrada');
 
     // ── Sem dono ──
-    ok(/const semDono = body\.dev === null \|\| body\.sem_dono === true;/.test(rota),
-       'da para abrir sem dono, e dizendo isso explicitamente');
+    ok(/const pediuSemDono = body\.dev === null \|\| body\.sem_dono === true;/.test(rota) && /const semDono = pediuSemDono && !devIdentificado;/.test(rota),
+       'da para abrir sem dono, e dizendo isso explicitamente (o dev, nao: o que ele abre e dele)');
     /* OMITIR O CAMPO NAO PODE VIRAR "SEM DONO": quem automatiza hoje nao manda
        `dev` e herda a conta. Se `undefined` passasse a contar, todo script
        existente comecaria a abrir demanda orfa sem ter mudado nada. */
@@ -27814,13 +27814,13 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
                                                      ['parte', '', 'Bia', '', '', EU], ['parte', 'Sem dev', '', '', '', EU], ['parte', 'Sem conta', 'Bia', '', '', '']]) {
         const saida = {};
         await vincVelho({ melhorias: [copia(pai)] }, SPm, R.COLABORADORES, eu, saida,
-          { 'dep-parent-id': 'p', 'dep-titulo': tit, 'dep-dev': dev, 'dep-entrega': ent, 'dep-desc': desc, tipo })();
+          { 'dep-parent-id': 'p', 'dep-titulo': tit, 'dep-dev': eu, 'dep-entrega': ent, 'dep-desc': desc, tipo })();
         const r = AC.REGRAS.vincular(copia(pai), { tipo, titulo: tit, dev, entrega: ent, descricao: desc, id: 'NOVO' }, ctx(base([]), { quem: eu }));
         const velho = saida.patch ? Object.assign(copia(saida.patch.NOVO), { criado_em: 'T' }) : null;
         const app = r.ok ? Object.assign(copia(r.novo), { criado_em: 'T' }) : null;
         if (JSON.stringify(velho && ordena(velho)) !== JSON.stringify(app && ordena(app))) div.push(tipo + '/' + tit + ': ' + JSON.stringify(velho) + ' / ' + JSON.stringify(app));
       }
-      ok(div.length === 0, 'vincular: a demanda que o app cria = a do saveNewDep (Backlog, fora da sprint, quem vinculou e o solicitante)', div.join(' | '));
+      ok(div.length === 0, 'vincular: a demanda que o app cria = a do saveNewDep (Backlog, fora da sprint, no nome de quem vinculou, mesmo pedindo outro dev)', div.join(' | '));
     })());
 
     // ── Anexar: o anexo novo entra depois dos que ja estao ────────────────
@@ -29526,8 +29526,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
         const div = [];
         for (const [id, nome] of casos) {
           const st = copia(B0);
-          await new Function('state', '_dirtyMelhoriaIds', 'renderAll', 'saveViaProxy', 'avisaFalha', 'toast',
-            'let _pendingEdits = false;\n' + dirSrc + '\nreturn sprDirecionar;')(st, new Set(), () => {}, async () => true, () => {}, () => {})(id, nome);
+          await new Function('state', '_dirtyMelhoriaIds', 'renderAll', 'saveViaProxy', 'avisaFalha', 'toast', 'SPRINTPO', '_eu',
+            'let _pendingEdits = false;\n' + dirSrc + '\nreturn sprDirecionar;')(st, new Set(), () => {}, async () => true, () => {}, () => {}, require('./sprint.js'), { papel: 'admin', area_produto: true })(id, nome);
           const m = B0.melhorias.find((x) => x.id === id);
           const p = SPA.direcionarPatch(m, nome);
           const app = GR.aplicar(B0, p || {});
@@ -30383,12 +30383,12 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     const tdsSrc = corpo(GANTT, 'function toDateStr(d) {');
     ok(!!dropSrc && !!tdsSrc, 'onLayerDrop e toDateStr existem no gantt para serem comparados');
     if (dropSrc && tdsSrc) {
-      const soltaG = (m0, dia, dev) => {
+      const soltaG = (m0, dia, dev, eu) => {
         const st = { melhorias: [copia(m0)] };
-        new Function('state', 'dia', 'dev',
+        new Function('state', 'dia', 'dev', 'SPRINTPO', '_gEu',
           'const VIEWER_MODE = false; const document = { querySelectorAll: () => [] }; const toast = () => {}; const renderAll = () => {}; const debouncedSave = () => {}; const promoveAoAgendar = () => {};\n' +
           'let dragData = { type: "card", id: state.melhorias[0].id }; const _layerDayFromEvent = () => ({ str: dia, holiday: false });\n' +
-          tdsSrc + '\n' + dropSrc + '\nonLayerDrop({ preventDefault() {} }, dev);')(st, dia, dev);
+          tdsSrc + '\n' + dropSrc + '\nonLayerDrop({ preventDefault() {} }, dev);')(st, dia, dev, require('./sprint.js'), eu || { papel: 'admin', area_produto: true });
         return st.melhorias[0];
       };
       const div = [], dupla = [];
@@ -34194,7 +34194,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     }
 
     // ── 5. A alteracao de demanda nao espera a gravacao em curso ────────────
-    const fGr = corpo(APJ2, 'function dePartida(patch, o) {') + '\n' + corpo(APJ2, 'function gravar(patch, opts) {');
+    const fGr = corpo(APJ2, 'function dePartida(patch, o) {') + '\n' + corpo(APJ2, 'function trocaRecusada(patch) {') + '\n' + corpo(APJ2, 'function gravar(patch, opts) {');
     ok(!!fGr && /if \(!o\.raiz && !o\.daFila && \['admin', 'analista', 'dev'\]\.indexOf\(APP\.papel\) >= 0 && raiz\.GRAVACAO\) \{\s*return Promise\.resolve\(enfileira\(patch, o\)\);/.test(fGr),
        'gravar: alteracao de demanda de quem grava vai direto para a fila');
     if (fGr) {
@@ -34309,7 +34309,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       g.chama = async (corpo, replacer) => {
         const txt = JSON.stringify(corpo, replacer);
         const resp = await g.worker.fetch(new Request('https://w.test/', { method: 'POST', body: txt, headers: { 'Content-Type': 'application/json', 'content-length': String(Buffer.byteLength(txt)) } }),
-          { ADMIN_SENHA: 'adm', DEV_SENHA: 'dev', GH_TOKEN: 'x' }, {});
+          Object.assign({ ADMIN_SENHA: 'adm', DEV_SENHA: 'dev', GH_TOKEN: 'x' }, op.env), {});
         return { status: resp.status, corpo: await resp.json().catch(() => ({})), bytes: txt.length };
       };
       return g;
@@ -34337,6 +34337,50 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       ['titulo repetido', [{ patch: { nova1: Object.assign({}, nova, { titulo: v[0].titulo }) } }]],
       ['demanda que sumiu', [{ patch: { nao_existe: { dev: 'Ana' } } }]],
     ];
+    /* RESPONSAVEL E SPRINT SAO DO PRODUTO (30/12/2026): "os devs conseguem abrir
+       task e cai em backlog para eles mesmos; para alterar para outro dev e
+       sprint dependem do produto". Com CONTA de verdade (banco simulado). */
+    {
+      const SPr = require('./sprint.js');
+      const Wf = new Function('fetch', 'console', fonteW.replace(/^export default \{/m, 'const __padrao = {') + '\nreturn { trocaDeResponsavel, SO_PRODUTO_TROCA_DEV };')(async () => { throw new Error('sem rede'); }, { log() {}, warn() {}, error() {} });
+      const div = [], nomes = ['', null, 'Ana', 'ana', 'Bia', 'Ana / Bia', 'Bia/Ana'];
+      for (const de of nomes) for (const para of nomes) for (const prod of [true, false]) for (const meus of [null, [], ['Ana']]) {
+        const t = SPr.trocaDeResponsavel(de, para, prod, meus), w = Wf.trocaDeResponsavel(de, para, prod, meus);
+        if (t !== w) div.push([de, para, prod, meus].join('/') + ': ' + t + ' x ' + w);
+      }
+      ok(!div.length && SPr.SO_PRODUTO_TROCA_DEV === Wf.SO_PRODUTO_TROCA_DEV, 'trocar o responsavel: tela e Worker respondem igual, caso a caso', div.slice(0, 4).join(' | '));
+      ok(SPr.trocaDeResponsavel('Ana', 'Bia', false, ['Ana']) && !SPr.trocaDeResponsavel('Ana', 'Bia', true, null) && SPr.trocaDeResponsavel('Ana', '', false, ['Ana']) &&
+         !SPr.trocaDeResponsavel('', 'Ana', false, ['Ana']) && SPr.trocaDeResponsavel('', 'Bia', false, ['Ana']) && !SPr.trocaDeResponsavel('Ana / Bia', 'Bia/ana', false, ['Ana']),
+         'so o produto passa a demanda para outro dev ou a solta; quem nao e produto so pega para si a que esta sem dono');
+
+      const conta = (papel, produto) => ({ id: 7, login: 'ana', nome: 'Ana', email: 'ana@audax.test', nome_demandas: 'Ana', papel, ativo: 1, area_produto: produto ? 1 : 0, expira_em: '2099-01-01T00:00:00.000Z', ultimo_acesso: '2026-12-28T12:59:00.000Z' });
+      const banco = (u) => ({ prepare: (sql) => { const q = { bind: () => q, first: async () => /FROM sessao s JOIN usuario/.test(sql) ? u : null, all: async () => ({ results: [] }), run: async () => ({ meta: {} }) }; return q; }, batch: async () => [], exec: async () => ({}) });
+      const cen = (papel, produto) => { const b = JSON.parse(semente()); b.melhorias[1].dev = ''; b.melhorias[1].solicitante = 'Caio'; return mundo({ base: b, env: { POKER_DB: banco(conta(papel, produto)) } }); };
+      const id = (g, x) => JSON.parse(g.texto).melhorias.find((m) => m.id === x || m.titulo === x);
+      const salva = async (g, papel, patch) => { const t0 = JSON.parse(g.texto); return G.gravar({ papel, credenciais: { token: 't' }, ler: async () => JSON.parse(g.texto), enviar: g.chama, tela: () => t0, patch }); };
+      registra((async () => {
+        const g = cen('dev', false);
+        const r1 = await salva(g, 'dev', { m0: { dev: 'Bia' } });
+        ok(!r1.ok && r1.codigo === 'responsavel_do_produto' && id(g, 'm0').dev === 'Ana', 'API: o dev passando a demanda para outro e recusado, e nada e gravado', JSON.stringify([r1.ok, r1.status, r1.codigo, r1.erro]));
+        const r2 = await salva(g, 'dev', { m1: { dev: 'Ana' } });
+        ok(r2.ok && id(g, 'm1').dev === 'Ana', 'API: o dev pega para si a demanda sem dono', JSON.stringify([r2.ok, r2.codigo, r2.erro]));
+        const r3 = await salva(g, 'dev', { n1: Object.assign({}, nova, { id: 'n1', titulo: 'Aberta para outro dev', dev: 'Bia', status_planejamento: 'planejado', sprint_po: 'S1-01-2027' }) });
+        const n1 = id(g, 'n1') || {};
+        ok(r3.ok && n1.dev === 'Ana' && n1.status_planejamento === 'backlog' && !n1.sprint_po && ((r3.resp || {}).responsaveis_revertidos || []).length === 1,
+           'API: o que o dev abre fica no Backlog, sem sprint e no nome dele, e a resposta avisa', JSON.stringify([r3.ok, r3.codigo, n1.dev, n1.status_planejamento, n1.sprint_po, (r3.resp || {}).responsaveis_revertidos]));
+        const r4 = await g.chama({ action: 'demanda-nova', token: 't', titulo: 'Aberta pela automacao para outro', descricao: 'contexto da demanda de teste', tema_id: 't1', tipo: 'evolucao', dev: 'Bia', sprint_po: 'S1-01-2027' });
+        const n2 = id(g, 'Aberta pela automacao para outro') || {};
+        ok(r4.status < 300 && n2.dev === 'Ana' && n2.status_planejamento === 'backlog' && !n2.sprint_po && !!r4.corpo.aviso_responsavel, 'API demanda-nova: outro dev e sprint nao valem, e a resposta diz', JSON.stringify([r4.status, r4.corpo.error, r4.corpo.detail, n2.dev, n2.sprint_po, r4.corpo.aviso_responsavel]));
+        for (const [campo, erro] of [[{ dev: 'Bia' }, 'responsavel_do_produto'], [{ sprint_po: 'S1-01-2027' }, 'sprint_do_produto']]) {
+          const antes = g.texto, r = await g.chama(Object.assign({ action: 'demanda-atualizar', token: 't', codigo: 'AX-001', implementacao: 'texto' }, campo));
+          ok(r.status === 403 && r.corpo.error === erro && g.texto === antes, 'API demanda-atualizar: ' + Object.keys(campo)[0] + ' e recusado, e nada e gravado', JSON.stringify([r.status, r.corpo.error, r.corpo.detail]));
+        }
+        const gp = cen('admin', true), r5 = await salva(gp, 'admin', { m0: { dev: 'Bia' } });
+        ok(r5.ok && id(gp, 'm0').dev === 'Bia', 'API: o produto passa a demanda para outro dev', JSON.stringify([r5.ok, r5.codigo, r5.erro]));
+        const ga = cen('admin', false), r6 = await salva(ga, 'admin', { m0: { dev: 'Bia' } });
+        ok(!r6.ok && r6.codigo === 'responsavel_do_produto' && id(ga, 'm0').dev === 'Ana', 'API: admin fora da area de produto tambem nao troca', JSON.stringify([r6.ok, r6.codigo, r6.erro]));
+      })());
+    }
     const igual = (x, y) => JSON.stringify(x) === JSON.stringify(y);
     registra((async () => {
       let gravados = 0, recusados = 0;
