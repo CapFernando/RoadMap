@@ -300,15 +300,14 @@
   }
 
   /** As opcoes de capacidade que o gantt passa ao `capacidadePorTrilha`
-   *  (renderCapSprint): frente de cada pessoa pelo cadastro, Dados/BI e Sales
-   *  Ops como grupos proprios, etapa pela leitura efetiva. */
+   *  (renderCapSprint): frente de cada pessoa pelo cadastro, Dados/BI
+   *  como grupo proprio, etapa pela leitura efetiva. */
   function optsCapacidade(D) {
     var P = raiz.PIPELINES;
     return {
       devs: devsAtivos(D),
       frenteDoDev: function (n) { return P ? P.doDev(n, D.devs_perfil) : ''; },
       frenteDados: P ? P.FRENTE_DADOS : '',
-      frenteSales: 'Sales Ops',
       semFrente: P ? P.NAO_CLASSIFICADO : 'Desenvolvimento',
       etapaDe: H.etapaDe,
       compara: raiz.ORDEMKB ? function (a, b) { return raiz.ORDEMKB.compara(a, b, raiz.ENTREGAUSU ? raiz.ENTREGAUSU.data : null); } : undefined
@@ -356,14 +355,13 @@
   // ── A TRILHA ──────────────────────────────────────────────────────────
   /* Cada time com a sua conta (cabecalho de TRILHAS no sprint.js). O admin e o
      painel do dev abrem em Tecnologia; aqui tambem, exceto para quem e de
-     Dados/BI ou Sales Ops pelo cadastro — esse abre na conta do proprio time. */
+     Dados/BI pelo cadastro — esse abre na conta do proprio time. */
   var _trilha = null;
   function trilhaInicial(D) {
     var P = raiz.PIPELINES, nomes = H.meusNomes();
     if (AX.APP.papel === 'dev' && P && nomes.length) {
       var f = P.doDev(nomes[0], D.devs_perfil);
       if (f && f === P.FRENTE_DADOS) return 'dados_bi';
-      if (f === 'Sales Ops') return 'sales_ops';
     }
     return 'tecnologia';
   }
@@ -1627,15 +1625,11 @@
     };
     return { regra: regra, sit: sit };
   }
-  /* A ESTEIRA (admin.html, fdf14e2): "Crie um filtro com Dados/BI, Sales OPs e
-     desenvolvimento para sabermos o andamento por esteira." O `esteiraDe` do
-     admin, com o PIPELINES e os perfis por parametro — a mesma separacao do
-     filtro Times do painel do dev (`doMeuTime`): marcada Sales Ops (e nao
-     Dados) e Sales Ops; marcada Dados/BI, ou de dev da frente de Dados, e
-     Dados/BI; o resto — inclusive sem frente — e Desenvolvimento. */
-  var ES_ESTEIRAS = [['dev', 'Desenvolvimento', 'laptop'], ['dados', 'Dados/BI', 'chart'], ['sales', 'Sales Ops', 'trend']];
+  /* A ESTEIRA (admin.html, fdf14e2): o `esteiraDe` do admin, com o PIPELINES e os
+     perfis por parametro. Dados/BI pela marca, ou de dev da frente de Dados; o
+     resto — inclusive sem frente — e Desenvolvimento. */
+  var ES_ESTEIRAS = [['dev', 'Desenvolvimento', 'laptop'], ['dados', 'Dados/BI', 'chart']];
   function esEsteiraDe(PI, perfis, m) {
-    if (m && m.sales_ops && !m.dados_bi) return 'sales';
     if (m && m.dados_bi) return 'dados';
     if (PI && PI.FRENTE_DADOS && PI.daDemanda(m, perfis) === PI.FRENTE_DADOS) return 'dados';
     return 'dev';

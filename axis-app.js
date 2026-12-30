@@ -1063,7 +1063,7 @@
          sem o aviso de "mais novo no servidor" (`APP.salvoPorMim`). E ela que
          traz o que o servidor normaliza e a trilha nova do historico.
      Devolve true quando releu. */
-  var CORRECAO_DO_SERVIDOR = /_revertid[oa]s?$|^sem_dev$|^sem_projeto$|^devs_removidos$|^nascidas_no_backlog$|^sustentacao_na_sprint$|^sprints_ancoradas$/;
+  var CORRECAO_DO_SERVIDOR = /_revertid[oa]s?$|^sem_dev$|^sem_projeto$|^devs_removidos$|^nascidas_no_backlog$|^sprints_ancoradas$/;
   function servidorCorrigiu(resp) {
     return Object.keys(resp || {}).some(function (k) {
       if (!CORRECAO_DO_SERVIDOR.test(k)) return false;

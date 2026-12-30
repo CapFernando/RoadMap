@@ -289,18 +289,16 @@
    * consulta (`demandasDaSprint(dados, r, trilha)`), e não uma mudança em quem
    * conta: o denominador continua vindo do histórico, como sempre.
    *
-   * UMA TRILHA POR DEMANDA. As telas tratam as duas marcas como exclusivas;
-   * se uma demanda antiga chegar com as duas, Dados/BI vence, porque é a marca
-   * mais antiga e a que o time de Dados já acompanha.                        */
+   * SALES OPS DEIXOU DE SER TRILHA (30/12/2026): "retire a exclusividade sales,
+   * eles passam a ser devs". A demanda antiga com a marca `sales_ops` conta em
+   * Tecnologia, inclusive na foto das sprints já fechadas.                   */
   var TRILHAS = [
     { k: 'tecnologia', nome: 'Tecnologia', icone: '<i class="axi axi-laptop"></i>' },
     { k: 'dados_bi', nome: 'Dados/BI', icone: '<i class="axi axi-chart"></i>' },
-    { k: 'sales_ops', nome: 'Sales Ops', icone: '<i class="axi axi-trend"></i>' },
   ];
 
   function trilhaDe(m) {
     if (m && m.dados_bi) return 'dados_bi';
-    if (m && m.sales_ops) return 'sales_ops';
     return 'tecnologia';
   }
 
@@ -773,6 +771,17 @@
     var conclui = txt(etapaDepois) === 'concluido' && txt(etapaAntes) !== 'concluido' &&
                   entregueNoRegime(m) && !(opts && opts.produto);
     if (!cruza && !comeca && !conclui) return { trava: false };
+    /* SÓ O PRODUTO LEVA A PLANEJADO EM DIANTE (30/12/2026): "toda demanda que é
+       aberta deve cair em backlog e apenas o produto alocar sprint e levar para
+       visão deles (planejado em diante). essa regra é para todos". Vale com ou
+       sem sprint, em qualquer tema. `opts.leva` diz que quem move é do produto
+       sem dar as dispensas de sprint de `opts.produto` (admin.html e Gantt). O
+       épico fica de fora: a etapa dele é a das subtasks. */
+    if (cruza && !(opts && (opts.produto || opts.leva)) && !(m && m.epico === true)) {
+      return { trava: true, soProduto: true,
+               motivo: 'Só o time de produto tira a demanda do Backlog e leva para Planejado em diante, ' +
+                       'com a sprint definida. Peça ao PM/PO.' };
+    }
     /* O TIME DE PRODUTO LEVA SEM SPRINT ATÉ A VALIDAÇÃO E O FECHAMENTO
        (24/11/2026): "itens tratados no kanban sem sprint estão sendo
        movimentados para validação PM/PO". Para a área de produto, ir sem
@@ -1081,7 +1090,7 @@
     var o = Object.assign({}, m || { id: id, codigo: d ? d[0] : id, titulo: '(apagada depois do fechamento)', apagada: true });
     if (d) {
       o.poker_pontos = d[1]; o.dev = d[2];
-      o.dados_bi = d[3] === 'dados_bi'; o.sales_ops = d[3] === 'sales_ops';
+      o.dados_bi = d[3] === 'dados_bi';
     }
     return o;
   }
@@ -1453,11 +1462,10 @@
    * "Preciso ter por Desenvolvimento (engloba geral), Dados/BI e Sales apenas.
    *  Em Desenvolvimento eu terei a quebra (Automação e RPA, IA...)."
    *
-   * TRÊS GRUPOS, OS MESMOS DA CONTA DA SPRINT (`TRILHAS`): a demanda cai pelo
-   * que ela É (`trilhaDe`: marca Dados/BI, marca Sales Ops, ou nenhuma =
-   * Desenvolvimento); a pessoa cai pela frente do cadastro (`frenteDoDev`) —
-   * a de Dados no grupo Dados/BI, a de Sales no Sales Ops, todas as outras no
-   * Desenvolvimento. Dentro de Desenvolvimento, as linhas são as frentes de
+   * DOIS GRUPOS, OS MESMOS DA CONTA DA SPRINT (`TRILHAS`): a demanda cai pelo
+   * que ela É (`trilhaDe`: marca Dados/BI ou, sem ela, Desenvolvimento); a
+   * pessoa cai pela frente do cadastro (`frenteDoDev`) — a de Dados no grupo
+   * Dados/BI, todas as outras no Desenvolvimento. Dentro de Desenvolvimento, as linhas são as frentes de
    * quem faz (a demanda sem dev entra em "sem frente").
    *
    * A SUGESTÃO É DO GRUPO, e não da frente: é o grupo que tem capacidade
@@ -1468,11 +1476,11 @@
     var porDev = Number(opt.pontosPorDev) > 0 ? Number(opt.pontosPorDev) : PONTOS_POR_DEV;
     var etapaDe = opt.etapaDe;
     var fDev = opt.frenteDoDev || function () { return ''; };
-    var DADOS = txt(opt.frenteDados), SALES = txt(opt.frenteSales);
+    var DADOS = txt(opt.frenteDados);
     var SEM = opt.semFrente || 'Desenvolvimento';
     var grupoDaPessoa = function (n) {
       var f = fDev(n);
-      return f && f === DADOS ? 'dados_bi' : f && f === SALES ? 'sales_ops' : 'tecnologia';
+      return f && f === DADOS ? 'dados_bi' : 'tecnologia';
     };
     var grupos = {};
     TRILHAS.forEach(function (t) {

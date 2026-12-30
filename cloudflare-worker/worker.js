@@ -3082,10 +3082,10 @@ function fechamentoApagado(recebido, servidor) {
  * VALE SO PARA O PAPEL `dev`. Quem classifica demanda e o PM/PO, pelo Admin.
  */
 /* 14/12/2026: "ajustar a permissao para os dev, colocar na sprint atual quando
- * marcado sustentacao". O dev passa a TROCAR entre Sustentacao e Evolucao — a
- * chave deixou de abrir a trava por dentro, porque marcar Sustentacao agora
- * POE a demanda na sprint atual (`sustentacaoNaSprint`, logo abaixo). O que
- * segue travado e o valor fora da lista e o APAGAR uma classificacao que
+ * marcado sustentacao". O dev passa a TROCAR entre Sustentacao e Evolucao. A
+ * entrada sozinha na sprint atual saiu em 30/12/2026 ("toda demanda que e aberta
+ * deve cair em backlog e apenas o produto alocar sprint"): Sustentacao espera
+ * no Backlog como as outras. O que segue travado e o valor fora da lista e o APAGAR uma classificacao que
  * existia: vazio de novo seria sair da regra sem passar por ela. */
 function travaTipoDemandaExistente(recebido, servidor, papel) {
   if (String(papel || '') !== 'dev') return [];
@@ -3108,98 +3108,6 @@ function travaTipoDemandaExistente(recebido, servidor, papel) {
     revertidas.push((m.codigo || m.id) + '.tipo');
   }
   return revertidas;
-}
-
-/* ═══ SUSTENTACAO ENTRA NA SPRINT ATUAL (14/12/2026) ═══════════════════════
- *
- * "Colocar na sprint atual quando marcado sustentacao. E quando desmarcar,
- *  retirar da sprint para evitarmos erros." — e, na decisao seguinte: "Saida
- *  de sprint apenas time de produto."
- *
- * MARCAR (o tipo vira `sustentacao`, inclusive ao abrir) e demanda SEM sprint:
- * entra na sprint atual, com o repasse carimbado como o do PM/PO e o motivo no
- * historico. Vale para qualquer conta — e a excecao autorizada a
- * `travaSprintDoPO`, e por isso roda DEPOIS dela: o dev nao escolhe a sprint,
- * o sistema escolhe a atual. Ja alocada fica onde esta; sprint atual fechada
- * nao recebe ninguem ("fechada e fechada").
- *
- * DESMARCAR (o tipo sai de `sustentacao`): so o DONO DA SPRINT tira, e so de
- * sprint aberta e antes do Planejado — depois dele a demanda precisa de sprint
- * (`alocacaoSemSprint` recusaria a gravacao inteira). Desmarcado pelo dev, ou
- * ja planejado, fica na sprint e a resposta diz que a saida e do produto.
- *
- * Demanda viva e com trabalho proprio: oculta, mesclada, epico, concluida e
- * negada ficam de fora. */
-const ETAPAS_SAI_DA_SPRINT = ['', 'backlog', 'levantar_req', 'planning'];
-/** O nome que carimba o repasse automatico: o do time, como `nomeNaDemanda`. */
-function quemDaSustentacao(ident) {
-  const u = ident && ident.usuario;
-  return (u && (u.nome_demandas || u.nome || u.login)) || 'Sustentação';
-}
-function sustentacaoNaSprint(recebido, servidor, dono, quem, hoje) {
-  // `campos`: o que mudou em cada id, para a tela aplicar sem esperar a proxima leitura.
-  const r = { entraram: [], sairam: [], ficaram: [], campos: {} };
-  if (!recebido || !Array.isArray(recebido.melhorias)) return r;
-  const guarda = (m) => {
-    r.campos[m.id] = { sprint_po: m.sprint_po, sprint_po_em: m.sprint_po_em, sprint_po_por: m.sprint_po_por,
-                       sprint_po_historico: m.sprint_po_historico, entrega_usuario: m.entrega_usuario || '' };
-  };
-  const antes = new Map();
-  for (const m of (servidor && servidor.melhorias) || []) if (m && m.id) antes.set(m.id, m);
-  const dia = String(hoje || hojeBR()).slice(0, 10);
-  const fer = feriadosSetW(servidor || recebido);
-  const atual = sprintDaDataW(dia, fer);
-  /* AS FECHADAS VEM DO SERVIDOR, como em `travaSprintFechada`: quem nao e dono
-     nem manda a lista, e o corpo de quem e dono poderia trazer outra. */
-  const fechadas = new Set(((servidor && servidor.sprints) || [])
-    .filter(x => x && String(x.em || '').trim()).map(x => String(x.rotulo || '')));
-  const por = String(quem || '').trim() || 'Sustentação';
-  for (const m of recebido.melhorias) {
-    if (!m || !m.id || m.oculto || m.mesclado_em || m.epico === true) continue;
-    const etapa = String(m.status_planejamento || '');
-    if (['concluido', 'negada'].includes(etapa)) continue;
-    const velha = antes.get(m.id);
-    const tipoAntes = velha ? String(velha.tipo || '') : '';
-    const tipo = String(m.tipo || '');
-    const cod = m.codigo || m.titulo || m.id;
-    const sp = String(m.sprint_po || '').trim();
-    const h = () => (Array.isArray(m.sprint_po_historico) ? m.sprint_po_historico.slice() : []);
-    if (tipo === 'sustentacao' && tipoAntes !== 'sustentacao') {
-      if (sp || !atual || fechadas.has(atual)) continue;
-      m.sprint_po = atual;
-      m.sprint_po_em = dia;
-      m.sprint_po_por = por;
-      m.sprint_po_historico = h().concat([{ sprint: atual, em: dia, por, motivo: 'Marcada como Sustentação' }]);
-      const fim = fimDaSprintW(atual, fer);
-      if (fim) {
-        // A segunda seguinte (proximo dia util), como `entregaDaSprint` do sprint.js.
-        const d = new Date(fim + 'T12:00:00Z');
-        for (let i = 0; i < 10; i++) {
-          d.setUTCDate(d.getUTCDate() + 1);
-          const iso = d.toISOString().slice(0, 10), dow = d.getUTCDay();
-          if (dow !== 0 && dow !== 6 && !fer[iso]) { m.entrega_usuario = iso; break; }
-        }
-      }
-      guarda(m);
-      r.entraram.push(cod + ' → ' + atual);
-      continue;
-    }
-    if (tipoAntes === 'sustentacao' && tipo !== 'sustentacao' && sp) {
-      const spAntes = velha ? String(velha.sprint_po || '').trim() : '';
-      if (sp !== spAntes) continue;               // o dono mexeu na sprint neste mesmo envio
-      if (dono && !fechadas.has(sp) && ETAPAS_SAI_DA_SPRINT.includes(etapa)) {
-        m.sprint_po = '';
-        m.sprint_po_em = dia;
-        m.sprint_po_por = por;
-        m.sprint_po_historico = h().concat([{ sprint: '', de: sp, em: dia, por, motivo: 'Desmarcada como Sustentação' }]);
-        guarda(m);
-        r.sairam.push(cod + ' ← ' + sp);
-      } else {
-        r.ficaram.push(cod + ' (' + sp + ')');
-      }
-    }
-  }
-  return r;
 }
 
 /* ═══ A TRAVA DE ALOCACAO — comecar exige estar na sprint ══════════════════
@@ -3235,6 +3143,20 @@ const TEMAS_SEM_SPRINT = ['mvvalh3cantyz'];          // tema "Auto"
 const PROJETOS_SEM_SPRINT = ['prj-mumpeiq0-bkq6r'];  // projeto "AudaxAuto" (EP-011)
 const ETAPAS_POS_PLANNING = ['planejado', 'em_andamento', 'analise_qa', 'validacao_area',
                              'validacao', 'release', 'teste_release', 'concluido', 'atrasado'];
+/* SO O PRODUTO LEVA A PLANEJADO EM DIANTE (30/12/2026): "toda demanda que e
+   aberta deve cair em backlog e apenas o produto alocar sprint e levar para
+   visao deles (planejado em diante). essa regra e para todos". Atravessar a
+   Planning e do dono da sprint, com ou sem sprint na demanda, em qualquer papel,
+   tema ou projeto. O epico fica de fora: a etapa dele e a das subtasks. */
+const SO_PRODUTO_PLANEJA = 'Só o time de produto tira a demanda do Backlog e leva para Planejado em diante, com a sprint definida.';
+/** O texto da recusa de `alocacaoSemSprint`, pelo motivo de cada demanda. */
+function detalheDaAlocacao(presos) {
+  const cods = (l) => l.map(p => p.codigo).join(', ');
+  const prod = presos.filter(p => p.motivo === 'produto'), spr = presos.filter(p => p.motivo !== 'produto');
+  return [prod.length ? SO_PRODUTO_PLANEJA + ' Peça ao PM/PO (' + cods(prod) + ').' : '',
+          spr.length ? 'Depois da Planning a demanda precisa estar numa sprint (' + cods(spr) + '). Quem escolhe a sprint é o PM/PO.' : '']
+    .filter(Boolean).join(' ');
+}
 
 function alocacaoSemSprint(recebido, servidor, papel, hoje, produto) {
   if (!recebido || !Array.isArray(recebido.melhorias)) return [];
@@ -3271,6 +3193,10 @@ function alocacaoSemSprint(recebido, servidor, papel, hoje, produto) {
        sprint (`ehDonoDaSprint`) passa; para os demais a trava continua. Mesma
        regra de `SPRINTPO.travaDeAlocacao` com `opts.produto`. */
     if (!cruza && !comeca && !conclui) continue;
+    if (cruza && !produto && m.epico !== true) {
+      presos.push({ id: m.id, codigo: m.codigo || m.id, tipo: String(m.tipo || '') || '(sem classificacao)', motivo: 'produto' });
+      continue;
+    }
     /* TIME DE PRODUTO SEM SPRINT EM PLANEJADO, NA VALIDACAO E NO FECHAMENTO
        (24/11/2026): mesma regra de `SPRINTPO.travaDeAlocacao` com `opts.produto`. */
     if (produto && ['planejado', 'analise_qa', 'validacao_area', 'validacao', 'release', 'teste_release', 'concluido'].includes(depois)) continue;
@@ -3752,7 +3678,11 @@ function escolheQa(data, m, contas) {
 function trilhaQa(m, item) {
   m.qa_trilha = (Array.isArray(m.qa_trilha) ? m.qa_trilha : []).concat([item]).slice(-60);
 }
+/* SO A ENTRADA NA ANALISE QA AVISA (30/12/2026): "a mensagem deve acontecer
+   apenas para novos entrantes para Analise de QA, demais passos de QA nao mandar".
+   Validacao da area e Teste de Release seguem atribuindo o QA, sem mensagem. */
 function avisaQa(fila, m, nome) {
+  if (String((m && m.status_planejamento) || '') !== 'analise_qa') return;
   if (fila && nome) (fila.avisos = fila.avisos || []).push({ tipo: 'qa_atribuido', id: m.id, codigo: m.codigo || '', quem: nome });
 }
 /** A TROCA A MAO, numa gravacao inteira. Devolve os codigos revertidos. */
@@ -3853,7 +3783,8 @@ function cardDoFixReprovado(orig, motivo, quem, hoje) {
 }
 /* A APROVACAO PARCIAL (22/12/2026): "o QA devera abrir novas tasks e ja cair
    para a proxima sprint e ter mencao da task que foi aprovada parcialmente".
-   Cada task nasce em Planejado na sprint seguinte a corrente, com o mesmo dev,
+   Desde 30/12/2026 cada task nasce no BACKLOG, sem sprint ("toda demanda que e
+   aberta deve cair em backlog e apenas o produto alocar sprint"), com o mesmo dev,
    tema, tipo, projeto e solicitante, sem pontos (saem do poker), e leva na
    descricao e em `aprovacao_parcial_de` o card de origem. */
 const PARCIAL_MAX_TASKS = 10;
@@ -3879,15 +3810,14 @@ function tasksDaAprovacaoParcial(lista) {
   if (ruim) return { erro: 'Cada task nova precisa de título (pelo menos 5 caracteres) e do que falta fazer (pelo menos 10).' };
   return { tasks: l };
 }
-function cardDaAprovacaoParcial(orig, t, quem, hoje, sprint) {
+function cardDaAprovacaoParcial(orig, t, quem, hoje) {
   return {
     id: uid(),
     titulo: t.titulo,
     descricao: 'OBJETIVO\n' + t.falta + '\n\nORIGEM\nAprovação parcial de ' + (orig.codigo || orig.id) + ' (' +
                String(orig.titulo || '').slice(0, 200) + '), pelo QA ' + quem + ' em ' + hoje + '.',
     tipo: orig.tipo || 'evolucao', tema_id: orig.tema_id || '', dev: orig.dev || '', solicitante: orig.solicitante || '',
-    origem: 'aprovação parcial', status_planejamento: 'planejado', status: 'estimada',
-    sprint_po: sprint, sprint_po_em: hoje, sprint_po_por: quem,
+    origem: 'aprovação parcial', status_planejamento: 'backlog', status: 'recebida',
     data_solicitacao: hoje, criado_em: new Date().toISOString(), projeto_id: orig.projeto_id || '',
     aprovacao_parcial_de: orig.id, links: [], anexos: [],
     /* VINCULADA AO CARD DO QA (23/12/2026): "abrir task vinculada a demanda do
@@ -5252,7 +5182,10 @@ async function sincronizaGit(env, gh, fila, dias, buscar) {
  * dev nas demandas deles: abrir task, definir sprint e mover no Kanban. Vale para
  * a demanda cujo responsavel e um deles, ou sem responsavel e marcada Sales Ops.
  * A espelho mora no `dev.html` (`salesOpsLivre`). Desligar: false aqui e la. */
-const SALES_OPS_SEM_TRAVA = true;
+/* DESLIGADO (30/12/2026): "volte o perfil do time de sales no padrao dos demais;
+   retire a exclusividade sales, eles passam a ser devs". A marca da conta
+   continua no cadastro, sem efeito nenhum. */
+const SALES_OPS_SEM_TRAVA = false;
 /* 16/11/2026 (PRD RF-22): QUEM tem essa liberacao deixou de ser uma lista de
    primeiros nomes no codigo e virou a marca `kanban_livre` da conta, ligada em
    Usuarios (admin) e em Configuracoes > Pessoas (app). A primeira carga marca
@@ -7592,7 +7525,7 @@ const AVISO_EVENTOS = {
   pausa_pedida:      'Pedido de pausa',
   justificativa_git: 'Justificativa de entrega sem código no git',
   validacao_pmpo:    'Demanda chegou na Validação PM/PO',
-  qa_atribuido:      'Card na sua fila de teste (QA)',
+  qa_atribuido:      'Card novo em Análise QA',
 };
 const AVISO_TIPOS_DESTINO = ['GROUP', 'DIRECT', 'DEPARTMENT', 'PHONE'];
 const MENSAGERIA_URL_PADRAO = 'https://axcredv2-api.audaxcapitalsa.com.br/message';
@@ -8273,7 +8206,6 @@ async function rotear(request, env, _histFila) {
              nunca ver a marca — e a sala e metade do motivo pelo qual ela
              existe, porque e la que o time de Dados e acompanhado. */
           dados_bi: !!m.dados_bi,
-          sales_ops: !!m.sales_ops,
           // impacto e urgencia seguem a demanda pela esteira, a mesa inclusive
           impacto: m.impacto || '', urgencia: m.urgencia || '',
           /* OS BIs IMPACTADOS NA MESA. Quem estima uma demanda de Dados precisa
@@ -9275,7 +9207,6 @@ async function rotear(request, env, _histFila) {
       qa: m.qa || '',
       qa_devolucoes: Number(m.qa_devolucoes) || 0,
       dados_bi: !!m.dados_bi,
-      sales_ops: !!m.sales_ops,
       sprint_prioritaria: m.sprint_prioritaria || null,
       impacto: m.impacto || '', urgencia: m.urgencia || '',
       caso_uso_status: (m.caso_uso && m.caso_uso.status) || '',
@@ -9882,11 +9813,10 @@ async function rotear(request, env, _histFila) {
              sprint por aqui, e a regra so existia nas portas com tela. */
           const semSprintApi = alocacaoSemSprint(
             { melhorias: [Object.assign({}, m, { status_planejamento: e })] },
-            { melhorias: [m] }, 'dev');
+            { melhorias: [m] }, 'dev', undefined, ehDonoDaSprint(ident));
           if (semSprintApi.length) {
             return json({ error: 'fora_da_sprint', codigos: [m.codigo || m.id],
-                          detail: 'Depois da Planning a demanda precisa estar numa sprint. ' +
-                                  'Quem escolhe a sprint e o PM/PO — peca o repasse antes.' }, 403, headers);
+                          detail: detalheDaAlocacao(semSprintApi) }, 403, headers);
           }
           /* SAIR DE EM ANDAMENTO EXIGE AS HORAS — ver `saindoDeAndamentoSemHoras`.
              As horas do proprio corpo ja foram aplicadas acima, entao mandar
@@ -10087,6 +10017,14 @@ async function rotear(request, env, _histFila) {
       }
 
       if (body.action === 'demanda-entregar') {
+        /* ENTREGAR DO BACKLOG TAMBEM PULA A PLANNING (30/12/2026): sem isto a
+           entrega pela API seria a volta por fora da trava. */
+        const antesDaHora = alocacaoSemSprint(
+          { melhorias: [Object.assign({}, m, { status_planejamento: HOMOLOG_AREA })] },
+          { melhorias: [m] }, 'dev', undefined, ehDonoDaSprint(ident)).filter(p => p.motivo === 'produto');
+        if (antesDaHora.length) {
+          return json({ error: 'fora_da_sprint', codigos: [m.codigo || m.id], detail: detalheDaAlocacao(antesDaHora) }, 403, headers);
+        }
         // Mesmas exigencias da tela, e nao por simetria: sem o texto o PM/PO nao
         // tem o que validar, e sem horas o relatorio do comitê sai furado.
         const impl = limpaTexto(body.implementacao, 4000) || String(m.implementacao || '').trim();
@@ -10660,7 +10598,7 @@ async function rotear(request, env, _histFila) {
                                                                (codQ && String(x.codigo || '').toUpperCase() === codQ)));
         if (!alvoQ) return json({ error: 'nao_encontrada' }, 404, headers);
         const deQ = String(alvoQ.status_planejamento || '');
-        let parcialTasksQ = null, parcialSprintQ = '';
+        let parcialTasksQ = null;
         if (parcialQ) {
           if (deQ !== 'analise_qa' || paraQ !== Object.keys((QA_MATRIZ[caminhoQa(alvoQ)] || {}).analise_qa || {})[0]) {
             return json({ error: 'parcial', detail: 'A aprovação parcial é da Análise QA, e o card segue para a etapa seguinte da esteira.' }, 409, headers);
@@ -10670,8 +10608,6 @@ async function rotear(request, env, _histFila) {
           }
           const tkQ = tasksDaAprovacaoParcial(body.tasks);
           if (tkQ.erro) return json({ error: 'parcial', campo: 'tasks', detail: tkQ.erro }, 400, headers);
-          parcialSprintQ = sprintSeguinteW(hojeBR(), feriadosSetW(atualQ));
-          if (!parcialSprintQ) return json({ error: 'parcial', detail: 'Não foi possível achar a próxima sprint no calendário.' }, 409, headers);
           parcialTasksQ = tkQ.tasks;
         }
         if (!esteiraQaVale(alvoQ)) {
@@ -10733,19 +10669,19 @@ async function rotear(request, env, _histFila) {
           return json({ error: 'qa', detail: 'O QA escolhido precisa ser um QA ativo e não pode ser o dev do card.' }, 400, headers);
         }
         /* A APROVACAO PARCIAL: depois das travas do passo (o card ja vale como
-           Aprovado), abre as tasks na proxima sprint e marca a origem. */
+           Aprovado), abre as tasks no Backlog e marca a origem. */
         let parciaisQ = [];
         if (parcialTasksQ) {
           const hojeP = hojeBR();
-          parciaisQ = parcialTasksQ.map(t => cardDaAprovacaoParcial(alvoQ, t, quemQ, hojeP, parcialSprintQ));
+          parciaisQ = parcialTasksQ.map(t => cardDaAprovacaoParcial(alvoQ, t, quemQ, hojeP));
           parciaisQ.forEach(n => atualQ.melhorias.push(n));
-          alvoQ.aprovacao_parcial = { por: quemQ, em: hojeP, sprint: parcialSprintQ, analise: alvoQ.qa_roteiro,
+          alvoQ.aprovacao_parcial = { por: quemQ, em: hojeP, analise: alvoQ.qa_roteiro,
                                       tasks: parciaisQ.map(n => ({ id: n.id, titulo: n.titulo })) };
           passagensQa(atualQ);
           const psP = (alvoQ.qa_testes || []).filter(x => x && x.etapa === 'analise_qa').pop();
           if (psP && psP.fim_em) psP.resultado = 'aprovado parcial';
           trilhaQa(alvoQ, { tipo: 'aprovado_parcial', de: 'analise_qa', para: paraQ, por: quemQ, em: new Date().toISOString(),
-                            motivo: parciaisQ.length + ' task(s) na ' + parcialSprintQ });
+                            motivo: parciaisQ.length + ' task(s) no Backlog' });
         }
         if (iniciaQ) {
           passagensQa(atualQ);   // a passagem da etapa atual existe antes de marcar o inicio
@@ -10813,7 +10749,7 @@ async function rotear(request, env, _histFila) {
                       qa_testes: alvoQ.qa_testes || [],
                       qa_devolucoes: alvoQ.qa_devolucoes || 0,
                       sustentacao: novoQ ? { id: novoQ.id, codigo: novoQ.codigo || '' } : null,
-                      parcial: parciaisQ.length ? { sprint: parcialSprintQ, tasks: parciaisQ.map(n => ({ id: n.id, codigo: n.codigo || '', titulo: n.titulo })) } : null }, 200, headers);
+                      parcial: parciaisQ.length ? { tasks: parciaisQ.map(n => ({ id: n.id, codigo: n.codigo || '', titulo: n.titulo })) } : null }, 200, headers);
       }
     }
 
@@ -11605,12 +11541,11 @@ async function rotear(request, env, _histFila) {
                     400, headers);
       }
       const spPedido = ['backlog', 'planejado', 'em_andamento'].includes(body.status_planejamento)
-        ? body.status_planejamento : 'em_andamento';
+        ? body.status_planejamento : 'backlog';   // 30/12/2026: toda demanda nasce no Backlog
       /* QUEM NAO E DONO DA SPRINT ABRE NO BACKLOG (02/11/2026), mesmo pedindo
          outra etapa — e sem `inicio`, que no backlog viraria "em andamento". */
       const donoNova = ehDonoDaSprint(perm.ident);
-      // Conta liberada do Sales Ops escolhe a etapa inicial, como no formulario (17/11/2026).
-      const sp = (semDono || !(donoNova || contaSalesOpsLivre(perm.ident))) ? 'backlog' : spPedido;
+      const sp = (semDono || !donoNova) ? 'backlog' : spPedido;
       const agora = new Date().toISOString();
       const nova = {
         id: 'ep-' + Date.now().toString(36) + '-' + crypto.randomUUID().slice(0, 6),
@@ -11646,8 +11581,6 @@ async function rotear(request, env, _histFila) {
         debito_tecnico: body.debito_tecnico === true,
         spike: body.spike === true,
         dados_bi: body.dados_bi === true,
-        // exclusiva com Dados/BI: cada demanda conta em um placar de sprint so
-        sales_ops: body.sales_ops === true && body.dados_bi !== true,
         bis_impactados: bisDaDemanda(body),
         subtarefas: subtarefasDoPedido(body.subtarefas),
         links: linksDaDemanda(body),
@@ -12993,16 +12926,12 @@ async function rotear(request, env, _histFila) {
       // O que volta e DITO (22/12/2026): a tela dizia "em curso" e a sprint nao iniciava.
       const cicloRevPub = _donoPub ? [] : cicloDeSprintTentado(data, antesPub);
       if (!_donoPub) data.sprints = (antesPub && antesPub.sprints) || [];
-      // SUSTENTACAO ENTRA NA SPRINT ATUAL — depois da trava do PO, antes da de alocacao.
-      const sustPub = sustentacaoNaSprint(data, antesPub, _donoPub, quemDaSustentacao(_ident));
       const semSprintPub = alocacaoSemSprint(data, antesPub, 'admin', undefined, _donoPub);
       if (semSprintPub.length) {
         return json({ error: 'fora_da_sprint',
                       codigos: semSprintPub.map(p => p.codigo),
                       demandas: semSprintPub,
-                      detail: 'Depois da Planning a demanda precisa estar numa sprint (' +
-                              semSprintPub.map(p => p.codigo).join(', ') + '). Escolha a ' +
-                              'sprint no card antes de mover.' }, 403, headers);
+                      detail: detalheDaAlocacao(semSprintPub) }, 403, headers);
       }
       const epicoPub = epicoEncerrandoSemSprint(data, antesPub);
       if (epicoPub.length) {
@@ -13274,7 +13203,6 @@ async function rotear(request, env, _histFila) {
                     sprints_revertidas: sprintsRevPub, ciclo_revertido: cicloRevPub,
                     git_sem_codigo: ((tgPub && tgPub.avisos) || []).map(a => a.codigo),
                     nascidas_no_backlog: nascidasNoBacklogPub,
-                    sustentacao_na_sprint: sustPub,
                     espelhos_descartados: espelhos,
                     // Diz o que saiu: limpeza silenciosa vira "sumiu um dev da
                     // lista e ninguem sabe por que".
@@ -13368,22 +13296,16 @@ async function rotear(request, env, _histFila) {
          `evolucao` reclassificado no caminho seria lido como Sustentacao e a
          porta abriria de dentro, antes de a reversao desfazer a troca. */
       const tiposRevertidos = travaTipoDemandaExistente(data, antesDev, _papelDev);
-      /* SUSTENTACAO ENTRA NA SPRINT ATUAL. Depois da classificacao (le o tipo ja
-         conferido) e da trava do PO (que desfaz sprint escolhida pelo dev), e
-         antes da trava de alocacao, que ja encontra a demanda na sprint. */
-      const sustDev = sustentacaoNaSprint(data, antesDev, _donoDev, quemDaSustentacao(_ident));
       /* COMECAR EXIGE ESTAR NA SPRINT. Aqui a gravacao PARA, ao contrario das
          travas acima: nao ha valor anterior que faca sentido restaurar — o dev
          esta pedindo para comecar, e devolver o card em silencio o faria
          tentar de novo sem descobrir por que ele volta sozinho. */
-      const semSprint = alocacaoSemSprint(data, antesDev, _papelDev);
+      const semSprint = alocacaoSemSprint(data, antesDev, _papelDev, undefined, _donoDev);
       if (semSprint.length) {
         return json({ error: 'fora_da_sprint',
                       codigos: semSprint.map(p => p.codigo),
                       demandas: semSprint,
-                      detail: 'Depois da Planning a demanda precisa estar numa sprint (' +
-                              semSprint.map(p => p.codigo).join(', ') + '). Quem escolhe a ' +
-                              'sprint e o PM/PO — peca o repasse antes de mover.' }, 403, headers);
+                      detail: detalheDaAlocacao(semSprint) }, 403, headers);
       }
       // Entregar sem horas e sem texto e recusado. Aqui a gravacao PARA, ao
       // contrario da trava de datas: la o campo volta ao valor do servidor e o
@@ -13635,7 +13557,6 @@ async function rotear(request, env, _histFila) {
                     solicitantes_revertidos: solicitantesRevertidos,
                     sprints_revertidas: sprintsRevertidas,
                     nascidas_no_backlog: nascidasNoBacklogDev,
-                    sustentacao_na_sprint: sustDev,
                     tipos_revertidos: tiposRevertidos,
                     comite_revertidas: comiteRevDev,
                     espelhos_descartados: espelhos,

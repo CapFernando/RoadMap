@@ -33,7 +33,7 @@
    E ainda: os vinculos (a principal, as filhas que abrem na gaveta, "N dep.
    abertas", a soma da arvore, "Avanco bloqueado" e "+ Vincular", do
    `renderDepSection` do dev.html), a faixa e a borda do Grill pendente, as
-   marcas Dados/BI e Sales Ops, o spike com as assinaturas ("2/3"), "sem
+   marca Dados/BI, o spike com as assinaturas ("2/3"), "sem
    pontuacao", inicio e estimativa, o projeto que abre o projeto, a cor da
    sprint do PO e, para o dono da sprint, o chip que repassa, move ou tira da
    sprint (`sprintEscolher`, o gesto `sprint` de axis-acoes.js).
@@ -64,7 +64,7 @@
    Como o painel dele (368342d e 5c849fb), o dev abre o Quadro na anterior
    (se aberta), na atual e na proxima (`SPRINTPO.janelaDoDev`; outra sprint pelo
    filtro; o Limpar volta para elas) e tem o filtro "Times",
-   que soma a fila de Dados/BI ou Sales Ops a do seu time.
+   que soma a fila de Dados/BI a do seu time.
 
    O Meu trabalho (axis-tela-inicio.js) usa o mesmo card, a mesma coluna, o
    mesmo arraste, a mesma gaveta e as mesmas abas de etapa: `AXIS_QUADRO`.
@@ -130,7 +130,6 @@
   }
   // A base real tem centenas de demandas no Backlog: a coluna pagina.
   var POR_PAGINA = 20;
-  var SALES_OPS = 'Sales Ops';
 
   /* O ESTADO DOS FILTROS vive enquanto o app esta aberto: voltar do Item para o
      Quadro devolve o quadro como a pessoa o deixou. `meus` nasce `null` para
@@ -404,20 +403,12 @@
   }
 
   // ── Leituras (todas pelos modulos) ───────────────────────────────────
-  /* A FRENTE DO CARD. Uma particao so, para o seletor nao contar a mesma
-     demanda em duas abas: Sales Ops e a trilha da sprint (`SPRINTPO.trilhaDe`,
-     marca na demanda); o resto e a frente de `PIPELINES.daDemanda` (marca
-     Dados/BI ou a frente de quem faz). Quem nao tem frente cai na frente
-     geral, que e a regra do proprio pipelines.js. */
+  /* A FRENTE DO CARD (`PIPELINES.daDemanda`): marca Dados/BI ou a frente de quem
+     faz. Quem nao tem frente cai na geral, que e a regra do proprio pipelines.js. */
   function frenteDe(m, D) {
-    if (window.SPRINTPO && SPRINTPO.trilhaDe(m) === 'sales_ops') return SALES_OPS;
     return window.PIPELINES ? PIPELINES.daDemanda(m, D.devs_perfil || {}) : '';
   }
-  function frentes() {
-    var l = window.PIPELINES ? PIPELINES.nomes.slice() : [];
-    l.push(SALES_OPS);
-    return l;
-  }
+  function frentes() { return window.PIPELINES ? PIPELINES.nomes.slice() : []; }
 
   /* "CONCLUIDAS: ESTE MES" — copia de `dataReferenciaKb` + `matchPeriodoConclusao`
      (admin.html). A data de referencia e a entrega, ou o inicio, ou a criacao;
@@ -539,9 +530,9 @@
   }
 
   /* O FILTRO DADOS/BI PELA MARCA — COPIA de `matchDados` (admin.html): a marca
-     da demanda (`dados_bi`, `sales_ops`), e nao a frente de quem faz. "Fora de
+     da demanda (`dados_bi`), e nao a frente de quem faz. "Fora de
      Dados" e o avesso da marca. */
-  var DADOS = [['', 'Todos'], ['dados', 'Dados/BI'], ['sales', 'Sales Ops'], ['fora', 'Fora de Dados']];
+  var DADOS = [['', 'Todos'], ['dados', 'Dados/BI'], ['fora', 'Fora de Dados']];
   /* O FILTRO DESTAQUE (19/11/2026): a estrela do card (`m.destaque`), para o PM/PO
      achar de uma vez os itens marcados na hora das validacoes. */
   var ESTRELA = [['', 'Todos'], ['sim', '★ Com estrela'], ['nao', 'Sem estrela']];
@@ -551,7 +542,6 @@
   }
   function casaDados(m, filtro) {
     if (!filtro) return true;
-    if (filtro === 'sales') return !!(m && m.sales_ops && !m.dados_bi);
     return filtro === 'dados' ? !!(m && m.dados_bi) : !(m && m.dados_bi);
   }
 
@@ -789,7 +779,6 @@
     if (m.debito_tecnico) c.push(H.chip('Débito técnico', 'pu'));
     // A marca do time (`renderKanban`, admin.html), a mesma do Item.
     if (m.dados_bi) c.push(H.chip(H.ico('chart') + ' Dados/BI', 'in', 'Demanda do time de Dados/BI'));
-    else if (m.sales_ops) c.push(H.chip(H.ico('trend') + ' Sales Ops', 'in', 'Demanda de Sales Ops — sprint contabilizada à parte'));
     // Comprometida sem pontos do Poker (`semPontuacao`, dev.html; a regra e a do capacidade.js).
     if (window.CAPACIDADE && CAPACIDADE.semPontuacao(m)) c.push(H.chip(H.ico('cards') + ' sem pontuação', 'wn', 'Sem pontos do Planning Poker: a data foi combinada sem estimativa de tamanho.'));
     // "N dep. abertas" (`renderMelhorias`, admin.html): so dependencia aberta conta.
@@ -1165,7 +1154,7 @@
       if (F.meus && AC && AC.times) {
         h += '<span class="qd-par"><label class="qd-fl" for="qd-times">Times</label><select id="qd-times" class="in qd-sel" data-filtro="times"' +
           ' title="Por padrão aparece só o seu time. Escolha outro para ver a fila dele e poder ajudar.">' +
-          opcao('', 'Só o meu time', times) + opcao('dados', '+ Dados/BI', times) + opcao('sales', '+ Sales Ops', times) +
+          opcao('', 'Só o meu time', times) + opcao('dados', '+ Dados/BI', times) +
           opcao('todos', 'Todos os times', times) + '</select></span>';
       }
     }
@@ -1193,7 +1182,7 @@
       PRODUCAO.map(function (p) {
         return opcao(p[0], p[1] + ' (' + (p[0] ? nDe(function (m) { return casaProducao(m, p[0], H.colunaDe(m), H.pausada(m)); }) : (D.melhorias || []).length) + ')', F.prod);
       }).join('') + '</select></span>' +
-      '<span class="qd-par"><label class="qd-fl" for="qd-dados">Dados/BI</label><select id="qd-dados" class="in qd-sel" data-filtro="dados" title="Pela marca da demanda: do time de Dados/BI, de Sales Ops ou fora de Dados">' +
+      '<span class="qd-par"><label class="qd-fl" for="qd-dados">Dados/BI</label><select id="qd-dados" class="in qd-sel" data-filtro="dados" title="Pela marca da demanda: do time de Dados/BI ou fora de Dados">' +
       DADOS.map(function (p) {
         return opcao(p[0], p[1] + ' (' + (p[0] ? nDe(function (m) { return casaDados(m, p[0]); }) : (D.melhorias || []).length) + ')', F.dados);
       }).join('') + '</select></span>' +

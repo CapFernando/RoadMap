@@ -111,13 +111,13 @@
       },
       {
         id: 'demanda-nova', grupo: 'ABRIR', d: 'abre uma demanda', quem: DEV_ADMIN, grava: true,
-        o_que: 'Abre uma demanda no nome da conta. Nasce no <code>backlog</code>, com o código AX- que o servidor dá: só o dono da sprint (o PM/PO) abre em outra etapa, e para ele o padrão é <code>em_andamento</code> — pedida outra etapa por quem não é, a resposta traz <code>aviso</code>. Título igual ao de uma demanda viva é recusado — procure antes com <code>demanda-procurar</code>. Pela API a data nasce <b>hoje</b>: data no passado é recusada, e prazo à frente é combinado pelo PM/PO no planejamento. <code>poker_pontos</code>, <code>entrega_usuario</code> e <code>mes_alvo</code> não entram (400 <code>campo_bloqueado</code>).',
+        o_que: 'Abre uma demanda no nome da conta. Nasce no <code>backlog</code>, com o código AX- que o servidor dá: só o dono da sprint (o PM/PO) abre em outra etapa — pedida outra etapa por quem não é, a resposta traz <code>aviso</code>. Título igual ao de uma demanda viva é recusado — procure antes com <code>demanda-procurar</code>. Pela API a data nasce <b>hoje</b>: data no passado é recusada, e prazo à frente é combinado pelo PM/PO no planejamento. <code>poker_pontos</code>, <code>entrega_usuario</code> e <code>mes_alvo</code> não entram (400 <code>campo_bloqueado</code>).',
         campos: [
           ['titulo', 'obrigatório', 'mínimo 3 letras, até 200'],
           ['tipo', 'obrigatório*', '<code>sustentacao</code> (erro/bug) ou <code>evolucao</code> (melhoria). *herda da principal com <code>parent_id</code>'],
           ['tema_id', 'obrigatório*', 'o sistema, da lista no fim da página. *herda da principal com <code>parent_id</code>'],
           ['descricao', 'opcional', 'o que aconteceu, como reproduzir (até 4000)'],
-          ['status_planejamento', 'opcional', '<code>em_andamento</code> (padrão), <code>planejado</code> ou <code>backlog</code>'],
+          ['status_planejamento', 'opcional', '<code>backlog</code> (padrão); <code>planejado</code> ou <code>em_andamento</code> só para o PM/PO'],
           ['solicitante', 'opcional*', 'quem pediu; em branco fica a conta. *obrigatório sem dono'],
           ['dev', 'opcional', 'padrão: o nome da conta. <code>null</code> (ou <code>"sem_dono": true</code>) abre sem dono, em backlog'],
           ['inicio, entrega', 'opcional', '<code>AAAA-MM-DD</code>; pela API, só a data de hoje'],
@@ -127,10 +127,10 @@
           ['vinculo', 'opcional', '<code>parte</code> (padrão, não trava a principal) ou <code>dependencia</code> (trava até concluir)'],
           ['projeto_id', 'opcional', 'projeto existente'],
           ['observacao, horas_realizadas, estimativa_horas, data_solicitacao', 'opcional', 'como no formulário'],
-          ['spike, debito_tecnico, dados_bi, sales_ops', 'opcional', '<code>true</code> marca']
+          ['spike, debito_tecnico, dados_bi', 'opcional', '<code>true</code> marca']
         ],
-        corpo: { titulo: 'Erro ao gerar boleto de cliente sem CNPJ', tipo: 'sustentacao', tema_id: x.tema, descricao: 'Reproduz em homologação com cliente PF.', status_planejamento: 'em_andamento' },
-        resposta: '{"ok":true,"codigo":"AX-1234","id":"ep-...","status_planejamento":"em_andamento","dev":"..."}'
+        corpo: { titulo: 'Erro ao gerar boleto de cliente sem CNPJ', tipo: 'sustentacao', tema_id: x.tema, descricao: 'Reproduz em homologação com cliente PF.' },
+        resposta: '{"ok":true,"codigo":"AX-1234","id":"ep-...","status_planejamento":"backlog","dev":"..."}'
       },
       {
         id: 'demanda-procurar', grupo: 'LER', d: 'já existe alguma sobre isto?', quem: DEV_ADMIN, grava: false,
@@ -163,7 +163,7 @@
           ['horas_realizadas', 'opcional', 'número ≥ 0; tirar de <code>em_andamento</code> exige horas maiores que zero (400 <code>horas_realizadas</code>), e podem ir nesta mesma chamada'],
           ['impacto, urgencia', 'opcional', '<code>baixo</code>/<code>medio</code>/<code>alto</code> e <code>baixa</code>/<code>media</code>/<code>alta</code>; outro valor é recusado'],
           ['inicio, entrega', 'opcional', '<code>AAAA-MM-DD</code>, ou <code>""</code> para limpar'],
-          ['etapa', 'opcional', 'até <code>em_andamento</code>; depois da Planning exige sprint'],
+          ['etapa', 'opcional', 'até <code>em_andamento</code>; de Planejado em diante, quem tira do Backlog é o PM/PO, com sprint'],
           ['link_issue, link_pr, link_milestone, link_repo', 'opcional', 'endereço completo, ou só o número com <code>link_repo</code> (<code>"audaxcapitalsa/axcaixa"</code>)'],
           ['links, anexos', 'opcional', 'substituem a lista; <code>[]</code> limpa'],
           ['projeto_id', 'opcional', 'só projeto aprovado'],

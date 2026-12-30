@@ -12126,6 +12126,10 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       ok(aQa.length === 1 && aQa[0].id === 'q4' && aQa[0].chave === 'qa_entrou:q4:' + ida.em && !ACq.avisosDoQa(naFila, Object.assign({}, cQa, { eu: {} }), '2026-12-30').length &&
          !ACq.avisosDoQa(naFila, cQa, '2027-01-15').length,
          'a chegada ao QA avisa so quem testa, com a marca QA, e por 7 dias', JSON.stringify(aQa));
+      const nasOutras = [['validacao_area', 'analise_qa'], ['teste_release', 'release']].map(([e, de]) =>
+        ({ id: e, codigo: e, qa: 'Marina', status_planejamento: e, esteira_qa_em: '2026-12-23', qa_trilha: [ida, P(de, e, 'passo')] }));
+      ok(nasOutras.every((x) => DV.noQa(x)) && !ACq.avisosDoQa(nasOutras, cQa, '2026-12-30').length,
+         'so a entrada na Analise QA avisa: Validacao da area e Teste de Release nao mandam mensagem (30/12/2026)');
       const APq = lerTela('axis-app.js');
       const cart = new Function('TELA_MAX', corpo(APq, 'function cartoesDeTela(avisos, fechados) {') + '\nreturn cartoesDeTela;')(2);
       const av = (t, i) => ({ tipo: t, id: i, chave: t + i });
@@ -21466,7 +21470,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(!/body\.dev == null/.test(rota) && !/!body\.dev\b/.test(rota),
        'e OMITIR o campo continua herdando a conta — so `null` significa sem dono');
     // Desde 02/11/2026 quem nao e dono da sprint tambem so abre no Backlog.
-    ok(/const sp = \(semDono \|\| !\(donoNova \|\| contaSalesOpsLivre\(perm\.ident\)\)\) \? 'backlog' : spPedido;/.test(rota),
+    ok(/const sp = \(semDono \|\| !donoNova\) \? 'backlog' : spPedido;/.test(rota),
        'sem dono (ou aberta por quem nao e dono da sprint) a demanda nasce em Backlog, e nao e movida em silencio depois');
 
     /* ── Os tres bloqueados, EXECUTADOS ──────────────────────────────────
@@ -24143,6 +24147,11 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
         ['da area para o PM/PO',           { tipo: 'evolucao' }, 'validacao_area', 'validacao'],
         ['voltando para planejado',        { tipo: 'evolucao' }, 'em_andamento', 'planejado'],
         ['do backlog direto para validacao', { tipo: 'evolucao' }, 'backlog', 'validacao'],
+        ['AudaxAuto do Backlog',             { tipo: 'evolucao', tema_id: 'mvvalh3cantyz' }, 'backlog', 'planejado'],
+        ['com sprint, do Backlog',           { tipo: 'evolucao', sprint_po: 'S1-11-2026' }, 'backlog', 'em_andamento'],
+        ['reabrindo a negada',               { tipo: 'evolucao', sprint_po: 'S1-11-2026' }, 'negada', 'planejado'],
+        ['epico do Backlog',                 { epico: true }, 'backlog', 'em_andamento'],
+        ['do Backlog a Planning',            { tipo: 'evolucao' }, 'backlog', 'planning'],
         ['AudaxAuto pelo tema, comecando',   { tipo: 'evolucao', tema_id: 'mvvalh3cantyz' }, 'planning', 'em_andamento'],
         ['AudaxAuto pelo projeto, concluindo', { tipo: 'evolucao', projeto_id: 'prj-mumpeiq0-bkq6r', entregue_em: '2026-12-03' }, 'validacao', 'concluido'],
       ];
@@ -24154,11 +24163,14 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
         casos.forEach(([t, base, antes, depois]) => {
           const m = Object.assign({ id: 'x', codigo: 'AX-1' }, base, { status_planejamento: depois });
           const velha = Object.assign({ id: 'x' }, base, { status_planejamento: antes });
-          const doWorker = WTRAVA({ melhorias: [m] }, { melhorias: [velha] }, 'dev', dia).length > 0;
-          const daTela = SP.travaDeAlocacao(base, antes, depois, dia).trava;
-          if (doWorker !== daTela) {
-            fora.push(dia + ' ' + t + ' (worker=' + doWorker + ' tela=' + daTela + ')');
-          }
+          [false, true].forEach(produto => {
+            const pw = WTRAVA({ melhorias: [m] }, { melhorias: [velha] }, 'dev', dia, produto);
+            const pt = SP.travaDeAlocacao(base, antes, depois, dia, { produto });
+            const doWorker = pw.length ? (pw[0].motivo || 'sprint') : '', daTela = pt.trava ? (pt.soProduto ? 'produto' : 'sprint') : '';
+            if (doWorker !== daTela) {
+              fora.push(dia + ' ' + t + ' produto=' + produto + ' (worker=' + doWorker + ' tela=' + daTela + ')');
+            }
+          });
         });
       });
       ok(!fora.length,
@@ -24179,7 +24191,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
                        status_planejamento: 'em_andamento', sprint_po: 'S5-11-2026' };
         const comum = { id: 'a3', codigo: 'AX-9003', tipo: 'evolucao', tema_id: 'outro', dev: 'Ana Souza',
                         status_planejamento: 'em_andamento', sprint_po: 'S1-12-2026' };
-        ok(!SP.travaDeAlocacao({ tipo: 'evolucao', tema_id: 'mvvalh3cantyz' }, 'planning', 'em_andamento', '2026-12-04').trava &&
+        ok(!SP.travaDeAlocacao({ tipo: 'evolucao', tema_id: 'mvvalh3cantyz' }, 'planejado', 'em_andamento', '2026-12-04').trava &&
            !SP.travaDeAlocacao({ tipo: 'evolucao', projeto_id: 'prj-mumpeiq0-bkq6r', entregue_em: '2026-12-03' }, 'validacao', 'concluido', '2026-12-04').trava &&
            SP.travaDeAlocacao({ tipo: 'evolucao', tema_id: 'outro', entregue_em: '2026-12-03' }, 'validacao', 'concluido', '2026-12-04').trava,
            'AudaxAuto (tema ou projeto) comeca e conclui sem sprint; o resto continua travado');
@@ -24209,8 +24221,29 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
          'SAIR DA PLANNING sem sprint trava, e nao so comecar');
       ok(roda({}, 'backlog', 'validacao_area'),
          'e atravessar a Planning por qualquer porta trava junto');
-      ok(!roda({ tipo: 'evolucao', sprint_po: 'S1-11-2026' }, 'planning', 'planejado'),
-         'com sprint escolhida, sai da Planning normalmente');
+      /* SO O PRODUTO LEVA A PLANEJADO EM DIANTE (30/12/2026): "toda demanda que e
+         aberta deve cair em backlog e apenas o produto alocar sprint e levar para
+         visao deles (planejado em diante). essa regra e para todos". */
+      const leva = (base, antes, depois, produto) => WTRAVA(
+        { melhorias: [Object.assign({ id: 'x', codigo: 'AX-1' }, base, { status_planejamento: depois })] },
+        { melhorias: [Object.assign({ id: 'x' }, base, { status_planejamento: antes })] }, 'admin', '2026-12-30', produto);
+      const comS = { tipo: 'evolucao', sprint_po: 'S1-01-2027' };
+      ok(!leva(comS, 'planning', 'planejado', true).length && !leva(comS, 'backlog', 'em_andamento', true).length,
+         'com sprint escolhida, o time de produto tira do Backlog e da Planning');
+      ok([['backlog', 'planejado'], ['planning', 'planejado'], ['levantar_req', 'em_andamento'], ['backlog', 'validacao_area']]
+           .every(p => (leva(comS, p[0], p[1], false)[0] || {}).motivo === 'produto'),
+         'e mais ninguem: com sprint ou sem, quem nao e do produto nao passa do Backlog para Planejado em diante');
+      ok((leva({ tema_id: 'mvvalh3cantyz' }, 'backlog', 'em_andamento', false)[0] || {}).motivo === 'produto',
+         'nem no AudaxAuto, que so dispensa a sprint');
+      const tl = o => SP.travaDeAlocacao({ tipo: 'evolucao' }, 'backlog', 'planejado', '2026-12-30', o);
+      ok(tl().soProduto && !tl({ produto: true }).trava && tl({ leva: true }).trava && !tl({ leva: true }).soProduto,
+         'na tela: `leva` diz que quem move e do produto, sem dispensar a sprint (admin.html e Gantt)');
+      ok(/alocacaoSemSprint\(data, antesDev, _papelDev, undefined, _donoDev\)/.test(WC) &&
+         /\{ melhorias: \[m\] \}, 'dev', undefined, ehDonoDaSprint\(ident\)\);\s+if \(semSprintApi/.test(WC) &&
+         /const antesDaHora = alocacaoSemSprint\([\s\S]{0,260}ehDonoDaSprint\(ident\)\)\.filter\(p => p\.motivo === 'produto'\);/.test(WC),
+         'as portas dizem quem e do produto: painel do dev, demanda-atualizar e demanda-entregar');
+      ok([['axis-tela-planejamento.js', 1], ['admin.html', 3], ['gantt.html', 3]].every(([f, n]) => (lerTela(f).match(/\{ leva: /g) || []).length === n),
+         'e as telas de quem planeja tambem');
       ok(!roda({ tipo: 'evolucao' }, 'planejado', 'validacao_area'),
          'quem JA estava depois da Planning segue andando — a regra e movimento',
          'decisao do Fernando: so o movimento, nao o estado');
@@ -24277,9 +24310,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
                                   { id: '2', codigo: 'AX-2', tipo: 'sustentacao' },
                                   { id: 'nova', tipo: 'sustentacao' }] };
       F(vindo, srv, 'dev');
-      /* 14/12/2026: o dev RECLASSIFICA — marcar Sustentacao poe a demanda na
-         sprint atual (`sustentacaoNaSprint`), entao a chave nao abre mais a
-         trava por dentro. */
+      /* 14/12/2026: o dev RECLASSIFICA. A chave nao abre a trava: Sustentacao
+         tambem espera a sprint. */
       ok(vindo.melhorias[0].tipo === 'sustentacao',
          'o dev reclassifica evolucao como sustentacao (14/12/2026)');
       const lixo = { melhorias: [{ id: '1', codigo: 'AX-1', tipo: 'qualquer' },
@@ -24304,77 +24336,12 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(iTipo > 0 && iAloc > iTipo,
        'e a reclassificacao e desfeita ANTES de a trava ler o tipo');
 
-    /* ═══ SUSTENTACAO ENTRA NA SPRINT ATUAL (14/12/2026) ═══════════════════
-     *
-     * "Colocar na sprint atual quando marcado sustentacao. E quando desmarcar,
-     *  retirar da sprint" + "Saida de sprint apenas time de produto". A regra
-     * e EXECUTADA com o calendario do proprio Worker, e as duas portas tem de
-     * chama-la entre a trava do PO e a de alocacao. */
-    {
-      const pecas = ['function hojeBR() {', 'function segundaDaSemana(', 'function feriadosSetW(data) {',
-                     'function sprintsDoMesW(ano, mes, fer) {', 'function sprintDaDataW(dia, fer) {',
-                     'function fimDaSprintW(rotulo, fer) {',
-                     'function sustentacaoNaSprint(recebido, servidor, dono, quem, hoje) {'].map(a => corpo(W, a));
-      ok(pecas.every(Boolean), 'a regra da Sustentacao existe no Worker, com o calendario dela');
-      if (pecas.every(Boolean)) {
-        const S = new Function("const ETAPAS_SAI_DA_SPRINT = ['', 'backlog', 'levantar_req', 'planning'];\n" +
-                               pecas.join('\n') + '\nreturn sustentacaoNaSprint;')();
-        const HOJE = '2026-12-14';               // S3-12-2026 (14 a 18/12)
-        const srv = () => ({ feriados: [], sprints: [{ rotulo: 'S2-12-2026', em: '2026-12-12' }],
-          melhorias: [{ id: 'a', codigo: 'AX-1', tipo: 'evolucao', status_planejamento: 'backlog', sprint_po: '' },
-                      { id: 'b', codigo: 'AX-2', tipo: 'sustentacao', status_planejamento: 'planning', sprint_po: 'S3-12-2026' },
-                      { id: 'c', codigo: 'AX-3', tipo: 'sustentacao', status_planejamento: 'planejado', sprint_po: 'S3-12-2026' },
-                      { id: 'd', codigo: 'AX-4', tipo: 'evolucao', status_planejamento: 'backlog', sprint_po: 'S4-12-2026' },
-                      { id: 'e', codigo: 'AX-5', tipo: 'sustentacao', status_planejamento: 'backlog', sprint_po: 'S2-12-2026' }] });
-        const vindo = (mud) => { const s = srv(); return { melhorias: s.melhorias.map(m => Object.assign({}, m, mud[m.id] || {})) }; };
-
-        let v = vindo({ a: { tipo: 'sustentacao' } });
-        let r = S(v, srv(), false, 'Leite', HOJE);
-        const a = v.melhorias[0];
-        ok(a.sprint_po === 'S3-12-2026' && r.entraram.length === 1,
-           'marcar Sustentacao poe a demanda SEM sprint na sprint atual — tambem pelo dev');
-        ok(a.sprint_po_por === 'Leite' && /Sustenta/.test((a.sprint_po_historico.slice(-1)[0] || {}).motivo || ''),
-           'com quem marcou e o motivo no historico da sprint');
-        ok(a.entrega_usuario === '2026-12-21', 'e a entrega ao usuario na segunda seguinte, como o repasse do PM/PO');
-        ok(r.campos.a && r.campos.a.sprint_po === 'S3-12-2026', 'e os campos voltam na resposta, para a tela aplicar');
-
-        v = vindo({ d: { tipo: 'sustentacao' } });
-        S(v, srv(), false, 'Leite', HOJE);
-        ok(v.melhorias[3].sprint_po === 'S4-12-2026', 'ja alocada em outra sprint fica onde esta');
-
-        v = vindo({ a: { tipo: 'sustentacao' } });
-        const fechada = srv(); fechada.sprints.push({ rotulo: 'S3-12-2026', em: '2026-12-14' });
-        S(v, fechada, true, 'Fernando', HOJE);
-        ok(!v.melhorias[0].sprint_po, 'sprint atual FECHADA nao recebe ninguem');
-
-        v = vindo({ b: { tipo: 'evolucao' } });
-        r = S(v, srv(), false, 'Leite', HOJE);
-        ok(v.melhorias[1].sprint_po === 'S3-12-2026' && r.ficaram.length === 1,
-           'desmarcada pelo dev, CONTINUA na sprint: a saida e do time de produto');
-
-        v = vindo({ b: { tipo: 'evolucao' } });
-        r = S(v, srv(), true, 'Fernando', HOJE);
-        ok(v.melhorias[1].sprint_po === '' && r.sairam.length === 1,
-           'desmarcada pelo time de produto, SAI da sprint');
-
-        v = vindo({ c: { tipo: 'evolucao' } });
-        r = S(v, srv(), true, 'Fernando', HOJE);
-        ok(v.melhorias[2].sprint_po === 'S3-12-2026' && r.ficaram.length === 1,
-           'mas ja planejada fica — depois do Planejado a demanda precisa de sprint');
-
-        v = vindo({ e: { tipo: 'evolucao' } });
-        S(v, srv(), true, 'Fernando', HOJE);
-        ok(v.melhorias[4].sprint_po === 'S2-12-2026', 'e de sprint fechada nao sai');
-      }
-      const cDev = WC.indexOf('sustentacaoNaSprint(data, antesDev');
-      ok(cDev > WC.indexOf('travaSprintDoPO(data, antesDev') && cDev > iTipo && cDev < iAloc,
-         'no painel do dev: depois da trava do PO e da classificacao, antes da alocacao');
-      const cPub = WC.indexOf('sustentacaoNaSprint(data, antesPub');
-      ok(cPub > WC.indexOf('travaSprintDoPO(data, antesPub') && cPub < WC.indexOf('alocacaoSemSprint(data, antesPub'),
-         'no publish: depois da trava do PO, antes da alocacao');
-      ok((WC.match(/sustentacao_na_sprint: sust(Pub|Dev)/g) || []).length === 2,
-         'e as duas respostas dizem o que aconteceu com a sprint');
-    }
+    /* SUSTENTACAO NAO ENTRA MAIS SOZINHA NA SPRINT (30/12/2026): valia desde
+       14/12; "toda demanda que e aberta deve cair em backlog e apenas o produto
+       alocar sprint (...) essa regra e para todos". */
+    ok(!/sustentacaoNaSprint\(|sustentacao_na_sprint/.test(WC) && !/sustentacao_na_sprint/.test(lerTela('axis-acoes.js') + lerTela('axis-app.js')) &&
+       !/entra na sprint atual ao salvar/.test(lerTela('axis-form-demanda.js')),
+       'marcar Sustentacao nao aloca sprint: ela espera no Backlog como as outras');
 
     // ── A TRAVA, NO PAINEL DO DEV ──────────────────────────────────────────
     const tb = semComentario(corpo(DEV, 'function travaSprintBarra(id, colKey) {') || '');
@@ -25144,18 +25111,18 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
 
     // ── A TRILHA ──────────────────────────────────────────────────────────
     ok(SP.trilhaDe({}) === 'tecnologia' && SP.trilhaDe({ dados_bi: true }) === 'dados_bi' &&
-       SP.trilhaDe({ sales_ops: true }) === 'sales_ops',
-       'cada demanda cai em uma trilha: tecnologia, dados_bi ou sales_ops');
+       SP.trilhaDe({ sales_ops: true }) === 'tecnologia' && SP.TRILHAS.map(x => x.k).join() === 'tecnologia,dados_bi',
+       'duas trilhas: tecnologia e dados_bi; a marca antiga de Sales Ops conta em tecnologia (30/12/2026)');
     ok(SP.trilhaDe({ dados_bi: true, sales_ops: true }) === 'dados_bi',
        'com as duas marcas, Dados/BI vence — uma trilha por demanda');
     const d0 = base();
     const tot = t => SP.placarDaSprint(d0, S1, null, t).total;
-    ok(tot('dados_bi') === 1 && tot('sales_ops') === 1 && tot('tecnologia') === 1,
+    ok(tot('dados_bi') === 1 && tot('tecnologia') === 2,
        'o placar de cada trilha so conta as demandas dela',
-       ['tecnologia', 'dados_bi', 'sales_ops'].map(t => t + '=' + tot(t)).join(' '));
-    ok(tot('') === tot('tecnologia') + tot('dados_bi') + tot('sales_ops'),
+       ['tecnologia', 'dados_bi'].map(t => t + '=' + tot(t)).join(' '));
+    ok(tot('') === tot('tecnologia') + tot('dados_bi'),
        'e sem trilha conta tudo, como antes — o recorte e de quem consulta, nao do denominador');
-    ok(SP.rankingDaSprint(d0, S1, null, 'sales_ops').map(r => r.nome).join() === 'Caio',
+    ok(SP.rankingDaSprint(d0, S1, null, 'dados_bi').map(r => r.nome).join() === 'Bia',
        'o ranking tambem respeita a trilha');
     ok(SP.acompanhamentoDaSprint(d0, S1, null, '2026-11-02', P, 'dados_bi').length === 1,
        'e a lista de risco');
@@ -25240,10 +25207,10 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        'Planejado com sprint dispensa o dev; sem sprint, ou depois de comecar, nao');
 
     // ── AS TELAS E O SERVIDOR ─────────────────────────────────────────────
-    ok(/m-sales-ops/.test(ADMIN) && /sales_ops:\s+document\.getElementById\('m-sales-ops'\)/.test(ADMIN),
-       'o Admin tem a marca Sales Ops e a grava na lista fechada');
-    ok(/sales_ops:\s+document\.getElementById\('e-sales-ops'\)/.test(GANTT),
-       'o Gantt tambem');
+    ok(['admin.html', 'gantt.html', 'dev.html', 'axis-form-demanda.js', 'axis-tela-quadro.js', 'axis-tela-item.js', 'axis-tela-sprints.js',
+        'axis-tela-planejamento.js', 'axis-tela-inicio.js', 'axis-tela-tv.js', 'axis-tela-configuracoes.js', 'axis-tela-api.js']
+         .every(f => !/[>'"+ ]Sales Ops(<|'|, times)|sales-ops|'sales'|"sales"|sales_ops['"]/.test(semComentario(lerTela(f)))),
+       'nenhuma tela oferece, filtra ou marca Sales Ops: sao devs como os demais (30/12/2026)');
     ok(/sprint_prioritaria:\s+existing\.sprint_prioritaria/.test(ADMIN) &&
        /sprint_prioritaria:\s+existing\.sprint_prioritaria/.test(GANTT),
        'e as duas repassam a marca de prioritaria — fora da lista fechada, salvar a apagaria');
@@ -25255,8 +25222,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(/SPRINTPO\.naVitrine\(m, getStatusKey\(m\)\)/.test(DEV),
        'o painel do dev mostra a vitrine');
     const WKS = lerTela('cloudflare-worker/worker.js');
-    ok(/sales_ops: body\.sales_ops === true && body\.dados_bi !== true/.test(WKS),
-       'a API de criacao aceita Sales Ops, exclusiva com Dados/BI');
+    ok(!/body\.sales_ops/.test(WKS) && /\? body\.status_planejamento : 'backlog';/.test(WKS),
+       'a API de criacao nao tem mais a marca Sales Ops, e sem etapa pedida abre no Backlog');
     ok(/m\.status_planejamento === 'planejado' &&\s*\n?\s*\/\^S\[1-5\]/.test(WKS),
        'e o servidor nao rebaixa ao backlog o Planejado sem dev que esta numa sprint');
     ok(/revertidas\.push\(\(m\.codigo \|\| m\.id\) \+ '\.sprint_prioritaria'\)/.test(WKS),
@@ -25366,7 +25333,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
          'o publish (Admin e Gantt) passa pelo dono, inclusive iniciar e fechar sprint');
       ok(/const _donoDev = ehDonoDaSprint\(_ident\);/.test(WKS) && /nascendoForaDoBacklog\(data, antesDev\)/.test(WKS),
          'o painel do dev tambem');
-      ok(/const sp = \(semDono \|\| !\(donoNova \|\| contaSalesOpsLivre\(perm\.ident\)\)\) \? 'backlog' : spPedido;/.test(WKS),
+      ok(/const sp = \(semDono \|\| !donoNova\) \? 'backlog' : spPedido;/.test(WKS),
          'e a API de criacao abre no Backlog para quem nao e dono');
       ok(SP.ehDonoDaSprint({ papel: 'admin', login: 'fernando', area_produto: true }) && !SP.ehDonoDaSprint({ papel: 'admin', login: 'joao.siqueira' }) &&
          /SPRINTPO\.ehDonoDaSprint\(_eu\)/.test(ADMIN) && /SPRINTPO\.ehDonoDaSprint\(/.test(GANTT) &&
@@ -25560,10 +25527,10 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
          /i === 'f-sprint' \? v !== \(sprintPadraoDev\(\) \|\| sprintAtualDev\(\)\) : !!v/.test(DEV),
          'o painel do dev abre na janela anterior/atual/proxima, outra sprint pelo filtro, e o Limpar volta para a janela');
       // O filtro opcional "Times" (05/11/2026) soma outro time sem mudar o padrao.
-      ok(ver('Gabriel Fernandes', { dados_bi: true }, 'dados') && !ver('Gabriel Fernandes', { dados_bi: true }, 'sales'),
+      ok(ver('Gabriel Fernandes', { dados_bi: true }, 'dados'),
          'com o filtro Times em Dados/BI, o dev de Desenvolvimento ve a fila de Dados');
-      ok(!ver('Marina', { sales_ops: true }) && ver('Marina', { sales_ops: true }, 'sales') && ver('Marina', { dev: 'Lucas Santos' }, 'todos'),
-         'e quem e de Dados ve Sales Ops ou todos os times so quando escolhe');
+      ok(!ver('Marina', { sales_ops: true }) && ver('Gabriel Fernandes', { sales_ops: true }) && ver('Marina', { dev: 'Lucas Santos' }, 'todos'),
+         'quem e de Dados ve todos os times so quando escolhe, e a marca antiga de Sales e do time de Desenvolvimento');
       ok(/<select id="f-times"[\s\S]{0,400}<option value="">Só o meu time<\/option>/.test(DEV) &&
          /\['f-ano','f-mes','f-tipo','f-tema','f-sprint','f-times'\]\.forEach/.test(DEV),
          'o padrao do filtro Times e so o meu time, e Limpar volta a ele');
@@ -25621,10 +25588,9 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       const FR = { Ana: 'Desenvolvimento', Rita: 'Automação & RPA', Marina: 'Dados & Power BI' };
       const gT = SP.capacidadePorTrilha(dT, S1, { devs: ['Ana', 'Rita', 'Marina'], frenteDoDev: n => FR[n] || '',
         frenteDados: 'Dados & Power BI' });
-      ok(gT.map(g => g.nome).join() === 'Desenvolvimento,Dados/BI,Sales Ops',
-         'a capacidade tem tres grupos: Desenvolvimento (geral), Dados/BI e Sales Ops');
-      ok(gT[0].capacidade === 60 && gT[0].alocado === 25 && gT[1].capacidade === 30 && gT[1].alocado === 8 &&
-         gT[2].alocado === 3,
+      ok(gT.map(g => g.nome).join() === 'Desenvolvimento,Dados/BI',
+         'a capacidade tem dois grupos: Desenvolvimento (geral) e Dados/BI');
+      ok(gT[0].capacidade === 60 && gT[0].alocado === 28 && gT[1].capacidade === 30 && gT[1].alocado === 8,
          'Desenvolvimento soma as frentes de quem nao e de Dados; a demanda cai no grupo pela marca dela');
       ok(gT[0].frentes.map(f => f.frente).join() === 'Desenvolvimento,Automação & RPA',
          'e Desenvolvimento abre por frente, com a frente geral primeiro (depois Automacao & RPA, IA...)');
@@ -26033,8 +25999,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        'tipo e sistema sao obrigatorios na abertura');
 
     const a1 = F.nova(Object.assign({}, base, { etapa: 'backlog', prioridade: 'alta', poker_pontos: '5', entrega: '2026-12-01', dados_bi: true, sales_ops: true }), c('admin'));
-    ok(a1.ok && a1.obj.poker_pontos === 5 && a1.obj.prioridade === 'alta' && a1.obj.entrega === '2026-12-01' && a1.obj.dados_bi === true && a1.obj.sales_ops === false &&
-       a1.obj.comite === null && Array.isArray(a1.obj.historico) && a1.obj.homologacao === null, 'admin: os padroes do saveMelhoria; Dados/BI e Sales Ops sao exclusivos');
+    ok(a1.ok && a1.obj.poker_pontos === 5 && a1.obj.prioridade === 'alta' && a1.obj.entrega === '2026-12-01' && a1.obj.dados_bi === true && !a1.obj.sales_ops &&
+       a1.obj.comite === null && Array.isArray(a1.obj.historico) && a1.obj.homologacao === null, 'admin: os padroes do saveMelhoria; Sales Ops nao e mais gravada');
     ok(F.nova(Object.assign({}, base, { entrega: '2026-10-01' }), c('admin')).campo === 'entrega', 'admin: tambem nao nasce com data no passado');
     /* 24/11/2026: o time de produto (dono da sprint) pode deixar em Planejado sem
        sprint, para o dev lancar as horas de task fora da sprint. Quem nao e do
@@ -26054,8 +26020,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(e1.ok && Object.keys(e1.patch).sort().join() === 'titulo', 'editar manda so o que mudou (vazio igual a ausente nao conta como mudanca)', Object.keys(e1.patch || {}).join());
     const e2 = F.edicao(m, Object.assign({}, f, { entrega: '2026-12-31' }), c('dev'));
     ok(!('entrega' in e2.patch), 'dev: a partir de Planejado a data e do PM/PO e nao entra no patch');
-    // 14/12/2026: o dev reclassifica; Sustentacao entra na sprint atual pelo Worker (`sustentacaoNaSprint`).
-    ok(F.edicao(m, Object.assign({}, f, { tipo: 'sustentacao' }), c('dev')).patch.tipo === 'sustentacao', 'dev: reclassifica a demanda existente (Sustentacao vai para a sprint atual no servidor)');
+    ok(F.edicao(m, Object.assign({}, f, { tipo: 'sustentacao' }), c('dev')).patch.tipo === 'sustentacao', 'dev: reclassifica a demanda existente entre Sustentacao e Evolucao');
     ok(F.edicao(m, Object.assign({}, f, { titulo: 'Antes', projeto_id: undefined }), c('dev')).patch === null, 'sem mudanca, nada a gravar');
     const e3 = F.edicao(m, Object.assign({}, f, { titulo: 'Antes', dev: '', prioridade: 'media' }), c('admin'));
     ok(!e3.ok && e3.campo === 'dev', 'admin: tirar o dono de uma demanda Em andamento e recusado');
@@ -26167,7 +26132,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       if (travaApp !== travaSrv) divVal.push([sp || 'sem', ent.slice(0, 10) || 'sem', tipo, travaApp, travaSrv].join('/'));
     })));
     ok(divVal.length === 0, 'Validar e fechar sem sprint: o app recusa exatamente onde o servidor recusa (entregue a partir de 02/11)', divVal.join(', '));
-    ok(/const trvA = SPRINTPO\.travaDeAlocacao\(m, m\.status_planejamento, 'concluido', PRAZO\.hojeISO\(\)\);/.test(ADMIN),
+    ok(/const trvA = SPRINTPO\.travaDeAlocacao\(m, m\.status_planejamento, 'concluido', PRAZO\.hojeISO\(\), \{ leva: SPRINTPO\.ehDonoDaSprint\(_eu\) \}\);/.test(ADMIN),
        'e e a mesma trava que o valDecidir do admin consulta');
 
     // ── e5cace1: quem tira a demanda da fila vira o dono ────────────────
@@ -26455,9 +26420,9 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       { id: 'e11', codigo: 'AX-811', titulo: 'prazo do dev de outubro', status_planejamento: 'planejado', sprint_po: 'S1-11-2026', sprint_po_historico: hsE('S1-11-2026'),
         dev: 'Ana', poker_pontos: 3, tema_id: 't4', entrega: '2026-10-20' }
     ];
-    /* A ESTEIRA (fdf14e2): marcas de Dados/BI e Sales Ops espalhadas (algumas
-       com as duas) e um dev da frente de Dados no cadastro, para as tres
-       esteiras terem o que contar — inclusive a de Dados sem a marca. */
+    /* A ESTEIRA (fdf14e2): marcas de Dados/BI (e a antiga de Sales Ops, que hoje
+       cai em Desenvolvimento) e um dev da frente de Dados no cadastro, para as
+       duas esteiras terem o que contar — inclusive a de Dados sem a marca. */
     const msE = ms.map((m, i) => Object.assign({}, m, { dados_bi: i % 6 === 1, sales_ops: i % 5 === 2 })).concat(extrasE);
     const stateE = { melhorias: msE, temas, projetos, feriados: ['2026-11-02'], devs_perfil: { Davi: { pipeline: 'Dados & Power BI' }, Ana: { axcred: true } } };
     const vivasE = msE.filter(m => !m.mesclado_em);
@@ -26476,9 +26441,9 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       // A esteira de cada demanda: a do app = a do admin, demanda a demanda.
       const deEAdm = new Function('state', 'window', corpo(ADMIN, 'function esteiraDe(m) {') + '\nreturn esteiraDe;')(stateE, winE);
       const divT = vivasE.filter(m => deEAdm(m) !== deEApp(m)).map(m => m.codigo + ' ' + deEAdm(m) + '/' + deEApp(m));
-      const nT = ['dev', 'dados', 'sales'].map(k => vivasE.filter(m => deEApp(m) === k).length);
-      ok(divT.length === 0 && nT.every(n => n > 5) && vivasE.some(m => !m.dados_bi && !m.sales_ops && deEApp(m) === 'dados'),
-         'a esteira de cada demanda no app = esteiraDe do admin (Desenvolvimento, Dados/BI pela marca ou pela frente do dev, Sales Ops)',
+      const nT = ['dev', 'dados'].map(k => vivasE.filter(m => deEApp(m) === k).length);
+      ok(divT.length === 0 && nT.every(n => n > 5) && vivasE.some(m => !m.dados_bi && deEApp(m) === 'dados'),
+         'a esteira de cada demanda no app = esteiraDe do admin (Desenvolvimento, Dados/BI pela marca ou pela frente do dev)',
          divT.slice(0, 6).join(', ') + ' [' + nT.join('/') + ']');
     }
     const br = (d) => d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4);
@@ -26489,7 +26454,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        entregue), e a sprint e vista em cada esteira e em todas. O Faltando
        (c11b681 e 93b6d4c) entra duas vezes: tudo o que falta e "So vencidas". */
     const FILTROS_E = [['todas'], ['entregues'], ['falta_com'], ['falta_com', true], ['falta_sem']];
-    ['S5-10-2026', 'S1-11-2026', 'S2-11-2026', 'S4-11-2026', 'S1-12-2026'].forEach(r => ['', 'dev', 'dados', 'sales'].forEach(est => FILTROS_E.forEach(([f, soVenc]) => {
+    ['S5-10-2026', 'S1-11-2026', 'S2-11-2026', 'S4-11-2026', 'S1-12-2026'].forEach(r => ['', 'dev', 'dados'].forEach(est => FILTROS_E.forEach(([f, soVenc]) => {
       const x = esApp.esResumo(SP, statusKey, vivasE, r, HOJE, projetos, stateE.feriados, est, deEApp, SP.fechamentoEm(stateE));
       const modoF = f === 'falta_com';
       // Cada pessoa da sprint (com ou sem nada faltando), ninguem e um nome de fora.
@@ -26804,7 +26769,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ]);
     let divF = [];
     let casosF = 0, somaTimes = 0;
-    [EU, 'Marina'].forEach(quem => ['', 'meu', 'fila'].forEach(fd => ['', 'dados', 'sales', 'todos'].forEach(tm => ['', 'S1-11-2026', 'S2-11-2026', '__fora__'].forEach(sp => {
+    [EU, 'Marina'].forEach(quem => ['', 'meu', 'fila'].forEach(fd => ['', 'dados', 'todos'].forEach(tm => ['', 'S1-11-2026', 'S2-11-2026', '__fora__'].forEach(sp => {
       casosF++;
       const D = base(copia(FT));
       const val = { 'f-dono': fd, 'f-times': tm, 'f-sprint': sp };
@@ -26823,17 +26788,17 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     {
       // O card de outro time diz de qual time e (renderCard, 5c849fb).
       const divT = [];
-      [EU, 'Marina'].forEach(quem => ['', 'dados', 'sales', 'todos'].forEach(tm => {
+      [EU, 'Marina'].forEach(quem => ['', 'dados', 'todos'].forEach(tm => {
         const D = base(copia(FT));
         const doc = { getElementById: (id) => ({ value: id === 'f-times' ? tm : '' }) };
         const velho = filtroVelho({ SPRINTPO: SPm, PIPELINES: PIm }, doc, D, quem, SPm, DNm, PIm, ETm);
         D.melhorias.forEach(m => {
-          const v = tm && !DNm.eDe(m, quem) && !velho.doMeuTimePadrao(m) ? (m.dados_bi ? 'dados' : m.sales_ops ? 'sales' : 'dev') : '';
+          const v = tm && !DNm.eDe(m, quem) && !velho.doMeuTimePadrao(m) ? (m.dados_bi ? 'dados' : 'dev') : '';
           const a = AC.timeDeOutro(m, ctx(D, { quem, nomes: [quem], times: tm }));
           if (v !== a) divT.push(quem + '/' + (tm || '-') + '/' + m.id + ': ' + v + ' / ' + a);
         });
       }));
-      ok(divT.length === 0 && /\? '<div class="kcard-dono outro" title="Demanda de outro time[\s\S]{0,200}\(m\.dados_bi \? '[^']*Time Dados\/BI' : m\.sales_ops \? '[^']*Time Sales Ops' : '[^']*Time Desenvolvimento'\)/.test(DEV),
+      ok(divT.length === 0 && /\? '<div class="kcard-dono outro" title="Demanda de outro time[\s\S]{0,200}\(m\.dados_bi \? '[^']*Time Dados\/BI' : '[^']*Time Desenvolvimento'\)/.test(DEV),
          'o card de outro time no app diz o mesmo time que o renderCard do painel (so com o filtro Times ligado)', divT.slice(0, 4).join(' | '));
     }
     {
@@ -27195,8 +27160,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
             const feitos = A.atribuiQaAuto(base, contas, fila);
             const [, , c3, c4, c5, c6] = base.melhorias;
             ok(c3.qa === 'Marina' && c4.qa === 'Ana Souza' && !c5.qa && c6.qa && feitos.length === 3 &&
-               (fila.avisos || []).length === 3 && fila.avisos.every(x => x.tipo === 'qa_atribuido') && c3.qa_trilha[0].tipo === 'qa_auto',
-               'QA: a entrada nas etapas do QA ganha QA, aviso e trilha; a area de card de antes da esteira nao',
+               (fila.avisos || []).map(x => x.id).join() === '3,4' && fila.avisos.every(x => x.tipo === 'qa_atribuido') && c3.qa_trilha[0].tipo === 'qa_auto',
+               'QA: a entrada nas etapas do QA ganha QA e trilha, e so a Analise QA avisa (30/12/2026); a area de card de antes da esteira nao',
                JSON.stringify(feitos));
             const srv = { melhorias: [{ id: 'x', qa: 'Marina', dev: 'Jose Caio' }, { id: 'y', qa: 'Marina', dev: 'Ana Souza' }] };
             const troca = (papel, ident, qaX, qaY) => {
@@ -27217,7 +27182,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
                'QA: com a chave desligada ninguem e atribuido');
             ok((WK.match(/await esteiraQaAtribui\(env, \w+, _histFila\);/g) || []).length === (WK.match(/^\s+promoveAreaVencida\(\w+\);/gm) || []).length,
                'QA: toda gravacao que promove a area tambem atribui o QA');
-            ok(/qa_atribuido:\s+'Card na sua fila de teste \(QA\)'/.test(WK) && /type: 'DIRECT', ids: \[String\(conta\.v2_id\)\]/.test(WK) &&
+            ok(/qa_atribuido:\s+'Card novo em Análise QA'/.test(WK) && /type: 'DIRECT', ids: \[String\(conta\.v2_id\)\]/.test(WK) &&
                /colunaSeFaltar\(db, 'usuario', 'v2_id', 'TEXT'\)/.test(WK) && /op === 'v2-id'/.test(WK),
                'QA: o aviso de teste vai direto ao QA pelo id da V2 da conta');
           }
@@ -27400,9 +27365,9 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
            'nenhuma lista de nomes ou logins sobra nessas regras (Worker, painel do dev, app e selo)');
         const ACk = require('./axis-acoes.js');
         const m = { id: 'x', status_planejamento: 'backlog', dados_bi: false };
-        ok(ACk.salesOpsLivre(m, { papel: 'dev', eu: { kanban_livre: true } }) && !ACk.salesOpsLivre(m, { papel: 'dev', quem: 'Rikelme Santos', eu: {} }) &&
-           !ACk.salesOpsLivre(Object.assign({}, m, { dados_bi: true }), { papel: 'dev', eu: { kanban_livre: true } }),
-           'no app, a liberacao vem da marca da conta na sessao; o nome nao libera, e Dados/BI segue fora');
+        ok(!ACk.salesOpsLivre(m, { papel: 'dev', eu: { kanban_livre: true } }) && !ACk.contaLivre({ papel: 'dev', eu: { kanban_livre: true } }) &&
+           !/Kanban sem travas'|kanban sem travas<|u-kanban/.test(lerTela('axis-tela-configuracoes.js') + lerTela('admin.html')),
+           'a liberacao "Kanban sem travas" esta desligada (30/12/2026): nem a conta marcada pula as regras, e nenhuma tela a oferece');
         ok(/e\.kanban_livre = !!j\.usuario\.kanban_livre;/.test(lerTela('axis-interface.js')) && /eu: AX\.APP\.eu \|\| null/.test(lerTela('axis-acoes.js')),
            'uma sessao aberta pega a marca nova pelo quem-sou, e o contexto das acoes a carrega');
       }
@@ -29535,7 +29500,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        JSON.stringify(dA) + ' x ' + JSON.stringify(dB));
     const divBk = [];
     let casosBk = 0;
-    ['S1-11-2026', 'S2-11-2026', 'S5-10-2026', 'S4-11-2026'].forEach((r) => ['', 'tecnologia', 'dados_bi', 'sales_ops'].forEach((tr) => {
+    ['S1-11-2026', 'S2-11-2026', 'S5-10-2026', 'S4-11-2026'].forEach((r) => ['', 'tecnologia', 'dados_bi'].forEach((tr) => {
       casosBk++;
       const ha = bkAdm(B0, r, tr), hb = bkApp(B0, r, tr);
       const a = lerAdm(ha), b = lerApp(hb);
@@ -29910,7 +29875,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       ];
       const divDa = DM.filter((m) => JSON.stringify(dadosAdm(m)) !== JSON.stringify(dadosApp(m)));
       ok(!divDa.length && /dadosEntrega\(m\)\.map/.test(ITM),
-         'Dados da entrega: o bloco do Item = o "Dados da entrega" do admin em ' + DM.length + ' casos (dev, horas, prazo, concluida em, debito, Dados/BI ou Sales Ops, BIs, sprint)',
+         'Dados da entrega: o bloco do Item = o "Dados da entrega" do admin em ' + DM.length + ' casos (dev, horas, prazo, concluida em, debito, Dados/BI, BIs, sprint)',
          divDa.map((m) => JSON.stringify(dadosAdm(m)) + ' x ' + JSON.stringify(dadosApp(m))).join(' | '));
       ok(/spikeBloco\(m, SPIKE\.lista, AX\.APP\.eu \|\| null/.test(ITM) && /H\.api\('spike-aprovadores'\)/.test(ITM) && /H\.api\('spike-assinar', \{ id: m\.id, retirar: !assinar \}\)/.test(ACS) &&
          !/editor da Área administrativa/.test(ACS),
@@ -30872,10 +30837,10 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     // ── 3. As marcas do card: Dados/BI, Sales Ops, spike "v/3", dependencias abertas e "sem pontuacao" ──
     const cdc = corpo(QDT, 'function chipsDoCard(m, col) {'), fiso = corpo(QDT, 'function feriadosISO() {');
     const spikeAdm = (ADMIN.match(/ {6}if \(m\.spike\) \{\n {8}const _quem = spikeQuemAssina\(\);[\s\S]*?\n {6}\}\n/) || [''])[0];
-    const dadosAdm = (ADMIN.match(/ {6}if \(m\.dados_bi\) badges\.push\([^\n]*\n {6}else if \(m\.sales_ops\) badges\.push\([^\n]*\n/) || [''])[0];
+    const dadosAdm = (ADMIN.match(/ {6}if \(m\.dados_bi\) badges\.push\([^\n]*\n/) || [''])[0];
     const semPtDev = [(DEV.match(/const ETAPAS_COMPROMETIDAS = \[[^\]]*\];/) || [''])[0], corpo(DEV, 'function semPontuacao(m) {')];
     ok(!!cdc && !!fiso && !!spikeAdm && !!dadosAdm && semPtDev.every(Boolean),
-       'As marcas existem no renderKanban do admin (Dados/BI, Sales Ops, spike "v/3", dependencias abertas), no card do dev.html ("sem pontuacao") e no chipsDoCard do app');
+       'As marcas existem no renderKanban do admin (Dados/BI, spike "v/3", dependencias abertas), no card do dev.html ("sem pontuacao") e no chipsDoCard do app');
     if (cdc && fiso && spikeAdm && dadosAdm && semPtDev.every(Boolean)) {
       const lista = [
         { id: 'a', codigo: 'AX-1', status_planejamento: 'em_andamento', dev: 'Ana', dados_bi: true, poker_pontos: 3 },
@@ -30910,7 +30875,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
           if (sp !== spA || dados !== dadosA || dep !== depA || sem !== semA) div.push(m.codigo + '/' + JSON.stringify(ap) + ': admin ' + [sp, dados, dep, sem] + ' app ' + [spA, dadosA, depA, semA]);
         });
       });
-      ok(!div.length, 'Marcas do card: Dados/BI ou Sales Ops pela marca, o spike com as assinaturas validas ("…" sem a lista de quem aprova), "N dep. abertas" e "sem pontuação" como no admin e no dev.html (' + lista.length * aprovs.length + ' casos)', div.slice(0, 4).join(' || '));
+      ok(!div.length, 'Marcas do card: Dados/BI pela marca (Sales Ops saiu), o spike com as assinaturas validas ("…" sem a lista de quem aprova), "N dep. abertas" e "sem pontuação" como no admin e no dev.html (' + lista.length * aprovs.length + ' casos)', div.slice(0, 4).join(' || '));
     }
 
     // ── 4. A sprint pelo chip do card e do Item ──────────────────────────
@@ -31089,9 +31054,9 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       const divP = [];
       ms.forEach((m) => {
         ['', 'falta_subir', 'no_ar', 'fora_ar', 'pausado'].forEach((f) => { if (mProd(m, f) !== cProd(m, f, gravada(m), ET.pausada(m))) divP.push('prod ' + f + ' ' + JSON.stringify(m)); });
-        ['', 'dados', 'sales', 'fora'].forEach((f) => { if (mDados(m, f) !== cDados(m, f)) divP.push('dados ' + f + ' ' + JSON.stringify(m)); });
+        ['', 'dados', 'fora'].forEach((f) => { if (mDados(m, f) !== cDados(m, f)) divP.push('dados ' + f + ' ' + JSON.stringify(m)); });
       });
-      ok(!divP.length, 'Producao (Concluidas fora do ar, No ar e, no menu da coluna, Fora do ar e Em pausa) e Dados/BI pela marca (Dados, Sales Ops, Fora de Dados): matchProducao e matchDados do admin (' + ms.length * 9 + ' casos)', divP.slice(0, 3).join(' || '));
+      ok(!divP.length, 'Producao (Concluidas fora do ar, No ar e, no menu da coluna, Fora do ar e Em pausa) e Dados/BI pela marca (Dados, Fora de Dados): matchProducao e matchDados do admin (' + ms.length * 8 + ' casos)', divP.slice(0, 3).join(' || '));
     }
 
     // ── 7. O contador da coluna ──────────────────────────────────────────
@@ -31382,8 +31347,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
       const sv = { melhorias: [{ id: '1', dev: 'Josias Bueno' }, { id: '2', dev: 'Marina', dados_bi: true }, { id: '4', dev: 'Hugo' }, { id: '5', dev: 'Ana', dados_bi: true }] };
       // 16/11/2026 (PRD RF-22): quem sai das travas e a CONTA com a marca `kanban_livre`, e nao o primeiro nome.
       const g = T.salesOpsForaDasTravas(d, sv, { usuario: { nome: 'Josias Bueno', kanban_livre: true } });
-      ok(g.melhorias.map(m => m.id).join(',') === '2,5', 'todo o kanban de dev/sales sai das travas para a conta com a marca; a de Dados/BI (antes ou depois) nao',
-         g.melhorias.map(m => m.id).join(','));
+      ok(g === d, 'DESLIGADA em 30/12/2026: nem a conta com a marca sai das travas');
       ok(T.salesOpsForaDasTravas(d, sv, { usuario: { nome: 'Marina' } }) === d, 'e para quem nao tem a marca nada muda');
       ok(T.salesOpsForaDasTravas(d, sv, { usuario: { nome: 'Josias Bueno' } }) === d && T.salesOpsForaDasTravas(d, sv, { usuario: null }) === d,
          'o nome sozinho nao libera mais nada, nem a senha compartilhada (sem conta)');
@@ -31394,8 +31358,8 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
     ok(iT > 0 && iT < iD && /data\.melhorias = _todasDev;/.test(W.slice(W.indexOf("body.action === 'dev-publish'"), W.indexOf('const voltaramDev = preservaChaves(data, antesDev);') + 60)),
        'na rota do painel do dev as travas conferem sem o Sales Ops, e a lista volta inteira antes de gravar');
     const DV = require('fs').readFileSync(__dirname + '/dev.html', 'utf8');
-    ok(/const SALES_OPS_SEM_TRAVA = true;/.test(DV) && /!\(_eu && _eu\.kanban_livre\)/.test(DV) && /salesOpsLivre\(m\)\)\) \{ setTimeout\(\(\) => updateStatus\(id, colKey\), 0\); return; \}/.test(DV) &&
-       /id="ms-sprint-sel"/.test(DV), 'e a tela do dev libera o arraste e a escolha de sprint para eles');
+    ok(/const SALES_OPS_SEM_TRAVA = false;/.test(DV) && /const SALES_OPS_SEM_TRAVA = false;/.test(W) && /var SALES_OPS_SEM_TRAVA = false;/.test(lerTela('axis-acoes.js')) && /!\(_eu && _eu\.kanban_livre\)/.test(DV) && /salesOpsLivre\(m\)\)\) \{ setTimeout\(\(\) => updateStatus\(id, colKey\), 0\); return; \}/.test(DV) &&
+       /id="ms-sprint-sel"/.test(DV), 'e desligada nas tres copias: Worker, painel do dev e app');
   }
 
   /* A COLUNA DO KANBAN ROLA POR DENTRO (16/11/2026). Sem teto, a coluna mais
@@ -33958,7 +33922,7 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
    * task que foi aprovado parcialmente)". So na Analise QA; o card avanca
    * como aprovado, com a tag; as tasks nascem com o mesmo dev. */
   {
-    sec('Aprovacao parcial: o card avanca com a tag e as tasks novas caem na proxima sprint');
+    sec('Aprovacao parcial: o card avanca com a tag e as tasks novas caem no Backlog');
     const W = fs.readFileSync(__dirname + '/cloudflare-worker/worker.js', 'utf8');
     const SPP = require('./sprint.js');
     const fnP = new Function(['limpaTexto', 'uid', 'segundaDaSemana', 'feriadosSetW', 'sprintsDoMesW', 'sprintDaDataW', 'fimDaSprintW',
@@ -33978,14 +33942,14 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        'sem task, ou task sem titulo/o que falta, e recusada; linha vazia e ignorada');
     ok(!!fnP.tasksDaAprovacaoParcial(Array.from({ length: 11 }, () => ({ titulo: 'Tarefa x', falta: 'o que falta fazer aqui' }))).erro, 'no maximo 10 tasks');
     const origP = { id: 'o1', codigo: 'AX-77', titulo: 'Tela de limites', tipo: 'evolucao', tema_id: 't1', dev: 'Jose Caio', solicitante: 'Bia', projeto_id: 'p1' };
-    const nP = fnP.cardDaAprovacaoParcial(origP, { titulo: 'Exportar em CSV', falta: 'Falta exportar a lista em CSV' }, 'Marina', '2026-12-22', 'S5-12-2026');
-    ok(nP.status_planejamento === 'planejado' && nP.sprint_po === 'S5-12-2026' && nP.dev === 'Jose Caio' && nP.tema_id === 't1' &&
+    const nP = fnP.cardDaAprovacaoParcial(origP, { titulo: 'Exportar em CSV', falta: 'Falta exportar a lista em CSV' }, 'Marina', '2026-12-22');
+    ok(nP.status_planejamento === 'backlog' && nP.status === 'recebida' && !nP.sprint_po && nP.dev === 'Jose Caio' && nP.tema_id === 't1' &&
        nP.projeto_id === 'p1' && nP.aprovacao_parcial_de === 'o1' && /Aprovação parcial de AX-77/.test(nP.descricao) && !nP.pontos,
-       'a task nova: Planejado na proxima sprint, mesmo dev/tema/projeto, sem pontos e com a mencao ao card de origem', JSON.stringify(nP));
+       'a task nova: Backlog, sem sprint (30/12/2026), mesmo dev/tema/projeto, sem pontos e com a mencao ao card de origem', JSON.stringify(nP));
     const rota = W.slice(W.indexOf("if (body.action === 'qa-mover')"), W.indexOf("if (body.action === 'git-sincronizar')"));
     ok(/const parcialQ = body\.parcial === true/.test(rota) && /deQ !== 'analise_qa'/.test(rota) && /QA_MATRIZ\[caminhoQa\(alvoQ\)\]/.test(rota) &&
-       /ehQaDoCard\(identQ, alvoQ\)/.test(rota) && /sprintSeguinteW\(hojeBR\(\), feriadosSetW\(atualQ\)\)/.test(rota),
-       'servidor: so da Analise QA para a etapa seguinte da esteira, pelo QA do card (ou PM/PO), na sprint seguinte a corrente');
+       /ehQaDoCard\(identQ, alvoQ\)/.test(rota) && !/parcialSprintQ/.test(rota),
+       'servidor: so da Analise QA para a etapa seguinte da esteira, pelo QA do card (ou PM/PO), sem escolher sprint');
     ok(rota.indexOf('recusaMovimentosQa(travaMovimentosQa(') < rota.indexOf('parciaisQ = parcialTasksQ.map(') &&
        /psP\.resultado = 'aprovado parcial'/.test(rota) && /tipo: 'aprovado_parcial'/.test(rota) && /parcial: parciaisQ\.length \?/.test(rota),
        'as tasks so nascem depois das travas do passo; a passagem e a trilha registram a aprovacao parcial');

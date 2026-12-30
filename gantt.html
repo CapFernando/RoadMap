@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="61dbbb99f9">
+<html lang="pt-BR" data-build="44db41e6f6">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -1204,7 +1204,7 @@
 <script src="mensageria-abrir.js?v=2b19b49af3"></script>
 <script src="selo-validacao.js?v=b4c09d0a6d"></script>
 <script src="entrega-usuario.js?v=1b8aac9457"></script>
-<script src="sprint.js?v=12ea8d6e3d"></script>
+<script src="sprint.js?v=4fe0fbc38f"></script>
 <script src="pausa.js?v=c70d0a1967"></script>
 <script src="ordem-kanban.js?v=7ebf61b647"></script>
 </head>
@@ -1403,18 +1403,9 @@
     <div class="form-group">
       <label class="tag-dados"
              title="Marque quando a demanda for do time de Dados/BI. A marca aparece no card do Kanban e na fila da sala do Planning Poker.">
-        <input type="checkbox" id="e-dados-bi" style="width:auto;margin:0"
-               onchange="if (this.checked) document.getElementById('e-sales-ops').checked = false" />
+        <input type="checkbox" id="e-dados-bi" style="width:auto;margin:0" />
         📊 <strong>Dados / BI</strong>
         <span style="font-size:12px;opacity:.75">— demanda do time de Dados · sprint contabilizada à parte</span>
-      </label>
-      <!-- SALES OPS: exclusiva com Dados/BI — cada demanda conta em um placar so. -->
-      <label class="tag-dados" style="margin-top:8px"
-             title="Marque quando a demanda for de Sales Ops. A sprint dela é contabilizada à parte.">
-        <input type="checkbox" id="e-sales-ops" style="width:auto;margin:0"
-               onchange="if (this.checked) document.getElementById('e-dados-bi').checked = false" />
-        📈 <strong>Sales Ops</strong>
-        <span style="font-size:12px;opacity:.75">— demanda de Sales Ops · sprint contabilizada à parte</span>
       </label>
     </div>
     <div class="form-group">
@@ -2354,7 +2345,8 @@ async function loadFromGitHub() {
              próxima gravação do Gantt ser recusada por um card que ninguém
              mexeu. Fica no backlog até o PO escolher a sprint. */
           !(window.SPRINTPO && SPRINTPO.travaDeAlocacao(m, m.status_planejamento || 'backlog',
-                                                        'planejado', window.PRAZO && PRAZO.hojeISO()).trava)) {
+                                                        'planejado', window.PRAZO && PRAZO.hojeISO(),
+                                                        { leva: SPRINTPO.ehDonoDaSprint(typeof _gEu !== 'undefined' ? _gEu : null) }).trava)) {
         m.status_planejamento = 'planejado';
         m.status = spToStatus('planejado');
       }
@@ -2768,13 +2760,12 @@ function renderCapSprint() {
   sel.innerHTML = opcoes.map((r, i) => '<option value="' + r + '">' + SPRINTPO.rotuloCurto(r) +
     (i === 0 ? ' · atual' : '') + '</option>').join('');
   sel.value = _capSel;
-  /* TRES GRUPOS (Desenvolvimento geral, Dados/BI, Sales Ops), com
+  /* DOIS GRUPOS (Desenvolvimento geral e Dados/BI), com
      Desenvolvimento aberto por frente — ver `SPRINTPO.capacidadePorTrilha`. */
   const grupos = SPRINTPO.capacidadePorTrilha(state, _capSel, {
     devs: capDevsAtivos(),
     frenteDoDev: n => PIPELINES.doDev(n, state.devs_perfil),
     frenteDados: PIPELINES.FRENTE_DADOS,
-    frenteSales: 'Sales Ops',
     semFrente: PIPELINES.NAO_CLASSIFICADO,
     etapaDe: m => spEfetivo(m),
     compara: window.ORDEMKB
@@ -2820,7 +2811,7 @@ function renderCapSprint() {
       return linha(g, '<b>' + g.icone + ' ' + esc(g.nome) + '</b>' +
         (g.k === 'tecnologia' ? ' <span class="capsp-sug">(geral)</span>' : ''), 'capsp-grupo', sug) + subs;
     }).join('') + '</tbody></table>' +
-    '<div class="capsp-nota">Grupo pela marca da demanda (Dados/BI, Sales Ops ou nenhuma = Desenvolvimento) e pessoas pela frente do cadastro; ' +
+    '<div class="capsp-nota">Grupo pela marca da demanda (Dados/BI ou nenhuma = Desenvolvimento) e pessoas pela frente do cadastro; ' +
     'Desenvolvimento abre por frente de quem faz. Alocado = pontos do Planning Poker das demandas repassadas para esta sprint. ' +
     'A sugestão é do grupo, só considera o que ainda não começou e tira primeiro a de prioridade mais baixa e prazo mais distante — ' +
     'quem move é o PM/PO, pelo campo Sprint do card.</div>';
@@ -4624,9 +4615,11 @@ function promoveAoAgendar(m) {
      cabeçalho de `sprint.js`). Sem sprint, a demanda fica agendada na etapa em
      que estava, e a tela diz o que falta: promover aqui faria o Worker recusar a
      gravação inteira do Gantt por causa deste card. */
-  if (window.SPRINTPO &&
-      SPRINTPO.travaDeAlocacao(m, atual, 'planejado', window.PRAZO && PRAZO.hojeISO()).trava) {
-    toast('Agendada. Para ir a Planejado, escolha a sprint no card — depois da Planning ela é obrigatória.', 'err');
+  const trvAg = window.SPRINTPO
+    ? SPRINTPO.travaDeAlocacao(m, atual, 'planejado', window.PRAZO && PRAZO.hojeISO(), { leva: SPRINTPO.ehDonoDaSprint(typeof _gEu !== 'undefined' ? _gEu : null) }) : { trava: false };
+  if (trvAg.trava) {
+    toast(trvAg.soProduto ? 'Agendada. ' + trvAg.motivo
+      : 'Agendada. Para ir a Planejado, escolha a sprint no card — depois da Planning ela é obrigatória.', 'err');
     return false;
   }
   m.status_planejamento = 'planejado';
@@ -4760,7 +4753,6 @@ function openModal(id, prefillDev, prefillDate) {
   selPts.value = valPts;
   document.getElementById('e-debito').checked = !!(m && m.debito_tecnico);
   document.getElementById('e-dados-bi').checked = !!(m && m.dados_bi);
-  document.getElementById('e-sales-ops').checked = !!(m && !m.dados_bi && m.sales_ops);
   document.getElementById('e-poker-media').textContent =
     (m && m.poker_media != null) ? '— média ' + String(m.poker_media).replace('.', ',') : '';
   /* O CARIMBO. `SELO.grande` devolve string vazia quando a demanda nao passou
@@ -5235,8 +5227,6 @@ async function saveTask() {
     comite:             existing.comite || null,
     debito_tecnico:     document.getElementById('e-debito').checked,
     dados_bi:           document.getElementById('e-dados-bi').checked,
-    // A trilha de Sales Ops separa a conta da sprint (`SPRINTPO.trilhaDe`).
-    sales_ops:          document.getElementById('e-sales-ops').checked,
     /* A marca de prioritaria nasce no inicio da sprint (Admin). Sem esta linha,
        salvar aqui a apagaria — a armadilha de sempre da lista fechada. */
     sprint_prioritaria: existing.sprint_prioritaria || null,
@@ -5282,8 +5272,10 @@ async function saveTask() {
                       : SPRINTPO.retirar(obj, quem, hojeSp, { dados: state });
       if (!r.ok) { toast(r.erro, 'err'); document.getElementById('e-sprint-po').focus(); return; }
     }
-    if (SPRINTPO.travaDeAlocacao(obj, existing.status_planejamento || (editingId ? '' : 'backlog'),
-                                 sp, hojeSp).trava) {
+    const trvS = SPRINTPO.travaDeAlocacao(obj, existing.status_planejamento || (editingId ? '' : 'backlog'), sp, hojeSp,
+                                          { leva: SPRINTPO.ehDonoDaSprint(typeof _gEu !== 'undefined' ? _gEu : null) });
+    if (trvS.soProduto) { toast(trvS.motivo, 'err'); document.getElementById('e-status-plan').focus(); return; }
+    if (trvS.trava) {
       toast('🏃 Escolha a sprint: depois da Planning ela é obrigatória.', 'err');
       document.getElementById('e-sprint-po').focus();
       return;
