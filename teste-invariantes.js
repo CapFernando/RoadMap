@@ -12091,6 +12091,38 @@ sec('Relatorio: dentro do tema, a maior pontuacao primeiro');
        'o motivo passa por escape \u2014 ele e texto digitado', mau);
     ok(/&quot;/.test(mau) && /&amp;/.test(mau), 'aspas e & tambem, por causa do title');
 
+    /* O ALERTA DO QA (30/12/2026): sai da `qa_trilha`, e nao de campo novo. */
+    {
+      const P = (de, para, tipo, motivo, em) => ({ de, para, tipo, motivo: motivo || '', por: 'Marina', em: em || '2026-12-30T01:30:00.000Z' });
+      const ida = P('em_andamento', 'analise_qa', 'passo', '', '2026-12-23T18:00:00.000Z');
+      const volta = P('analise_qa', 'em_andamento', 'devolucao', 'Preencher o <b>resumo</b>');
+      const qa = { status_planejamento: 'analise_qa', qa: 'Marina', qa_trilha: [ida, { tipo: 'qa_auto', de: '', para: 'Marina' }] };
+      const dev = { status_planejamento: 'em_andamento', qa_devolucoes: 1, qa_trilha: [ida, volta] };
+      const fq = DV.faixa(qa, 'kb-devolucao'), fd = DV.faixa(dev, 'kb-devolucao');
+      ok(/class="kb-devolucao kb-devolucao-qa"/.test(fq) && /Em Análise QA desde 23\/12/.test(fq) && /testa Marina/.test(fq),
+         'quem entra no QA leva o alerta azul, com a data e quem testa', fq);
+      ok(/class="kb-devolucao"/.test(fd) && /Devolvida pelo QA \(Marina, 29\/12\):/.test(fd) && /&lt;b&gt;resumo/.test(fd) && !/<b>/.test(fd),
+         'quem volta do QA leva o alerta vermelho, com quem, o dia de Brasilia e o motivo escapado', fd);
+      const re = Object.assign({}, dev, { status_planejamento: 'analise_qa', qa: 'Marina', qa_trilha: [ida, volta, ida] });
+      ok(DV.retorno(re) === null && /já voltou ao dev 1x; conferir: Preencher/.test(DV.faixa(re)),
+         'reentregue: o alerta de volta some, e o do QA lembra o que foi pedido');
+      const area = { status_planejamento: 'validacao_area', qa_trilha: [] };
+      ok(DV.faixa(area) === '' && /Validação da área/.test(DV.faixa(Object.assign({ esteira_qa_em: '2026-12-23' }, area))),
+         'na Validacao da area, so o card da esteira esta com o QA (como o qaNaEtapaDoQa do Worker)');
+      ok(DV.faixa({ status_planejamento: 'em_andamento', qa_trilha: [] }) === '' && DV.faixa({ status_planejamento: 'concluido', qa_trilha: [ida, volta] }) === '',
+         'quem nunca foi ao QA e quem ja concluiu nao levam alerta');
+      const po = { status_planejamento: 'planejado', validacao_obs: 'refazer', qa_trilha: [P('validacao', 'planejado', 'devolucao', 'refazer')] };
+      ok((DV.faixa(po).match(/<div/g) || []).length === 1 && DV.atual(po).rotulo === 'Devolvida pelo PM/PO' && DV.atual(dev).rotulo === 'Devolvida pelo QA' && DV.atual(qa) === null,
+         'a devolucao do PM/PO aparece uma vez so, e `atual` diz de quem e a que vale');
+      const ACq = require('./axis-acoes.js');
+      const cq = { R: { DEVNOME: require('./dev-nome.js'), PAUSA: require('./pausa.js'), GRILL: require('./grill.js'), DEVOLUCAO: DV, ETAPA: require('./etapa-demanda.js'), SPRINTPO: require('./sprint.js') }, quem: 'Ana', nomes: ['Ana'], D: {} };
+      const aq = ACq.avisosDoDev([Object.assign({ id: 'q1', dev: 'Ana' }, dev), Object.assign({ id: 'q2', dev: 'Bia' }, dev), Object.assign({ id: 'q3', dev: 'Ana' }, re)], cq, '2026-12-30');
+      ok(aq.length === 1 && aq[0].tipo === 'devolvida_qa' && aq[0].id === 'q1' && /devolvida_qa: \[/.test(lerTela('axis-app.js')),
+         'a volta do QA avisa no sino so o dono, e some ao reentregar', JSON.stringify(aq));
+      ok(['admin.html', 'dev.html'].every((t) => /-devolucao-qa \{/.test(lerTela(t))) && /qd-devol-qa\{/.test(lerTela('axis-tela-quadro.js')),
+         'os tres quadros tem a cor do alerta do QA');
+    }
+
     /* AS DUAS TELAS DESENHAM, e nenhuma reimplementa. Era o defeito: o texto so
        vivia dentro dos modais. */
     for (const [nome, txt, classe] of [['admin', ADMIN, 'kb-devolucao'],

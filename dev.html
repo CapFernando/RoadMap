@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="100b812ae5">
+<html lang="pt-BR" data-build="694313272c">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -549,6 +549,8 @@
       overflow:hidden; word-break:break-word;
     }
     .kcard-devolucao strong { font-weight:700; }
+    /* COM O QA: informa, nao cobra — por isso azul, e nao o vermelho da devolucao. */
+    .kcard-devolucao-qa { background:var(--blue-bg,#0C3260); color:var(--blue-tx,#9BC8F8); border-left-color:var(--blue,#3B8FE8); }
     .kcard-tema  { font-size:11px; color:var(--text3); margin-bottom:6px; }
     /* O RODAPÉ DO CARD: a etapa e a sprint, lado a lado. `wrap` porque em
        coluna estreita os dois chips não cabem na mesma linha, e um chip cortado
@@ -758,7 +760,7 @@
   <script src="anexo-cola.js?v=a860e5baad"></script>
 <script src="mensageria-abrir.js?v=2b19b49af3"></script>
 <script src="selo-validacao.js?v=b4c09d0a6d"></script>
-<script src="devolucao.js?v=d85c42cb31"></script>
+<script src="devolucao.js?v=c9fa82ae51"></script>
 <!-- A data prometida ao solicitante faltava NESTE painel, e e ele que ordena
      pelo vencimento a partir de novembro. Sem o modulo, o quadro do dev
      desempataria por uma data e os do PM/PO por outra. -->

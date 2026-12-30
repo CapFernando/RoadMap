@@ -98,7 +98,7 @@
    *  meio. O texto inteiro vai no HTML e o navegador decide onde parar — e o
    *  `title` leva a íntegra para quem quiser passar o mouse, como EXTRA e nunca
    *  como único caminho (o card abre e mostra tudo).                        */
-  function faixa(m, classe) {
+  function faixaPmpo(m, classe) {
     var txt = motivo(m);
     if (!txt) return '';
     return '<div class="' + (classe || 'devolucao-faixa') + '" title="' + esc(txt) + '">' +
@@ -106,7 +106,96 @@
            esc(txt) + '</div>';
   }
 
-  var api = { motivo: motivo, houve: houve, faixa: faixa,
+  /* ═══ O ALERTA DO QA (30/12/2026) ═════════════════════════════════════════
+   *
+   * "Toda task que entrar para QA ou retornar para Em andamento do dev deve
+   *  levar alertas para facilitar o entendimento."
+   *
+   * O motivo do QA nao mora em `validacao_obs` (que e do PM/PO): fica na trilha
+   * de etapas (`qa_trilha`), que o Worker grava a cada passagem. O quadro nao a
+   * lia, e a demanda devolvida pelo QA voltava igual a qualquer outra. Nada
+   * novo e gravado: o alerta sai da trilha e some quando a demanda anda. */
+  var ABERTAS = ['planejado', 'em_andamento'];
+  var ENTREGUES = ['analise_qa', 'validacao_area', 'validacao', 'release', 'teste_release', 'concluido'];
+  var NO_QA = { analise_qa: 'Em Análise QA', validacao_area: 'Com o QA na Validação da área', teste_release: 'Com o QA no Teste de Release' };
+  var DE_ONDE = { analise_qa: 'Devolvida pelo QA', validacao_area: 'Devolvida na Validação da área',
+                  validacao: 'Devolvida pelo PM/PO', teste_release: 'Devolvida no Teste de Release' };
+
+  function etapa(m) { return String((m || {}).status_planejamento || ''); }
+  function passagens(m) {
+    var t = (m || {}).qa_trilha;
+    return (Array.isArray(t) ? t : []).filter(function (p) { return p && p.de && p.para && p.de !== p.para; });
+  }
+  /** "29/12" no dia de Brasilia: a trilha grava em UTC. */
+  function diaMes(em) {
+    var d = new Date(em);
+    if (!em || isNaN(d.getTime())) return '';
+    var x = new Date(d.getTime() - 3 * 3600000).toISOString();
+    return x.slice(8, 10) + '/' + x.slice(5, 7);
+  }
+  function ultimaVolta(m) {
+    var ps = passagens(m);
+    for (var i = ps.length - 1; i >= 0; i--) {
+      if (ENTREGUES.indexOf(ps[i].de) >= 0 && ABERTAS.indexOf(ps[i].para) >= 0) return ps[i];
+    }
+    return null;
+  }
+
+  /** VOLTOU AO DEV e segue com ele: { rotulo, motivo, por, em, de }, ou null.
+   *  Uma entrega posterior a volta encerra o alerta. */
+  function retorno(m) {
+    if (ABERTAS.indexOf(etapa(m)) < 0) return null;
+    var ps = passagens(m), p = ps.filter(function (x) {
+      return ENTREGUES.indexOf(x.para) >= 0 || ENTREGUES.indexOf(x.de) >= 0;
+    }).pop();
+    if (!p || ABERTAS.indexOf(p.para) < 0) return null;
+    return { rotulo: (p.tipo === 'devolucao' && DE_ONDE[p.de]) || 'Voltou para o dev',
+             motivo: String(p.motivo || '').trim(), por: String(p.por || '').trim(), em: String(p.em || ''), de: p.de };
+  }
+
+  /** ESTA COM O QA: { rotulo, qa, em, voltas, pedido }, ou null. A Validacao da
+   *  area so e do QA no card da esteira (`esteira_qa_em`), como no Worker. */
+  function noQa(m) {
+    var e = etapa(m);
+    if (!NO_QA[e] || (e === 'validacao_area' && !(m || {}).esteira_qa_em)) return null;
+    var ent = passagens(m).filter(function (p) { return p.para === e; }).pop();
+    var voltas = Number(m.qa_devolucoes) || 0, v = voltas ? ultimaVolta(m) : null;
+    return { rotulo: NO_QA[e], qa: String(m.qa || '').trim(), em: ent ? String(ent.em || '') : '',
+             voltas: voltas, pedido: v ? String(v.motivo || '').trim() : '' };
+  }
+
+  /** A DEVOLUCAO QUE VALE AGORA, do QA ou do PM/PO: { rotulo, motivo }, ou null.
+   *  Para a tela da demanda, o Inicio e o sino. */
+  function atual(m) {
+    var r = retorno(m);
+    if (r && !(r.de === 'validacao' && houve(m))) return r;
+    return houve(m) ? { rotulo: 'Devolvida pelo PM/PO', motivo: motivo(m), por: '', em: '', de: 'validacao' } : null;
+  }
+
+  function tira(classe, icone, forte, texto) {
+    var tudo = forte + (texto ? ': ' + texto : '');
+    return '<div class="' + classe + '" title="' + esc(tudo) + '">' +
+           '<strong><span aria-hidden="true">' + icone + '</span> ' + esc(forte) + (texto ? ':' : '') + '</strong>' +
+           (texto ? ' ' + esc(texto) : '') + '</div>';
+  }
+  function faixaQa(m, classe) {
+    var c = classe || 'devolucao-faixa', r = retorno(m), q = r ? null : noQa(m);
+    if (r) {
+      if (r.de === 'validacao' && houve(m)) return '';   // a faixa do PM/PO ja diz
+      var quem = [r.por, diaMes(r.em)].filter(Boolean).join(', ');
+      return tira(c, '↩', r.rotulo + (quem ? ' (' + quem + ')' : ''), r.motivo);
+    }
+    if (!q) return '';
+    var d = diaMes(q.em);
+    return tira(c + ' ' + c + '-qa', '🔎', q.rotulo + (d ? ' desde ' + d : ''),
+      (q.qa ? 'testa ' + q.qa : 'sem QA definido') +
+      (q.voltas ? ' · já voltou ao dev ' + q.voltas + 'x' + (q.pedido ? '; conferir: ' + q.pedido : '') : ''));
+  }
+
+  /** Os alertas do card: o do QA primeiro (o mais recente), depois o do PM/PO. */
+  function faixa(m, classe) { return faixaQa(m, classe) + faixaPmpo(m, classe); }
+
+  var api = { motivo: motivo, houve: houve, faixa: faixa, retorno: retorno, noQa: noQa, atual: atual,
               ETAPA_AO_DEVOLVER: ETAPA_AO_DEVOLVER };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

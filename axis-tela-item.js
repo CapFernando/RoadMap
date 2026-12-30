@@ -369,8 +369,9 @@
         (m.solicitante ? ' (o solicitante é ' + H.esc(m.solicitante) + ')' : '') + '.' });
     }
 
-    if (col !== 'negada' && window.DEVOLUCAO && DEVOLUCAO.houve(m) && (col === 'planejado' || col === 'em_andamento')) {
-      out.push({ cls: 'dg', trava: false, html: 'Devolvida pelo PM/PO: <b>' + H.esc(DEVOLUCAO.motivo(m)) + '</b>' });
+    if (col !== 'negada' && window.DEVOLUCAO && DEVOLUCAO.atual(m) && (col === 'planejado' || col === 'em_andamento')) {
+      var dvA = DEVOLUCAO.atual(m);
+      out.push({ cls: 'dg', trava: false, html: H.esc(dvA.rotulo) + (dvA.por ? ' (' + H.esc(dvA.por) + ')' : '') + (dvA.motivo ? ': <b>' + H.esc(dvA.motivo) + '</b>' : '.') });
     }
 
     if (!out.length && prox) out.push({ cls: 'ok', trava: false, html: 'Nada trava a ida para ' + H.esc(rotEtapa(prox)) + '.' });

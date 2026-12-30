@@ -1201,6 +1201,8 @@
    *                   por outra pessoa (carimbo: a data da troca)
    *   devolvida       o PM/PO devolveu com motivo e a demanda esta com voce
    *                   (carimbo: o proprio motivo, resumido — muda se ele mudar)
+   *   devolvida_qa    o QA devolveu e a demanda esta com voce (carimbo: a hora da
+   *                   volta, pela `qa_trilha`)
    *   pausa_aprovada  a pausa que voce pediu foi aprovada (carimbo: o dia do sim)
    *   pausa_recusada  a ultima recusa de um pedido seu (carimbo: o dia do nao)
    *   grill           o PM/PO pediu o seu parecer (carimbo: quando marcou)
@@ -1244,6 +1246,9 @@
           break;
         }
         if (DV && DV.houve(m) && ['planejado', 'em_andamento'].indexOf(e) >= 0) poe('devolvida', m, resumoTexto(m.validacao_obs), '');
+        // Devolvida pelo QA: o motivo esta na trilha, e cada volta e um aviso novo.
+        var rq = DV && DV.retorno ? DV.retorno(m) : null;
+        if (rq && !(rq.de === 'validacao' && DV.houve(m)) && !meu(rq.por) && recente(rq.em)) poe('devolvida_qa', m, rq.em, rq.em);
         if (G && G.pendente(m)) { var gd = G.dados(m); poe('grill', m, gd.marcado_em || 'sim', gd.marcado_em); }
         if (P && P.retornoVencido && P.retornoVencido(m, dia)) { var t = P.terceiro(m); poe('terceiro', m, t.retorno, t.retorno); }
       }

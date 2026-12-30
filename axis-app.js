@@ -1743,6 +1743,7 @@
   var AVISO_TXT = {
     nova: ['user', 'var(--in-t)', function (c) { return '<b>' + c + '</b> passou para o seu nome'; }],
     devolvida: ['undo', 'var(--wn-t)', function (c) { return '<b>' + c + '</b> devolvida pelo PM/PO: leia o motivo'; }],
+    devolvida_qa: ['undo', 'var(--wn-t)', function (c) { return '<b>' + c + '</b> voltou para você: leia o motivo'; }],
     pausa_aprovada: ['pause', 'var(--ok-t)', function (c) { return 'Pausa aprovada em <b>' + c + '</b>'; }],
     pausa_recusada: ['ban', 'var(--dg-t)', function (c) { return 'Pausa recusada em <b>' + c + '</b>: leia o motivo'; }],
     grill: ['flame', 'var(--wn-t)', function (c) { return '<b>' + c + '</b> pede o seu parecer (Grill)'; }],
