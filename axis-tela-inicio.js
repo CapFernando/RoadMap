@@ -273,7 +273,7 @@
     return !!(a && a > 0) && !(window.PRAZO && window.PRAZO.relogioParou && window.PRAZO.relogioParou(H.colunaDe(m)));
   }
   function devolvida(m) {
-    return !!(window.DEVOLUCAO && window.DEVOLUCAO.houve(m)) && ABERTAS_DO_DEV.indexOf(H.colunaDe(m)) >= 0;
+    return !!(window.DEVOLUCAO && window.DEVOLUCAO.atual(m)) && ABERTAS_DO_DEV.indexOf(H.colunaDe(m)) >= 0;
   }
   function paraEstimar(m) { return H.colunaDe(m) === 'planning' && !H.pontosDe(m); }
   function cobraHom(m) { return !!(window.HOMOLOGACAO && window.HOMOLOGACAO.cobraHomologacao(m, H.hoje())); }
@@ -477,7 +477,7 @@
     var sub = H.esc(H.caminho(m.tema_id) || '—');
     if (o.comDev) sub += m.dev ? ' · ' + H.esc(m.dev) : ' · <span style="color:var(--wn-t)">sem dev</span>';
     var chips = H.chipEtapa(m);
-    if (devolvida(m)) chips += ' ' + H.chip(H.ico('undo') + ' devolvida', 'wn', 'Motivo: ' + window.DEVOLUCAO.motivo(m));
+    if (devolvida(m)) chips += ' ' + H.chip(H.ico('undo') + ' devolvida', 'wn', window.DEVOLUCAO.atual(m).rotulo + ': ' + (window.DEVOLUCAO.atual(m).motivo || 'sem motivo escrito'));
     if (o.foraDaSprint && H.colunaDe(m) !== 'concluido') chips += ' ' + H.chip('fora da sprint', 'bk', 'Sem carimbo de sprint do PO, mas com você');
     var href = link(m, ctx);
     var tag = href ? 'a href="' + href + '"' : 'div';
@@ -515,7 +515,7 @@
     if (papel === 'dev' || (papel !== 'consulta' && minhas.length)) {
       var dv = minhas.filter(devolvida);
       if (dv.length) linha('undo', 'var(--wn-t)', '<b>' + H.plural(dv.length, 'devolvida', 'devolvidas') + '</b> para ajuste', dv,
-        dv.length === 1 ? H.hrefItem(dv[0]) : '#inicio/meu', 'O PM/PO devolveu com motivo: abra a demanda para ler');
+        dv.length === 1 ? H.hrefItem(dv[0]) : '#inicio/meu', 'Voltou do QA ou do PM/PO: abra a demanda para ler o motivo');
       if (poker.length && papel !== 'admin') linha('cards', 'var(--in-t)', '<b>' + H.plural(poker.length, 'item', 'itens') + '</b> para estimar no Poker', poker, '#poker', 'Abre o Planning Poker');
       var AC = window.AXIS_ACOES;
       var fila = AC && AC.mostraNoPainel ? vs.filter(function (m) {
@@ -583,7 +583,7 @@
     if (H.pausada(m)) fl.push(H.chip(H.ico('pause') + ' pausada', 'mg'));
     else if (atrasada(m)) fl.push(H.chip('atrasada ' + H.atrasoDe(m) + 'd', 'dg'));
     else if (venceHoje(m)) fl.push(H.chip('vence hoje', 'dg'));
-    if (devolvida(m)) fl.push(H.chip(H.ico('undo') + ' devolvida', 'wn', 'Motivo: ' + window.DEVOLUCAO.motivo(m)));
+    if (devolvida(m)) fl.push(H.chip(H.ico('undo') + ' devolvida', 'wn', window.DEVOLUCAO.atual(m).rotulo + ': ' + (window.DEVOLUCAO.atual(m).motivo || 'sem motivo escrito')));
     if (c === 'validacao_area') fl.push(H.chip('com a área', 'wn', 'Homologação de ' + (m.solicitante || 'quem pediu')));
     if (c === 'validacao') fl.push(H.chip('com o PO', 'wn'));
     if (semPontos(m)) fl.push(H.chip('sem pontos', 'bk', 'Comprometida sem pontuação do Poker'));

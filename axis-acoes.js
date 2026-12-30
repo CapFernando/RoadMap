@@ -1201,6 +1201,8 @@
    *                   por outra pessoa (carimbo: a data da troca)
    *   devolvida       o PM/PO devolveu com motivo e a demanda esta com voce
    *                   (carimbo: o proprio motivo, resumido — muda se ele mudar)
+   *   devolvida_qa    o QA devolveu e a demanda esta com voce (carimbo: a hora da
+   *                   volta, pela `qa_trilha`)
    *   pausa_aprovada  a pausa que voce pediu foi aprovada (carimbo: o dia do sim)
    *   pausa_recusada  a ultima recusa de um pedido seu (carimbo: o dia do nao)
    *   grill           o PM/PO pediu o seu parecer (carimbo: quando marcou)
@@ -1244,6 +1246,9 @@
           break;
         }
         if (DV && DV.houve(m) && ['planejado', 'em_andamento'].indexOf(e) >= 0) poe('devolvida', m, resumoTexto(m.validacao_obs), '');
+        // Devolvida pelo QA: o motivo esta na trilha, e cada volta e um aviso novo.
+        var rq = DV && DV.retorno ? DV.retorno(m) : null;
+        if (rq && !(rq.de === 'validacao' && DV.houve(m)) && !meu(rq.por) && recente(rq.em)) poe('devolvida_qa', m, rq.em, rq.em);
         if (G && G.pendente(m)) { var gd = G.dados(m); poe('grill', m, gd.marcado_em || 'sim', gd.marcado_em); }
         if (P && P.retornoVencido && P.retornoVencido(m, dia)) { var t = P.terceiro(m); poe('terceiro', m, t.retorno, t.retorno); }
       }
@@ -1254,6 +1259,28 @@
       var rs = Array.isArray(m.pausa_recusas) ? m.pausa_recusas.filter(Boolean) : [];
       var ur = rs[rs.length - 1];
       if (ur && meu(ur.pedido_por) && !txt(m.pausado_em) && recente(ur.em)) poe('pausa_recusada', m, txt(ur.em), ur.em);
+    });
+    return out.sort(function (a, b) { return b.em < a.em ? -1 : b.em > a.em ? 1 : 0; });
+  }
+
+  /* ═══ OS AVISOS DO QA (30/12/2026) ═════════════════════════════════════
+   * A demanda chegou para esta conta testar (`m.qa`), nas etapas do QA
+   * (`DEVOLUCAO.noQa`). Carimbo: a hora da entrada, entao voltar ao QA depois
+   * de uma devolucao e outro aviso. So 7 dias: a fila antiga esta no quadro. */
+  var AVISO_QA_DIAS = 7;
+  function avisosDoQa(lista, c, hoje) {
+    var DV = mod(c, 'DEVOLUCAO'), DN = mod(c, 'DEVNOME');
+    if (!DV || !DV.noQa || !(c && c.eu && c.eu.qa)) return [];
+    var nomes = (Array.isArray(c.nomes) && c.nomes.length) ? c.nomes : [txt(c.quem)];
+    var q = txt(hoje).slice(0, 10).split('-');
+    var corte = q.length === 3 ? new Date(Date.UTC(+q[0], +q[1] - 1, +q[2] - AVISO_QA_DIAS)).toISOString().slice(0, 10) : '';
+    var out = [];
+    (lista || []).forEach(function (m) {
+      if (!m || !m.id || txt(m.mesclado_em) || m.oculto) return;
+      var a = DV.noQa(m);
+      if (!a || !a.qa || !a.em || a.em.slice(0, 10) < corte) return;
+      if (!nomes.some(function (n) { return txt(n) && (DN ? DN.eDe({ dev: a.qa }, n) : a.qa === txt(n)); })) return;
+      out.push({ chave: 'qa_entrou:' + m.id + ':' + a.em, tipo: 'qa_entrou', id: m.id, codigo: m.codigo || '', titulo: txt(m.titulo), em: a.em.slice(0, 10) });
     });
     return out.sort(function (a, b) { return b.em < a.em ? -1 : b.em > a.em ? 1 : 0; });
   }
@@ -1763,7 +1790,7 @@
                        devsParaVincular: devsParaVincular, pessoasDaConversa: pessoasDaConversa,
                        sugestoesArroba: sugestoesArroba, escolheArroba: escolheArroba });
   Object.assign(api, { soltarEm: soltarEm, podeSoltar: podeSoltar, arrastavel: arrastavel, COLUNAS_BLOQUEADAS_MSG: COLUNAS_BLOQUEADAS_MSG,
-                       salesOpsLivre: salesOpsLivre, contaLivre: contaLivre, avisosDoDev: avisosDoDev, avisosDoProduto: avisosDoProduto, horasPlanejadas: horasPlanejadas });
+                       salesOpsLivre: salesOpsLivre, contaLivre: contaLivre, avisosDoDev: avisosDoDev, avisosDoQa: avisosDoQa, avisosDoProduto: avisosDoProduto, horasPlanejadas: horasPlanejadas });
   Object.assign(api, { soLeitura: soLeitura });
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
 

@@ -283,6 +283,8 @@
       '.axa .qd-devol{font-size:12px;line-height:17px;padding:6px 8px;border-radius:8px;border-left:3px solid var(--dg);background:rgba(var(--dg-rgb),.1);color:var(--dg-t);' +
         'display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}',
       '.axa .qd-devol strong{font-weight:800}',
+      // Com o QA: informa, nao cobra — azul, e nao o vermelho da devolucao.
+      '.axa .qd-devol-qa{border-left-color:var(--in);background:rgba(var(--in-rgb),.1);color:var(--in-t)}',
       '.axa .qd-meta{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11.5px;color:var(--tx3)}',
       '.axa .qd-meta > span{display:inline-flex;align-items:center;gap:4px;min-width:0}',
       '.axa .qd-meta .sem{color:var(--wn-t)}',
