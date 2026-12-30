@@ -389,7 +389,7 @@
     // sprint.js, com a etapa GRAVADA — a mesma que admin.html e dev.html passam.
     /* 13/11/2026: o cumprimento da sprint e por QUANTIDADE de tasks ("10 tasks
        equivalem a 100%, entregando 9 ficaria 90%"), e nao por pontos. */
-    var pts = { total: 0, feitos: 0, pct: null, itens: 0, entregues: true };
+    var pts = { total: 0, feitos: 0, pct: null, itens: 0, entregues: true }, porFora = '';
     if (sprint && S) {
       if (dev) {
         var nomes = H.meusNomes();
@@ -399,6 +399,7 @@
       } else {
         var pl = S.placarDaSprint(ctx.D, sprint, H.colunaDe);
         // Em validacao conta como entrega (fdf14e2): o placar ja soma as duas.
+        if (pl.duasFaixas) porFora = ' · + ' + pl.grupos.meio.total + ' por fora';
         pts = { itens: pl.total, feitos: pl.entregues != null ? pl.entregues : pl.validados, entregues: pl.entregues != null };
       }
       pts.pct = pts.itens ? Math.round(pts.feitos / pts.itens * 100) : null;
@@ -411,7 +412,7 @@
       kpi('Em validação' + (dev && rs ? ' · ' + H.esc(S.rotuloCurto(sprint)) : ''), emVal.length, emVal.length ? comPO + ' com o PO · ' + (emVal.length - comPO) + ' na área' : 'nada esperando validação',
         { href: papel === 'admin' ? '#backlog/validacao' : '', extra: dev && rs ? notaFora(rs.fora.validacao) : '' }) +
       kpi('Na sprint', pts.itens + ' <small>tasks</small>',
-        pts.itens ? pts.feitos + (pts.entregues ? ' entregues' : ' validadas') + ' · ' + pts.pct + '%'
+        pts.itens ? pts.feitos + (pts.entregues ? ' entregues' : ' validadas') + ' · ' + pts.pct + '%' + porFora
                   : (dev ? 'nada seu na sprint' : 'sprint sem itens'),
         { notaCor: pts.feitos ? 'var(--ok-t)' : '', href: podeVer ? '#sprints' : '' }) +
       kpi('Atrasadas', atr.length, atr.length ? codigos(atr) : 'tudo no prazo',

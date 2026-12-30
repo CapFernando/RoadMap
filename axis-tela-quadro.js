@@ -141,7 +141,7 @@
   /* `etapa`: a coluna a vista no celular (uma por vez). */
   /* `prod` e `dados`: os filtros Producao e Dados/BI da barra do admin;
      `prodCol`: { coluna: 'no_ar' | 'fora_ar' | 'pausado' }, o menu do contador. */
-  var F = { frente: '', tipo: '', sistema: '', dev: '', sol: '', prazo: '', busca: '', meus: null, vencidas: false, sprint: null, sprintPadrao: false,
+  var F = { frente: '', faixa: '', tipo: '', sistema: '', dev: '', sol: '', prazo: '', busca: '', meus: null, vencidas: false, sprint: null, sprintPadrao: false,
             todasConcluidas: false, negadaAberta: false, mais: {}, etapa: '', prod: '', dados: '', estrela: '', prodCol: {}, visao: '' };
 
   /* O padrao do dev e a janela anterior (se aberta) + atual + proxima
@@ -162,7 +162,12 @@
      conta, e voltam ao abrir. A sprint atual e guardada como "a atual", para na
      semana seguinte abrir na sprint nova; sprint que sumiu sai do filtro. A
      busca, a coluna do celular e a paginacao sao do momento e nao ficam. */
-  var GUARDA = ['frente', 'tipo', 'sistema', 'dev', 'sol', 'prazo', 'meus', 'vencidas', 'sprint', 'prod', 'dados', 'todasConcluidas'];
+  /** O filtro de faixa aparece quando a sprint atual, ou a unica escolhida no filtro, tem duas faixas. */
+  function usaFaixas() {
+    var S = window.SPRINTPO;
+    return !!S && !!S.duasFaixas && [H.sprintAtual()].concat((F.sprint || []).length === 1 ? F.sprint : []).some(function (r) { return S.duasFaixas(r); });
+  }
+  var GUARDA = ['frente', 'faixa', 'tipo', 'sistema', 'dev', 'sol', 'prazo', 'meus', 'vencidas', 'sprint', 'prod', 'dados', 'todasConcluidas'];
   function filtroParaGuardar(F, sprintEhAtual, times) {
     var o = { v: 1, times: times || '' };
     GUARDA.forEach(function (k) { o[k] = F[k]; });
@@ -622,6 +627,7 @@
       if (F.sistema.indexOf('r:') === 0 && raizTema(H.tema(m.tema_id)) !== F.sistema.slice(2)) return false;
     }
     if (F.sprint && window.AXIS_SPRINTS && !AXIS_SPRINTS.casa(m, F.sprint)) return false;
+    if (F.faixa && usaFaixas() && SPRINTPO.faixaDaDemanda(AX.APP.D, m) !== F.faixa) return false;
     if (F.prazo && !casaPrazo(m, F.prazo, H.hoje(), H.colunaDe(m))) return false;
     if (F.dados && !casaDados(m, F.dados)) return false;
     if (F.estrela && !casaEstrela(m, F.estrela)) return false;
@@ -762,6 +768,8 @@
     var fdc = window.SPRINTPO && SPRINTPO.foraDaConta ? SPRINTPO.foraDaConta(AX.APP.D, m, col) : '';
     if (fdc) c.push(H.chip(fdc === 'pausada' ? 'fora da conta' : 'reentrega: fora da conta', 'bk', fdc === 'pausada'
       ? 'Pausada: não conta como entregue nem como pendente na sprint.' : 'Já contou como entregue numa sprint fechada: não soma de novo nesta.'));
+    if (!fdc && window.SPRINTPO && SPRINTPO.duasFaixas && SPRINTPO.estaIniciada(AX.APP.D, SPRINTPO.doPO(m)) && SPRINTPO.faixaDaDemanda(AX.APP.D, m) === 'sustentacao')
+      c.push(H.chip('por fora', 'in', 'Sustentação e por fora: usa a reserva da sprint e não pesa no percentual.'));
     var ffp = m.fechado_fora_do_prazo;
     if (ffp && typeof ffp === 'object' && ffp.sprint) c.push(H.chip('fora do prazo da ' + (window.SPRINTPO ? SPRINTPO.rotuloCurto(ffp.sprint) : ffp.sprint), 'in',
       'Item da ' + ffp.sprint + ' que entrou depois do fechamento: a conclusão fica fora da contagem do fechamento.'));
@@ -1104,7 +1112,7 @@
     // Para o dev o padrao e a janela anterior/atual/proxima: "Todas" ou outra escolha contam como filtro.
     var sprintAtivo = sprintPadraoDev(ctx) ? !sprintEhPadrao(ctx) : !!F.sprint;
     // Cada coluna filtrada pelo contador conta um (o "Limpar (n)" do admin conta `_kbProdCol`).
-    var ativos = (sprintAtivo ? 1 : 0) + (F.meus && times ? 1 : 0) + (F.tipo ? 1 : 0) + (F.sistema ? 1 : 0) + (!F.meus && F.dev ? 1 : 0) + (F.sol ? 1 : 0) + (F.prazo ? 1 : 0) +
+    var ativos = (sprintAtivo ? 1 : 0) + (F.faixa && usaFaixas() ? 1 : 0) + (F.meus && times ? 1 : 0) + (F.tipo ? 1 : 0) + (F.sistema ? 1 : 0) + (!F.meus && F.dev ? 1 : 0) + (F.sol ? 1 : 0) + (F.prazo ? 1 : 0) +
       (F.vencidas ? 1 : 0) + (F.frente ? 1 : 0) + (F.busca ? 1 : 0) + (F.prod ? 1 : 0) + (F.dados ? 1 : 0) + (F.estrela ? 1 : 0) + Object.keys(F.prodCol).length;
     h += '<div class="qd-barra"><div class="qd-alertas">';
     if (vencidas.length) {
@@ -1165,6 +1173,10 @@
         var vz = document.getElementById('vista');
         if (vz) redesenhar(vz, ctx);
       }, 'qd-sel') + '</span>';
+    }
+    if (usaFaixas()) {
+      h += '<span class="qd-par"><label class="qd-fl" for="qd-faixa">Faixa</label><select id="qd-faixa" class="in qd-sel" data-filtro="faixa" title="Planejado pesa no percentual da sprint; sustentação e por fora usa a reserva.">' +
+        opcao('', 'As duas', F.faixa) + SPRINTPO.FAIXAS.map(function (f) { return opcao(f.k, f.nome, F.faixa); }).join('') + '</select></span>';
     }
     h += '<span class="qd-par"><label class="qd-fl" for="qd-tipo">Tipo</label><select id="qd-tipo" class="in qd-sel" data-filtro="tipo">' +
       opcao('', 'Todos', F.tipo) + opcao('evolucao', 'Evolução', F.tipo) + opcao('sustentacao', 'Sustentação', F.tipo) + opcao('__sem__', 'Sem tipo', F.tipo) + '</select></span>' +
@@ -1586,7 +1598,7 @@
         else if (a === 'negada') { F.negadaAberta = !F.negadaAberta; if (F.negadaAberta) F.etapa = 'negada'; else if (F.etapa === 'negada') F.etapa = ''; }
         else if (a === 'limpar') {
           // O Limpar do dev volta a sprint atual e ao seu time, que sao o padrao.
-          F.tipo = F.sistema = F.dev = F.sol = F.frente = F.prazo = F.busca = F.prod = F.dados = F.estrela = ''; F.prodCol = {}; F.sprint = sprintPadraoDev(ctx); F.vencidas = false; F.mais = {};
+          F.faixa = F.tipo = F.sistema = F.dev = F.sol = F.frente = F.prazo = F.busca = F.prod = F.dados = F.estrela = ''; F.prodCol = {}; F.sprint = sprintPadraoDev(ctx); F.vencidas = false; F.mais = {};
           if (window.AXIS_ACOES && AXIS_ACOES.times) AXIS_ACOES.times('');
         }
       }

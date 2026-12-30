@@ -478,7 +478,7 @@
     mes_alvo: 'Mês', projeto_id: 'Projeto', titulo: 'Título', pausado_em: 'Pausa', concluido_em: 'Data de conclusão',
     link_issue: 'Issue', link_pr: 'PR', link_milestone: 'Milestone', versao: 'Versão', em_producao: 'Produção',
     parent_id: 'Vínculo', is_dependency: 'É dependência', prioridade: 'Prioridade', sprint: 'Sprint',
-    sprint_po: 'Sprint do PM/PO', solicitante: 'Solicitante', tipo: 'Classificação', entrega_usuario: 'Entrega ao usuário',
+    sprint_po: 'Sprint do PM/PO', sprint_faixa: 'Faixa na sprint', solicitante: 'Solicitante', tipo: 'Classificação', entrega_usuario: 'Entrega ao usuário',
     pausa_pedido: 'Pedido de pausa', pausa_motivo: 'Motivo da pausa', pausa_aprovada_por: 'Pausa aprovada por',
     tema_id: 'Sistema', descricao: 'Descrição'
   };
@@ -494,6 +494,7 @@
     if (campo === 'tipo') return (H.TIPOS[t] || {}).rotulo || t;
     if (campo === 'prioridade' && window.ORDEMKB) return ORDEMKB.rotulo({ prioridade: t });
     if (campo === 'sprint_po' && window.SPRINTPO) return SPRINTPO.rotuloCurto(t);
+    if (campo === 'sprint_faixa' && window.SPRINTPO) return SPRINTPO.rotuloCurto(t.split(':')[0]) + ': ' + SPRINTPO.nomeDaFaixa(t.split(':')[1]);
     if (t === 'true') return 'sim';
     if (t === 'false') return 'não';
     if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return H.dma(t);
@@ -867,6 +868,10 @@
       // O dono da sprint repassa, move ou tira daqui (`sprintEscolher`, admin.html), como no chip do card.
       (AC && AC.GESTOS && AC.GESTOS.sprint && H.donoDaSprint && H.donoDaSprint() ? ' ' + AC.botao('sprint', m, sp ? 'Trocar' : 'Repassar', 'btns it-pbt',
         { ico: 'refresh', titulo: sp ? 'Mover para outra sprint ou tirar da sprint' : 'Repassar para uma sprint' }) : ''));
+    var fxS = sp && !somaEp ? SPRINTPO.faixaDaDemanda(AX.APP.D, m, sp) : '';
+    if (fxS) row('Faixa', H.esc(SPRINTPO.nomeDaFaixa(fxS)) + (SPRINTPO.faixaEscolhida(m, sp) ? ' <span class="dim">· escolhida pelo produto</span>' : '') +
+      (AC && AC.GESTOS && AC.GESTOS.faixa && H.donoDaSprint && H.donoDaSprint() && !SPRINTPO.estaFechada(AX.APP.D, sp) ? ' ' + AC.botao('faixa', m, 'Trocar', 'btns it-pbt',
+        { ico: 'edit', titulo: 'Escolher se o card pesa no percentual da sprint' }) : ''));
     if (m.inicio) row('Início', H.esc(H.dma(m.inicio)));
     var pz = H.prazoDe(m);
     var dp = window.PRAZO ? PRAZO.diasPausados(m, hoje) : 0;

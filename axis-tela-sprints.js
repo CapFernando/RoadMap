@@ -477,6 +477,8 @@
        nela, e nao o que entrou num dia depois: a S5-12 foi iniciada num domingo e
        seis entraram no mesmo dia. */
     var separa = SP().separadorDaSprint ? SP().separadorDaSprint(D, r) : null, gr = separa ? separa(m, false) : '';
+    // Nas duas faixas, 'meio' e a faixa da sustentacao: adicionado e so quem nao estava na lista.
+    if (gr === 'meio' && SP().duasFaixas(r) && (SP().aberturaDe(D, r) || {})[m.id]) gr = 'previsto';
     var tipo = gr === 'reentrega' ? 'reentrega' : gr === 'meio' ? 'adicionado'
              : SP().ehPrioritariaDaSprint(m, r) ? 'prioritaria'
              : veio ? 'repassada'
@@ -719,6 +721,32 @@
     }).join('') + '</nav>';
   }
 
+  /** AS DUAS FAIXAS LADO A LADO (30/12/2026): o Planejado, que e o % da sprint, e
+   *  a sustentacao com o que entrou por fora, medida pela reserva. */
+  function htmlFaixas(D, p, rk) {
+    if (!p || !p.duasFaixas) return '';
+    var g = p.grupos, v = p.reserva, at = p.atendimento || {};
+    var pct = function (x) { return x.total ? Math.round(x.entregues / x.total * 100) : 0; };
+    var gente = function (k) { return (rk || []).filter(function (d) { return d.faixas && d.faixaPrincipal === k && d.nome !== '(sem dev)'; }).length; };
+    var cartao = function (k, x, grande, legenda, barra, cor, linhas) {
+      return '<section class="sp-pn" data-faixa="' + k + '"><div class="hh"><h2 class="h2">' + esc(SP().nomeDaFaixa(k)) + '</h2><span class="note">' + plural(gente(k), 'pessoa', 'pessoas') + ' com esta faixa principal</span></div>' +
+        '<div class="row" style="gap:10px;align-items:baseline;flex-wrap:wrap"><b style="font-size:30px;line-height:36px;color:' + cor + '">' + grande + '</b><span class="note">' + legenda + '</span></div>' +
+        '<span class="bar"><span style="width:' + Math.min(100, barra) + '%;background:' + cor + '"></span></span>' +
+        linhas.map(function (l) { return '<span style="font-size:13px">' + l + '</span>'; }).join('') + '</section>';
+    };
+    var a = g.previsto, b = g.meio;
+    return '<div class="sp-2">' +
+      cartao('planejado', a, pct(a) + '%', 'é o percentual da sprint', pct(a), 'var(--ok-t)',
+        [a.entregues + ' de ' + plural(a.total, 'demanda', 'demandas') + ' · ' + H.num(a.pontosEntregues) + ' de ' + H.num(a.pontosTotal) + ' pts']) +
+      cartao('sustentacao', b, v && v.pctUsado !== null ? v.pctUsado + '%' : H.num(b.pontosTotal) + ' pts', v && v.pctUsado !== null ? 'da reserva usada' : 'sem reserva gravada',
+        v && v.pctUsado !== null ? v.pctUsado : 0, v && v.estourou ? 'var(--dg-t)' : 'var(--in-t)',
+        [b.entregues + ' de ' + plural(b.total, 'demanda', 'demandas') + ' · ' + H.num(b.pontosEntregues) + ' de ' + H.num(b.pontosTotal) + ' pts'].concat(
+          v ? ['Reserva: ' + v.pct + '% da capacidade, ' + H.num(v.pontos) + ' pts'] : [],
+          at.n ? ['Atendimento: metade saiu em até ' + String(at.dias).replace('.', ',') + (at.dias === 1 ? ' dia' : ' dias') + ' do pedido'] : [])) +
+      '</div>' + (v && v.estourou ? '<div class="sp-faixa x-wn" role="status"><span class="lb" style="color:var(--wn-t)">RESERVA</span><span style="font-weight:700">A sustentação passou ' +
+        H.num(v.usado - v.pontos) + ' pts da reserva da sprint.</span><span class="dir note">O que entrar agora tira tempo do Planejado.</span></div>' : '');
+  }
+
   function abaAtual(el, ctx) {
     var D = ctx.D;
     var lista = sprintsComDados(D);
@@ -761,6 +789,10 @@
     });
     fora.forEach(function (m) { entrada[m.id] = entradaNa(D, m, r); });
     if (p.grupos) { ad.n = p.grupos.meio.total; ad.pts = p.grupos.meio.pontosTotal; }
+    if (p.duasFaixas) {
+      pl = { n: p.grupos.previsto.total, pts: p.grupos.previsto.pontosTotal };
+      p.grupos.meio.itens.forEach(function (m) { entrada[m.id] = entradaNa(D, m, r); });
+    }
 
     var opcoes = lista.map(function (s) {
       var rot = curto(s) + (s === agora ? ' (atual)' : SP().estaFechada(D, s) ? ' (fechada)' : chave(s) > chave(agora) ? ' (próxima)' : '');
@@ -818,7 +850,7 @@
       kpi('Planejado', H.num(pl.pts), 'pts', plural(pl.n, 'item', 'itens') + ' até o início' + (rep ? ' · ' + rep + ' repassad' + (rep === 1 ? 'o' : 'os') : '') +
         (p.replanejadas ? ' · ' + p.replanejadas + ' replanejad' + (p.replanejadas === 1 ? 'a' : 'as') + ' (fora da conta)' : '') +
         (p.saiu ? ' · ' + p.saiu + ' transbord' + (p.saiu === 1 ? 'ou' : 'aram') + ' sem entregar' : '')) +
-      kpi('Adicionado depois', H.num(ad.pts), 'pts', ad.n ? plural(ad.n, 'item', 'itens') + ' depois de iniciada' + (p.grupos ? ' · ' + p.grupos.meio.entregues + ' entregues' : '') : 'nada entrou depois do início', ad.n ? 'wn' : '', ad.n ? 'var(--wn-t)' : '') +
+      kpi(p.duasFaixas ? 'Sustentação e por fora' : 'Adicionado depois', H.num(ad.pts), 'pts', ad.n ? plural(ad.n, 'item', 'itens') + (p.duasFaixas ? ' · não entram no %' : ' depois de iniciada') + (p.grupos ? ' · ' + p.grupos.meio.entregues + ' entregues' : '') : p.duasFaixas ? 'nada nesta faixa' : 'nada entrou depois do início', ad.n ? 'wn' : '', ad.n ? 'var(--wn-t)' : '') +
       (novaRegra
         /* 13/11/2026: "o calculo da sprint esta sobre os pontos. Deve ser em
            quantidade. 10 tasks equivalem a 100%, entregando 9 ficaria 90%."
@@ -828,7 +860,7 @@
            aparecia. */
         ? kpi('Entregue', H.num(p.pct), '%', p.entregues + ' de ' + p.total + ' tasks (' +
             plural(p.validados, 'fechada', 'fechadas') + ' + ' + p.aguardando + ' em validação' +
-            (p.pausadas ? ' + ' + plural(p.pausadas, 'pausada', 'pausadas') : '') + ') · ' + H.num(p.pontosEntregues) + ' pts' + (p.grupos ? ' · ' + SP().textoDaConta(p) : ''), 'ok', 'var(--ok-t)')
+            (p.pausadas ? ' + ' + plural(p.pausadas, 'pausada', 'pausadas') : '') + ') · ' + H.num(p.pontosEntregues) + ' pts' + (p.grupos && !p.duasFaixas ? ' · ' + SP().textoDaConta(p) : ''), 'ok', 'var(--ok-t)')
         : kpi('Entregue e validado', H.num(p.pct), '%', p.validados + ' de ' + p.total + ' tasks · ' + H.num(p.pontosValidados) + ' pts', 'ok', 'var(--ok-t)')) +
       // Regra de 05/11 (3ca7514): aguardando = foi para validacao (area ou PM/PO) nesta sprint e o PM/PO ainda nao aprovou.
       kpi(novaRegra ? 'Em validação' : p.regraEntrega ? 'Aguardando aprovação' : 'Aguardando validação', H.num(p.pontosAguardando), 'pts', p.aguardando
@@ -838,11 +870,13 @@
         : 'nada esperando o PM/PO', p.aguardando ? 'in' : '', p.aguardando ? 'var(--in-t)' : '') +
       '</div>';
 
+    h += htmlFaixas(D, p, rk);
+
     // O que o placar deixa ao lado, sem somar (28/12/2026).
     if (p.grupos && fora.length) {
       h += '<div class="sp-faixa x-ac"><span class="lb" style="color:var(--ac-t)">FORA DA CONTA</span>' +
         '<span style="font-weight:700">' + esc(SP().textoForaDaConta(p).replace('Fora da conta: ', '')) + '</span>' +
-        '<span class="dir note">O percentual conta o previsto e o que entrou depois. A reentrega já contou na sprint fechada.</span></div>';
+        '<span class="dir note">' + (p.duasFaixas ? 'O percentual conta só o Planejado.' : 'O percentual conta o previsto e o que entrou depois.') + ' A reentrega já contou na sprint fechada.</span></div>';
     }
 
     // Burndown + Por pessoa
@@ -882,7 +916,9 @@
           '<span class="tr"><i class="' + (pct >= 100 ? 'ok' : '') + '" style="width:' + pct + '%"></i></span>' +
           '<span class="lv">' + feitas + ' / ' + d.total + '</span>' +
           '<span class="pt">' + (d.pontosTotal ? (d.pontosEntregues != null ? d.pontosEntregues : d.pontos) + ' / ' + d.pontosTotal : '—') +
-          (d.extra ? '<small class="note" style="display:block;font-size:10.5px;white-space:nowrap" title="Fora da conta: reentrega já contada ou pausada">+' + d.extraEntregues + '/' + d.extra + ' fora</small>' : '') + '</span></div>';
+          (d.extra ? '<small class="note" style="display:block;font-size:10.5px;white-space:nowrap" title="Fora da conta: reentrega já contada ou pausada">+' + d.extraEntregues + '/' + d.extra + ' fora</small>' : '') + '</span>' +
+          (d.faixas ? '<span class="note" style="grid-column:2/-1;font-size:11px">' + d.faixas.planejado.total + ' no Planejado · ' + d.faixas.sustentacao.total + ' por fora' +
+            (d.faixaPrincipal === 'sustentacao' ? ' · faixa principal: sustentação' : '') + '</span>' : '') + '</div>';
       }).join('') + (temDupla ? '<span class="note" style="font-size:11.5px">Demanda de dupla conta para os dois.</span>' : '')
       : H.vazio('users', 'Ninguém nesta sprint ainda', 'O PM/PO repassa as demandas pela aba Planning ou pelo campo Sprint do card.')) + '</section>';
     h += '<div class="sp-2">' + blocoBd + blocoPp + '</div>';
@@ -897,6 +933,7 @@
     h += '<section class="sp-pn" id="sp-escopo"></section>';
     el.innerHTML = h;
     el._sp = { D: D, r: r, acomp: acomp, entrada: entrada, regra: !!p.regraEntrega };
+    el._sp.faixas = !!p.duasFaixas;
     desenharEscopo(el);
   }
 
@@ -911,10 +948,13 @@
       adicionados: function (x) { var e = st.entrada[x.m.id]; return e && e.tipo === 'adicionado'; },
       repassados:  function (x) { var e = st.entrada[x.m.id]; return e && (e.tipo === 'repassada' || e.tipo === 'prioritaria'); },
       saiu:        function (x) { return x.situacao === 'saiu'; },
+      planejado:   function (x) { return SP().faixaDaDemanda(st.D, x.m, st.r) === 'planejado'; },
+      sustentacao: function (x) { return SP().faixaDaDemanda(st.D, x.m, st.r) === 'sustentacao'; },
       meus:        function (x) { return H.minha(x.m); }
     };
-    var ROT = { todos: 'Todos', risco: 'Em risco', adicionados: 'Adicionados', reentregas: 'Reentregas', repassados: 'Repassados', saiu: 'Replanejadas', meus: 'Meus' };
-    var ordem = ['todos', 'risco', 'adicionados', 'reentregas', 'repassados', 'saiu'].concat(dev ? ['meus'] : []);
+    var ROT = { todos: 'Todos', planejado: 'Planejado', sustentacao: 'Sustentação e por fora', risco: 'Em risco', adicionados: 'Adicionados', reentregas: 'Reentregas', repassados: 'Repassados', saiu: 'Replanejadas', meus: 'Meus' };
+    var ordem = ['todos'].concat(st.faixas ? ['planejado', 'sustentacao'] : [], ['risco', 'adicionados', 'reentregas', 'repassados', 'saiu'], dev ? ['meus'] : []);
+    if (!st.faixas && (_esc.filtro === 'planejado' || _esc.filtro === 'sustentacao')) _esc.filtro = 'todos';
     if (!F[_esc.filtro] || (_esc.filtro === 'meus' && !dev)) _esc.filtro = 'todos';
     var lista = st.acomp.filter(F[_esc.filtro]);
     var vis = lista.slice(0, _esc.n);
@@ -1252,7 +1292,7 @@
         kpi('Aguardando validação', bal.aguardando.length, '', 'ficam nesta sprint e contam ao validar', bal.aguardando.length ? 'in' : '', bal.aguardando.length ? 'var(--in-t)' : '') +
         kpi('Sem destino', bal.pendentes.length, '', 'precisam de destino e motivo', bal.pendentes.length ? 'wn' : '', bal.pendentes.length ? 'var(--wn-t)' : '') +
         kpi('Entraram no meio', adic.length, '', adic.length ? adicPts + ' pts depois de iniciada' : 'nada depois do início') +
-        '</div>';
+        '</div>' + htmlFaixas(D, p, p.duasFaixas ? SP().rankingDaSprint(D, r, etapa, '') : []);
       var linha = function (m, dir) {
         return '<a class="sp-li" href="' + H.hrefItem(m) + '"><span class="code" style="font-size:11px">' + esc(m.codigo || '—') + '</span>' +
           '<span class="t">' + esc(m.titulo || '') + '<small>' + (m.dev ? esc(m.dev) : 'sem dev') + ' · ' + esc((H.ETAPA_POR_ID[H.colunaDe(m)] || {}).rotulo || '') +
@@ -2172,10 +2212,17 @@
   async function iniciarSprint(r) {
     if (!H.donoDaSprint()) { H.toast('Só a área de produto inicia a sprint.', 'erro'); return; }
     var t = cicloTextoIniciar(SP(), AX.APP.D, r, H.hoje(), optsIniciar());
-    if (!(await caixa({ titulo: t.titulo, texto: t.texto, ok: 'Iniciar' }))) return;
+    // A reserva da sustentacao, nas sprints de duas faixas; depois de iniciada ela nao muda.
+    var campos = SP().duasFaixas(r) ? [{ nome: 'reserva', rotulo: 'Reserva para sustentação e demandas por fora (% da capacidade)', tipo: 'numero', passo: '1',
+      valor: SP().RESERVA_PADRAO, obrig: true, nota: 'O percentual da sprint conta só o Planejado. O que entrar depois do início usa esta reserva.' }] : [];
+    var v = await caixa({ titulo: t.titulo, texto: t.texto, ok: 'Iniciar', campos: campos,
+      valida: function (x) { return campos.length && !(Number(x.reserva) >= 0 && Number(x.reserva) <= 100) ? { campo: 'reserva', erro: 'A reserva vai de 0 a 100%.' } : ''; } });
+    if (!v) return;
     var base = await baseFresca();
     if (!base) return;
-    var c = cicloIniciar(SP(), base, r, quemGrava(), H.hoje(), optsIniciar());
+    var oi = optsIniciar();
+    if (campos.length) { oi.reserva = v.reserva; oi.capacidade = SP().capacidadeDoInicio(base, r, optsCapacidade(base)); }
+    var c = cicloIniciar(SP(), base, r, quemGrava(), H.hoje(), oi);
     if (!c.ok) { H.toast(c.erro, 'erro'); return; }
     gravouCiclo(await gravaComSelo('Iniciando ' + curto(r) + '…', c.patch, { raiz: c.raiz, base: base, ok: false }), c.msg);
   }

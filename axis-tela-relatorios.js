@@ -376,7 +376,7 @@
     var ROT = { montando: 'ainda em montagem', em_curso: 'em curso', fechada: 'fechada' };
     return {
       rotulo: SP.rotuloCurto(j.sprint) + (trilha === 'tecnologia' ? '' : ' · ' + (SP.TRILHAS.find(function (t) { return t.k === trilha; }) || {}).nome),
-      sub: j.rot.replace(/^\S+\s*/, '').replace(/^\(|\)$/g, '') + '  ·  ' + ROT[sit],
+      sub: j.rot.replace(/^\S+\s*/, '').replace(/^\(|\)$/g, '') + '  ·  ' + ROT[sit] + (p.duasFaixas ? '  ·  ' + SP.textoDaConta(p) : ''),
       total: p.total, validados: p.validados, aguardando: p.aguardando, saiu: p.saiu,
       pontosTotal: p.pontosTotal, pontosValidados: p.pontosValidados, pct: p.pct, pctPontos: p.pctPontos,
       temDupla: rk.some(function (d) { return d.dupla; }),
