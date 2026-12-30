@@ -323,9 +323,10 @@
   /* SALES OPS SEM TRAVAS, POR ENQUANTO (10/11/2026) — espelho do `salesOpsLivre`
      do dev.html e do `salesOpsForaDasTravas` do Worker: "Rikelme deveria
      conseguir" movimentar o Kanban na interface nova. Josias e Rikelme, nas
-     demandas deles (ou sem dono e marcadas Sales Ops). Desligar: false aqui,
-     no dev.html e no Worker. */
-  var SALES_OPS_SEM_TRAVA = true;
+     demandas deles (ou sem dono e marcadas Sales Ops). DESLIGADO em
+     30/12/2026, aqui, no dev.html e no Worker: "volte o perfil do time de sales
+     no padrao dos demais; eles passam a ser devs". */
+  var SALES_OPS_SEM_TRAVA = false;
   /** A CONTA tem a marca `kanban_livre` (PRD RF-22, 16/11/2026)? Era a lista
    *  de primeiros nomes (Josias, Rikelme); agora vem da sessao, em `c.eu`. */
   function contaLivre(c) { return SALES_OPS_SEM_TRAVA && ehDev(c) && !!((c || {}).eu && c.eu.kanban_livre); }
@@ -1027,9 +1028,9 @@
   /* COPIA DE `doMeuTime` (dev.html, 30/10/2026): a fila e a vitrine sao da
      mesma frente de quem olha — Dados/BI de um lado, o resto do outro.
      O FILTRO OPCIONAL "TIMES" (dev.html, 5c849fb): "criar filtro para eu
-     poder visualizar demandas de outros times (BI/DADOS, SALES). Manter a
+     poder visualizar demandas de outros times (BI/DADOS). Manter a
      regra padrao e filtro opcional quando necessario." `extra` (ou `c.times`)
-     SOMA o time escolhido ao seu: 'dados', 'sales', 'todos'; vazio e o
+     SOMA o time escolhido ao seu: 'dados', 'todos'; vazio e o
      padrao, so o seu time. */
   function doMeuTime(m, c, extra) {
     var PI = mod(c, 'PIPELINES');
@@ -1038,23 +1039,21 @@
     var perfis = ((c || {}).D || {}).devs_perfil;
     var DADOS = PI.FRENTE_DADOS;
     var souDados = PI.doDev(eu, perfis) === DADOS;
-    var demDados = !!(m && m.dados_bi) ||
-      (!(m && m.sales_ops) && PI.daDemanda(m, perfis) === DADOS);
+    var demDados = !!(m && m.dados_bi) || PI.daDemanda(m, perfis) === DADOS;
     if (souDados ? demDados : !demDados) return true;
     var x = extra != null ? txt(extra) : txt((c || {}).times);
     if (x === 'todos') return true;
     if (x === 'dados') return demDados;
-    if (x === 'sales') return !!(m && m.sales_ops && !m.dados_bi);
     return false;
   }
 
   /* O CARD DE OUTRO TIME (`renderCard`, dev.html, 5c849fb): com o filtro Times
      ligado, o card que nao e seu nem do seu time diz de qual time e, para nao
      parecer da sua fila. '' quando o filtro esta desligado ou o card e do seu
-     time; senao 'dados', 'sales' ou 'dev'. */
+     time; senao 'dados' ou 'dev'. */
   function timeDeOutro(m, c) {
     if (!m || !txt((c || {}).times) || ehMeu(m, c) || doMeuTime(m, c, '')) return '';
-    return m.dados_bi ? 'dados' : m.sales_ops ? 'sales' : 'dev';
+    return m.dados_bi ? 'dados' : 'dev';
   }
 
   /** O `doTime` do `getFiltered`: na sprint em curso sem dono, ou na vitrine. */
@@ -1265,7 +1264,9 @@
 
   /* ═══ OS AVISOS DO QA (30/12/2026) ═════════════════════════════════════
    * A demanda chegou para esta conta testar (`m.qa`), nas etapas do QA
-   * (`DEVOLUCAO.noQa`). Carimbo: a hora da entrada, entao voltar ao QA depois
+   * (`DEVOLUCAO.noQa`). SO A ENTRADA NA ANALISE QA avisa (30/12/2026):
+   * "apenas para novos entrantes para Analise de QA, demais passos de QA nao
+   * mandar a mensagem". Carimbo: a hora da entrada, entao voltar ao QA depois
    * de uma devolucao e outro aviso. So 7 dias: a fila antiga esta no quadro. */
   var AVISO_QA_DIAS = 7;
   function avisosDoQa(lista, c, hoje) {
@@ -1277,6 +1278,7 @@
     var out = [];
     (lista || []).forEach(function (m) {
       if (!m || !m.id || txt(m.mesclado_em) || m.oculto) return;
+      if (etapaGravada(m, c) !== 'analise_qa') return;
       var a = DV.noQa(m);
       if (!a || !a.qa || !a.em || a.em.slice(0, 10) < corte) return;
       if (!nomes.some(function (n) { return txt(n) && (DN ? DN.eDe({ dev: a.qa }, n) : a.qa === txt(n)); })) return;
@@ -1564,11 +1566,13 @@
     if (etapa(m) === 'concluido') return falha('Concluída não recebe vínculo novo: o total dela já entrou no relatório.');
     var titulo = txt(a.titulo);
     if (!titulo) return falha('Informe o que está aguardando.', 'titulo');
-    if (!a.dev) return falha('Selecione o responsável.', 'dev');
+    // O que o dev abre e dele (30/12/2026): outro responsavel, so o produto escolhe.
+    var resp = ehDev(c) ? txt(c.quem) : a.dev;
+    if (!resp) return falha('Selecione o responsável.', 'dev');
     var sol = txt(c.quem) || txt(m.solicitante);
     var CO = mod(c, 'COLABORADORES');
     var novo = {
-      id: a.id || c.id, titulo: titulo, descricao: txt(a.descricao), dev: a.dev,
+      id: a.id || c.id, titulo: titulo, descricao: txt(a.descricao), dev: resp,
       tema_id: m.tema_id, tipo: m.tipo || '', impacto: m.impacto || '', urgencia: m.urgencia || '',
       entrega: a.entrega || '',
       horas_realizadas: 0, criado_em: c.agora, solicitante: sol, solicitante_email: CO ? CO.emailPara(sol, null) : ''
@@ -2025,7 +2029,7 @@
      o `f-times` do painel: nao fica gravado — recarregar volta ao padrao. */
   var _times = '';
   function times(v) {
-    if (arguments.length) _times = ['dados', 'sales', 'todos'].indexOf(v) >= 0 ? v : '';
+    if (arguments.length) _times = ['dados', 'todos'].indexOf(v) >= 0 ? v : '';
     return _times;
   }
   function contexto() {
@@ -2047,6 +2051,7 @@
     if ((rs.etapas_revertidas || []).length) partes.push('a etapa voltou (' + rs.etapas_revertidas.join(', ') + ') — recarregue a tela (Ctrl+F5) e entregue de novo');
     if ((rs.datas_revertidas || []).length) partes.push('a data voltou ao valor do PM/PO (' + rs.datas_revertidas.join(', ') + ')');
     if ((rs.sprints_revertidas || []).length) partes.push('a sprint é do PM/PO (' + rs.sprints_revertidas.join(', ') + ')');
+    if ((rs.responsaveis_revertidos || []).length) partes.push('a demanda ficou no seu nome — só o PM/PO passa para outro dev (' + rs.responsaveis_revertidos.join(', ') + ')');
     if ((rs.tipos_revertidos || []).length) partes.push('a classificação ficou a de antes (' + rs.tipos_revertidos.join(', ') + ')');
     if ((rs.solicitantes_revertidos || []).length) partes.push('o solicitante ficou o de antes (' + rs.solicitantes_revertidos.join(', ') + ')');
     // Quem nao e dono da sprint so abre no Backlog (`nascendoForaDoBacklog`).
@@ -2054,12 +2059,6 @@
     if (partes.length) H.toast('O servidor gravou com ajustes: ' + partes.join('; ') + '.', 'erro');
     // ENTREGUE SEM CODIGO NO GIT (22/12/2026): andou, e o QA decide pela justificativa.
     else if ((rs.git_sem_codigo || []).length) H.toast('Entregue sem código no git (' + rs.git_sem_codigo.join(', ') + '): o QA só avança com o código na homolog ou com a sua justificativa aprovada.', 'erro');
-    // SUSTENTACAO NA SPRINT ATUAL (14/12/2026): o que o servidor fez com a sprint, dito.
-    var su = rs.sustentacao_na_sprint || {}, sp = [];
-    if ((su.entraram || []).length) sp.push('Sustentação entrou na sprint atual: ' + su.entraram.join(', '));
-    if ((su.sairam || []).length) sp.push('saiu da sprint ao desmarcar Sustentação: ' + su.sairam.join(', '));
-    if ((su.ficaram || []).length) sp.push('continua na sprint — a saída é do time de produto: ' + su.ficaram.join(', '));
-    if (sp.length) H.toast(sp.join('; ') + '.', su.ficaram && su.ficaram.length ? 'erro' : 'ok');
   }
 
   /** Recusa da regra: aviso, e — quando o que falta e um campo do formulario
@@ -2206,8 +2205,8 @@
   }
 
   /* A APROVACAO PARCIAL (22/12/2026): o QA aprova o que passou e abre as
-     tasks do que ficou de fora; elas caem em Planejado na proxima sprint, com
-     o mesmo dev e a mencao a este card. Ate 3 por vez nesta caixa. */
+     tasks do que ficou de fora; elas caem no Backlog (30/12/2026: so o produto
+     aloca sprint), com o mesmo dev e a mencao a este card. Ate 3 por vez nesta caixa. */
   var PARCIAL_SLOTS = 3;
   function tasksDaCaixaParcial(v) {
     var l = [];
@@ -2249,7 +2248,7 @@
         campos.push({ nome: 'falta' + k, rotulo: 'Task ' + k + ' · o que falta fazer', tipo: 'area', linhas: 2, max: 3000, obrig: k === 1 });
       }
       var vp = await caixa({ titulo: 'Aprovado parcial · ' + cod(m),
-        texto: cod(m) + ' segue para ' + rotEtapa(e.proximo) + ' com a tag "Aprovado parcial". As tasks abaixo nascem em Planejado na próxima sprint, com o mesmo dev e a menção a ' + cod(m) + '.',
+        texto: cod(m) + ' segue para ' + rotEtapa(e.proximo) + ' com a tag "Aprovado parcial". As tasks abaixo nascem no Backlog, com o mesmo dev e a menção a ' + cod(m) + '.',
         campos: campos, ok: 'Aprovar parcialmente', valida: validaTasksParcial });
       if (!vp) return;
       tasks = tasksDaCaixaParcial(vp);
@@ -2274,7 +2273,7 @@
                                     /^publicado/.test(rq.release.git) ? '' : 'erro');
       var pz = rq && rq.parcial;
       if (tipo === 'parcial') H.toast(cod(m) + ': aprovado parcialmente — agora em ' + rotEtapa(e.proximo) + '. ' +
-        (pz ? 'Aberta(s) na ' + pz.sprint + ': ' + pz.tasks.map(function (t) { return t.codigo || t.titulo; }).join(', ') + '.' : ''));
+        (pz ? 'Aberta(s) no Backlog: ' + pz.tasks.map(function (t) { return t.codigo || t.titulo; }).join(', ') + '.' : ''));
       else H.toast(cod(m) + ': ' + (tipo === 'reprovar' ? 'reprovado no release; aberta a Sustentação ' + ((rq && rq.sustentacao && rq.sustentacao.codigo) || '') + '.'
         : tipo === 'negar' ? 'negado — voltou ao dev (Em andamento).' : 'aprovado — agora em ' + rotEtapa(e.proximo) + '.'));
       await recarregarComSelo();
@@ -3052,19 +3051,19 @@
     },
 
     vincular: async function (m) {
-      var devs = devsParaVincular(AX.APP.D || {});
+      var soMeu = AX.APP.papel === 'dev', devs = devsParaVincular(AX.APP.D || {});
       var fixo = { id: uid(), naCaixa: { dev: 1 } };
       var v = await caixa({ titulo: 'Vincular demanda a ' + cod(m),
         texto: 'Principal: "' + (m.titulo || '') + '"' + (m.tema_id ? ' · ' + H.caminho(m.tema_id) : '') +
-          '. A nova nasce no Backlog, fora da sprint — quem a coloca na sprint é o PM/PO.',
+          '. A nova nasce no Backlog, fora da sprint' + (soMeu ? ' e no seu nome' : '') + ' — quem a coloca na sprint' + (soMeu ? ' ou a passa para outro dev' : '') + ' é o PM/PO.',
         campos: [{ nome: 'tipo', rotulo: 'Que tipo de vínculo?', tipo: 'opcoes', valor: 'parte', opcoes: [
                     { v: 'parte', r: 'Vinculada', d: 'Faz parte deste card e soma pontos nele. Não trava o avanço.' },
                     { v: 'dependencia', r: 'Dependência', d: 'Este card não avança enquanto ela estiver aberta.' }] },
                  { nome: 'titulo', rotulo: 'O que faz parte deste card, ou o que está aguardando?', dica: 'Ex.: Tela de conferência do cadastro', obrig: true },
-                 { nome: 'dev', rotulo: 'Responsável', tipo: 'lista', valor: '', obrig: true,
+                 soMeu ? null : { nome: 'dev', rotulo: 'Responsável', tipo: 'lista', valor: '', obrig: true,
                    opcoes: [{ v: '', r: '— Selecione o responsável —' }].concat(devs.map(function (d) { return { v: d, r: d }; })) },
                  { nome: 'entrega', rotulo: 'Data prevista de retorno', tipo: 'data' },
-                 { nome: 'descricao', rotulo: 'Descrição / contexto', tipo: 'area', linhas: 3, dica: 'O que precisa da outra parte' }],
+                 { nome: 'descricao', rotulo: 'Descrição / contexto', tipo: 'area', linhas: 3, dica: 'O que precisa da outra parte' }].filter(Boolean),
         ok: 'Vincular', valida: validaCom('vincular', m, fixo) });
       if (!v) return;
       var r = REGRAS.vincular(m, Object.assign({}, v, { id: fixo.id }), contexto());
@@ -3186,8 +3185,8 @@
     if (d === 'outro') return H.chip(H.ico('users') + ' Do time · com ' + H.esc(m.dev), 'bk',
       'Não está no seu nome — aparece para o time porque está na sprint. Quem responde é ' + m.dev + '.');
     var outro = d && d !== 'meu' ? timeDeOutro(m, contexto()) : '';
-    var deOutro = !outro ? '' : H.chip(H.ico(outro === 'dados' ? 'chart' : outro === 'sales' ? 'trend' : 'laptop') + ' Time ' +
-      (outro === 'dados' ? 'Dados/BI' : outro === 'sales' ? 'Sales Ops' : 'Desenvolvimento'), 'pu',
+    var deOutro = !outro ? '' : H.chip(H.ico(outro === 'dados' ? 'chart' : 'laptop') + ' Time ' +
+      (outro === 'dados' ? 'Dados/BI' : 'Desenvolvimento'), 'pu',
       'Demanda de outro time — aparece porque o filtro Times está ligado. Combine com o time antes de pegar.');
     if (d === 'fila') return H.chip(H.ico('inbox') + ' Fila do time · sem dono', 'in',
       'Fila do time: está na sprint e ainda não tem dono. Qualquer um pode pegar — combine antes de começar.') + deOutro;

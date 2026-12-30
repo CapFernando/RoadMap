@@ -462,7 +462,6 @@
       devs: devsAtivos(D),
       frenteDoDev: function (n) { return P ? P.doDev(n, D.devs_perfil) : ''; },
       frenteDados: P ? P.FRENTE_DADOS : '',
-      frenteSales: 'Sales Ops',
       semFrente: P ? P.NAO_CLASSIFICADO : 'Desenvolvimento',
       etapaDe: H.etapaDe,
       compara: raiz.ORDEMKB ? function (a, b) { return raiz.ORDEMKB.compara(a, b, raiz.ENTREGAUSU ? raiz.ENTREGAUSU.data : null); } : undefined
@@ -1293,7 +1292,7 @@
       ops.map(function (x) { return opt(x, 'Sprint ' + sprintCurto(x) + (x === H.sprintAtual() ? ' (atual)' : ''), r); }).join('') + '</select>' +
       '<span class="note">cada pessoa ativa = ' + SP().PONTOS_POR_DEV + ' pontos por sprint</span></div>' +
       '<div class="tw"><table><thead><tr><th>GRUPO / FRENTE</th><th>PESSOAS</th><th>CAPACIDADE</th><th>ALOCADO NA SPRINT</th><th>SALDO</th><th>SUGESTÃO</th></tr></thead><tbody>' + corpo + '</tbody></table></div>' +
-      '<span class="note" style="font-size:12px">Grupo pela marca da demanda (Dados/BI, Sales Ops ou nenhuma = Desenvolvimento) e pessoas pela frente do cadastro. ' +
+      '<span class="note" style="font-size:12px">Grupo pela marca da demanda (Dados/BI ou nenhuma = Desenvolvimento) e pessoas pela frente do cadastro. ' +
       'Alocado = pontos do Planning Poker das demandas que o PM/PO repassou para a sprint. A sugestão só considera o que ainda não começou e tira primeiro a de prioridade mais baixa e prazo mais distante; quem move é o PM/PO, pelo campo Sprint do card.</span>' +
       '</div></details>';
   }
@@ -1558,8 +1557,9 @@
     var atual = String(m.status_planejamento || 'backlog');
     if (ETAPAS_ANTES_DE_PLANEJADO.indexOf(atual) < 0) return '';
     var depois = Object.assign({}, m, p);
-    if (SP().travaDeAlocacao(depois, atual, 'planejado', H.hoje()).trava) {
-      return 'Agendada. Para ir a Planejado, escolha a sprint no card — depois da Planning ela é obrigatória.';
+    var trv = SP().travaDeAlocacao(depois, atual, 'planejado', H.hoje(), { leva: H.donoDaSprint() });
+    if (trv.trava) {
+      return trv.soProduto ? 'Agendada. ' + trv.motivo : 'Agendada. Para ir a Planejado, escolha a sprint no card — depois da Planning ela é obrigatória.';
     }
     p.status_planejamento = 'planejado';
     p.status = 'estimada';   // spToStatus('planejado') do gantt.html

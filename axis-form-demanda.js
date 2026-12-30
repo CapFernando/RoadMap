@@ -6,7 +6,7 @@
                      (admin.html): titulo, tipo, sistema, descricao,
                      solicitante, responsavel, prioridade, projeto, sprint,
                      etapa inicial, datas, entrega ao usuario, pontos, horas,
-                     as marcas (debito, Dados/BI, Sales Ops, spike) e anexos.
+                     as marcas (debito, Dados/BI, spike) e anexos.
      analista        o mesmo, sem a sprint (`SPRINTPO.podeRepassar` e do papel
                      admin).
      dev             o `openNewModal`/`openEditDemand`/`saveNewDemand`
@@ -91,7 +91,7 @@
 
   /* TEMA DE DADOS LEVA A FLAG DADOS/BI — a regra de `marcaDadosBiPorTema`
      (Worker) que o admin repete na publicacao: o nome do tema decide, e a flag
-     so liga (desligando Sales Ops, que e exclusiva) — e respeita quem desmarcou
+     so liga — e respeita quem desmarcou
      a mao (`dados_bi_desligado`). Muta `obj`. */
   var TEMA_DADOS_RE = /^\s*(BI\b|Data\s?bricks|Extra[cç][aã]o de dados|Banco de dados)/i;
   function marcaDadosBiPorTema(obj, temas) {
@@ -252,7 +252,7 @@
   /** O que vale para nova e edicao, na ordem do `saveMelhoria`/`saveNewDemand`. */
   function basicas(f, m, c) {
     if (!txt(f.titulo)) return falha('Informe o título.', 'titulo');
-    // 14/12/2026: o dev reclassifica (Sustentacao entra na sprint atual — `sustentacaoNaSprint` do Worker).
+    // 14/12/2026: o dev reclassifica entre Sustentacao e Evolucao.
     var tipo = f.tipo;
     if (TIPOS.indexOf(tipo) < 0) return falha(ehDev(c) ? 'Diga se é problema (Sustentação) ou melhoria (Evolução).' : 'Selecione o tipo: Sustentação ou Evolução.', 'tipo');
     /* IMPACTO E URGENCIA SAO DA ABERTURA, e so dela (`saveMelhoria`): as
@@ -330,7 +330,7 @@
         data_solicitacao: txt(f.data_solicitacao), inicio: txt(f.inicio), entrega: txt(f.entrega),
         entrega_usuario: txt(f.entrega_usuario), mes_alvo: '', meses: [], motivo_negacao: '',
         resumo_entrega: '', implementacao: '', versao: '', em_producao: false, producao_em: '', producao_por: '',
-        debito_tecnico: !!f.debito_tecnico, comite: null, dados_bi: !!f.dados_bi, sales_ops: !f.dados_bi && !!f.sales_ops,
+        debito_tecnico: !!f.debito_tecnico, comite: null, dados_bi: !!f.dados_bi,
         sprint_prioritaria: null, bis_impactados: [], links: [], spike: !!f.spike, spike_aprovacoes: [],
         projeto_id: txt(f.projeto_id), validacao_area_em: '', homologacao: null,
         validado_em: '', validado_por: '', validacao_obs: '', entregue_em: '', concluido_em: '',
@@ -347,8 +347,9 @@
       }
       if (dono(c)) { var e = aplicaSprint(obj, f.sprint || '', c); if (e) return e; }
       var SP = mod(c, 'SPRINTPO');
-      if (SP && SP.travaDeAlocacao(obj, 'backlog', sp, c.hoje, { produto: dono(c) }).trava) {
-        return falha('Escolha a sprint: depois da Planning ela é obrigatória.', 'sprint');
+      var tAl = SP ? SP.travaDeAlocacao(obj, 'backlog', sp, c.hoje, { produto: dono(c) }) : null;
+      if (tAl && tAl.trava) {
+        return falha(tAl.soProduto ? tAl.motivo : 'Escolha a sprint: depois da Planning ela é obrigatória.', tAl.soProduto ? 'etapa' : 'sprint');
       }
       if (sp === 'concluido' && !(Number(obj.horas_realizadas) > 0)) {
         return falha('Informe as horas de desenvolvimento para concluir — é a única medida de custo da base.', 'horas');
@@ -408,7 +409,7 @@
       var marca = function (k, v) { if (!!v !== !!m[k]) poe(k, !!v); };
       ['debito_tecnico', 'spike'].forEach(function (k) { if (k in f) marca(k, f[k]); });
       if ('dados_bi' in f) {
-        marca('dados_bi', f.dados_bi); marca('sales_ops', !f.dados_bi && !!f.sales_ops);
+        marca('dados_bi', f.dados_bi);
         /* Desmarcou a mao uma demanda marcada: sem esta marca, a regra do tema
            (`marcaDadosBiPorTema`) religava a flag na mesma gravacao. */
         marca('dados_bi_desligado', !f.dados_bi && (m.dados_bi === true || m.dados_bi_desligado === true));
@@ -647,12 +648,8 @@
     var papel = AX.APP.papel, dev = papel === 'dev', livre = contaLivre(), po = H.donoDaSprint() || livre;
     var c = contexto('');
     var trava = datasTravadas(m, c);
-    /* SUSTENTACAO ENTRA NA SPRINT ATUAL (14/12/2026). O tipo nao trava mais para
-       o dev; a nota diz o efeito, que e do servidor (`sustentacaoNaSprint`). */
+    // O tipo nao trava para o dev (14/12/2026). A sprint e so do produto (30/12/2026).
     var tipoTravado = false;
-    var notaTipo = H.donoDaSprint()
-      ? 'Sustentação entra na sprint atual ao salvar. Desmarcar tira da sprint enquanto a demanda não foi planejada.'
-      : 'Sustentação entra na sprint atual ao salvar. Desmarcar não tira da sprint: a saída é do time de produto.';
     var h = '<div class="dlg axf" role="dialog" aria-modal="true" aria-labelledby="axf-t">' +
       '<button type="button" class="dlg-x" data-axf="fechar" aria-label="Fechar">' + H.ico('x') + '</button>' +
       '<div style="display:flex;flex-direction:column;gap:6px"><span class="lab">' + (m ? H.esc(m.codigo || 'DEMANDA') + ' · EDITAR' : 'NOVA DEMANDA') + '</span>' +
@@ -665,7 +662,7 @@
       campo('axf-titulo', 'Título', entrada('axf-titulo', m ? m.titulo : '', { dica: 'O que precisa ser feito, em uma frase' }), { lg: true, obrig: true }) +
       campo('axf-tipo', dev ? 'É problema ou melhoria?' : 'Tipo', '<select class="in" id="axf-tipo"' + (tipoTravado ? ' disabled' : '') + '>' +
         opt('', '— Selecione —', m ? m.tipo : '') + opt('sustentacao', 'Sustentação (erro, bug, ajuste)', m ? m.tipo : '') + opt('evolucao', 'Evolução (melhoria, novo)', m ? m.tipo : '') + '</select>',
-        { obrig: true, nota: notaTipo }) +
+        { obrig: true }) +
       campo('axf-tema', 'Sistema / módulo', '<select class="in" id="axf-tema">' + opcoesSistema(m ? m.tema_id : '') + '</select>' +
         '<div id="axf-tema-novo-caixa" style="display:none;flex-direction:column;gap:6px">' +
         entrada('axf-tema-novo', '', { dica: 'Ex.: NovoSistema - Módulo', extra: ' maxlength="160" aria-describedby="axf-tema-previa"' }) +
@@ -679,12 +676,13 @@
     // QUEM
     h += '<section class="axf-sec"><span class="lab">QUEM</span>' +
       campo('axf-solicitante', dev ? 'Quem pediu' : 'Solicitante', entrada('axf-solicitante', m ? m.solicitante : '', { dica: 'Nome de quem pediu — é quem homologa' }), { obrig: !m });
-    if (!dev) {
+    /* TROCAR O RESPONSAVEL E DO PRODUTO (30/12/2026): quem nao e so escolhe ao abrir. */
+    if (!dev && (!m || po)) {
       var od = opcoesDev(m ? m.dev : '');
       h += campo('axf-dev', 'Responsável', '<select class="in" id="axf-dev">' + od.html + '</select>' +
         entrada('axf-dev-manual', od.manual ? m.dev : '', { dica: 'Ana / Bruno', extra: od.manual ? '' : ' style="display:none"' }));
     } else {
-      h += campo('axf-dev-ro', 'Responsável', entrada('axf-dev-ro', m ? (m.dev || '') : quem(), { desligado: true }), { nota: m ? '' : 'A demanda nasce com o seu nome.' });
+      h += campo('axf-dev-ro', 'Responsável', entrada('axf-dev-ro', m ? (m.dev || '') : quem(), { desligado: true }), { nota: m ? 'Só a área de produto troca o responsável.' : 'A demanda nasce no Backlog, com o seu nome. Passar para outro dev e pôr na sprint é com o PM/PO.' });
     }
     h += campo('axf-projeto', 'Projeto', '<select class="in" id="axf-projeto">' + opcoesProjeto(m ? m.projeto_id : '') + '</select>',
       { nota: dev && !m ? 'Demanda de projeto entra no Backlog e é dimensionada no planning junto das outras.' : '' });
@@ -726,8 +724,8 @@
         campo('axf-horas', 'Horas realizadas', entrada('axf-horas', m && m.horas_realizadas ? m.horas_realizadas : '', { tipo: 'number', extra: ' min="0" step="0.25"' }),
           { nota: 'Obrigatórias para concluir.' }) +
         '<div class="axf-f axf-l"><span class="rt">Marcas</span><div class="axf-chk">' +
-        [['debito_tecnico', 'Débito técnico'], ['dados_bi', 'Dados/BI'], ['sales_ops', 'Sales Ops'], ['spike', 'Spike']].map(function (k) {
-          return '<label><input type="checkbox" id="axf-' + k[0] + '"' + (m && m[k[0]] && !(k[0] === 'sales_ops' && m.dados_bi) ? ' checked' : '') + '> ' + k[1] + '</label>';
+        [['debito_tecnico', 'Débito técnico'], ['dados_bi', 'Dados/BI'], ['spike', 'Spike']].map(function (k) {
+          return '<label><input type="checkbox" id="axf-' + k[0] + '"' + (m && m[k[0]] ? ' checked' : '') + '> ' + k[1] + '</label>';
         }).join('') + '</div></div>' +
         // OS BIs presos a marca Dados/BI (`bisMostraCaixa`): some sem a marca, mas o que ja foi marcado nao se perde.
         '<div class="axf-f axf-l" id="axf-bis-caixa" style="display:none"><span class="rt">BIs impactados <span class="note">— para rastrear o que foi feito em cada um</span></span>' +
@@ -830,14 +828,14 @@
     if (el('axf-etapa')) f.etapa = val('axf-etapa');
     f.impacto = val('axf-impacto'); f.urgencia = val('axf-urgencia');
     if (!dev) {
-      f.dev = val('axf-dev') === '__manual__' ? val('axf-dev-manual') : val('axf-dev');
+      if (el('axf-dev')) f.dev = val('axf-dev') === '__manual__' ? val('axf-dev-manual') : val('axf-dev');
       f.prioridade = val('axf-prioridade');
       f.entrega_usuario = val('axf-entrega-usuario');
       f.data_solicitacao = val('axf-data-solicitacao');
       f.poker_pontos = val('axf-pontos');
       f.horas = val('axf-horas');
       f.debito_tecnico = marcado('axf-debito_tecnico'); f.dados_bi = marcado('axf-dados_bi');
-      f.sales_ops = marcado('axf-sales_ops'); f.spike = marcado('axf-spike');
+      f.spike = marcado('axf-spike');
       var s = el('axf-sprint');
       if (s && !s.disabled) f.sprint = s.value;
       /* OS CAMPOS RAROS SO VAO QUANDO MEXIDOS (na edicao): o patch leva o que
@@ -1270,8 +1268,8 @@
     if (pts) pts.addEventListener('change', function () { EST.pokerNaMao = true; pintaPoker(); });
     var rs = el('axf-resumo');
     if (rs) rs.addEventListener('input', contaResumo);
-    var dbi = el('axf-dados_bi'), sop = el('axf-sales_ops');
-    [dbi, sop].forEach(function (x) { if (x) x.addEventListener('change', pintaBis); });
+    var dbi = el('axf-dados_bi');
+    if (dbi) dbi.addEventListener('change', pintaBis);
     // Enter nos campos de lista inclui, como no admin (sem Enter a pessoa clicaria no "+ Incluir" toda vez).
     ov.addEventListener('keydown', function (e) {
       if (e.key !== 'Enter' || e.ctrlKey || e.metaKey) return;
@@ -1289,11 +1287,6 @@
       var man = el('axf-dev-manual');
       man.style.display = dsel.value === '__manual__' ? '' : 'none';
       if (dsel.value === '__manual__') man.focus();
-    });
-    // Dados/BI e Sales Ops sao exclusivos, como no admin.
-    ['axf-dados_bi', 'axf-sales_ops'].forEach(function (id, i) {
-      var x = el(id);
-      if (x) x.addEventListener('change', function () { var y = el(i ? 'axf-dados_bi' : 'axf-sales_ops'); if (x.checked && y) y.checked = false; });
     });
     ov.addEventListener('click', function (e) {
       if (e.target === ov) { fecha(false); return; }

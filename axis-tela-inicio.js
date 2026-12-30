@@ -26,7 +26,7 @@
    que poe o nome de quem pegou). Os indicadores seguem sendo so os dele.
    Como o painel (368342d e 5c849fb): o quadro abre na sprint atual — outra
    sprint, "Todas" ou "Fora da sprint" pelo filtro, e o Limpar volta para ela
-   — e o filtro "Times" soma a fila de Dados/BI ou Sales Ops a do seu time.
+   — e o filtro "Times" soma a fila de Dados/BI a do seu time.
 
    AS CONTAS SAO DOS MODULOS (sprint.js, prazo.js, capacidade.js,
    homologacao.js, devolucao.js). O que nao existe em modulo e foi copiado de
@@ -990,7 +990,7 @@
       // Times (5c849fb): por padrao so o seu time; a escolha soma a fila e a vitrine do outro.
       (AC && AC.times ? '<span class="qd-par"><label class="note" for="ini-times">Times</label>' +
         '<select id="ini-times" class="in" data-ini="times" style="height:36px" title="Por padrão aparece só o seu time. Escolha outro para ver a fila dele e poder ajudar.">' +
-        opt('', 'Só o meu time', times) + opt('dados', '+ Dados/BI', times) + opt('sales', '+ Sales Ops', times) + opt('todos', 'Todos os times', times) + '</select></span>' : '') +
+        opt('', 'Só o meu time', times) + opt('dados', '+ Dados/BI', times) + opt('todos', 'Todos os times', times) + '</select></span>' : '') +
       '<span class="qd-par"><label class="note" for="ini-tipo">Tipo</label><select id="ini-tipo" class="in" data-meu="tipo" style="height:36px">' +
         TIPOS_MEU.map(function (o) { return opt(o[0], o[1] + ' (' + nTipo(o[0]) + ')', MEU.tipo); }).join('') + '</select></span>' +
       '<span class="qd-par"><label class="note" for="ini-tema">Tema</label><select id="ini-tema" class="in" data-meu="tema" style="height:36px;max-width:240px">' +

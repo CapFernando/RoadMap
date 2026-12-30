@@ -598,7 +598,6 @@
     if (pr && window.ORDEMKB) c.push(H.chip('Prioridade ' + ORDEMKB.rotulo(m).toLowerCase(), pr === 'alta' ? 'wn' : 'bk'));
     if (window.SPRINTPO && SPRINTPO.ehPrioritariaDaSprint(m)) c.push(H.chip(H.ico('zap') + ' Prioritária da sprint', 'ac'));
     if (m.dados_bi) c.push(H.chip(H.ico('chart') + ' Dados/BI', 'in'));
-    else if (m.sales_ops) c.push(H.chip(H.ico('trend') + ' Sales Ops', 'in'));
     if (m.spike) c.push(H.chip(H.ico('search') + ' Spike', 'in'));
     if (m.debito_tecnico) c.push(H.chip('Débito técnico', 'pu'));
     /* A ESTRELA (`destaqueAlterna`, admin.html): para o PM/PO e um botao que
@@ -1204,7 +1203,6 @@
     if (m.concluido_em) out.push(['Concluída em', dataEnt(m.concluido_em)]);
     if (m.debito_tecnico) out.push(['Débito técnico']);
     if (m.dados_bi) out.push(['Dados / BI']);
-    else if (m.sales_ops) out.push(['Sales Ops']);
     var bis = window.BIS ? BIS.daDemanda(m) : [];
     if (bis.length) out.push(['BIs', bis.join(' · ')]);
     if (m.sprint) out.push(['Sprint', m.sprint]);
@@ -1618,7 +1616,7 @@
                  'O que foi testado, em que ambiente, o que passou ou falhou', true) +
         '<div class="it-qa-ac">' + (ab && !ab.inicio_em ? AC.botao('iniciarTeste', m, 'Iniciar teste', 'btn', { ico: 'clock', titulo: 'Marca o início do teste' }) : '') +
         AC.botao('qaNegar', m, 'Negado', 'btn perigo', { ico: 'undo', titulo: 'Volta ao dev (Em andamento) com o motivo escrito' }) +
-        AC.botao('qaParcial', m, 'Aprovado parcial', 'btn', { ico: 'check', titulo: 'Avança e abre tasks do que ficou de fora na próxima sprint, com menção a este card' }) +
+        AC.botao('qaParcial', m, 'Aprovado parcial', 'btn', { ico: 'check', titulo: 'Avança e abre tasks do que ficou de fora no Backlog, com menção a este card' }) +
         AC.botao('qaAprovar', m, 'Aprovado', 'btnp ok', { ico: 'check', titulo: 'Avança para ' + ((H.ETAPA_POR_ID[e.proximo] || {}).rotulo || e.proximo) }) + '</div>';
     } else if (m.aprovacao_parcial) c1 = parcialHTML(m.aprovacao_parcial);
     else c1 = '<div class="it-qa-st">' + statusPassagem(pa, col === 'em_andamento' ? 'Aguardando a entrega do dev.' : col === 'analise_qa' ? '<b>Na fila</b> · ' + H.esc(m.qa || 'sem QA') : '—') + '</div>';

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-build="abfe117ecd">
+<html lang="pt-BR" data-build="9a9e75709e">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -1699,7 +1699,7 @@
 <script src="selo-validacao.js?v=b4c09d0a6d"></script>
 <script src="devolucao.js?v=c9fa82ae51"></script>
 <script src="entrega-usuario.js?v=1b8aac9457"></script>
-<script src="sprint.js?v=12ea8d6e3d"></script>
+<script src="sprint.js?v=f26bde88d1"></script>
 <script src="ordem-kanban.js?v=7ebf61b647"></script>
 </head>
 <body>
@@ -2099,7 +2099,7 @@
                    sozinha para a sprint anterior a cada troca. -->
               <select id="spr-sel" onchange="_sprSel = this.value; renderGerSprint()"></select>
             </label>
-            <!-- Cada trilha tem a sua conta: Tecnologia, Dados/BI e Sales Ops. -->
+            <!-- Cada trilha tem a sua conta: Tecnologia e Dados/BI. -->
             <span id="spr-trilhas" class="spr-trilhas"></span>
             <label class="spr-check"><input type="checkbox" id="spr-so-risco" onchange="renderGerSprint()">
               Só as que estão em risco</label>
@@ -2578,18 +2578,9 @@
       <label class="tag-dados"
              title="Marque quando a demanda for do time de Dados/BI. A marca aparece no card do Kanban e na fila da sala do Planning Poker.">
         <input type="checkbox" id="m-dados-bi" style="width:auto;margin:0"
-               onchange="if (this.checked) document.getElementById('m-sales-ops').checked = false; bisMostraCaixa()" />
+               onchange="bisMostraCaixa()" />
         📊 <strong>Dados / BI</strong>
         <span style="font-size:12px;opacity:.75">— demanda do time de Dados · sprint contabilizada à parte</span>
-      </label>
-      <!-- SALES OPS: a segunda trilha com conta propria na sprint. Exclusiva com
-           Dados/BI — cada demanda conta em um placar so (`SPRINTPO.trilhaDe`). -->
-      <label class="tag-dados" style="margin-top:8px"
-             title="Marque quando a demanda for de Sales Ops. A sprint dela é contabilizada à parte, no placar de Sales Ops.">
-        <input type="checkbox" id="m-sales-ops" style="width:auto;margin:0"
-               onchange="if (this.checked) { document.getElementById('m-dados-bi').checked = false; bisMostraCaixa(); }" />
-        📈 <strong>Sales Ops</strong>
-        <span style="font-size:12px;opacity:.75">— demanda de Sales Ops · sprint contabilizada à parte</span>
       </label>
       <!-- OS BIs IMPACTADOS, presos a marca acima.
            "Escolho o assunto BI apenas — devo conseguir informar quais BIs
@@ -4786,7 +4777,6 @@ function refRemove(i) {
    decidiu que e de Dados, ou decidiu que nao e. */
 function matchDados(m, filtro) {
   if (!filtro) return true;
-  if (filtro === 'sales') return !!(m && m.sales_ops && !m.dados_bi);
   return filtro === 'dados' ? !!(m && m.dados_bi) : !(m && m.dados_bi);
 }
 
@@ -4817,8 +4807,6 @@ function opcoesDados() {
   return [
     { key: '', label: 'Todos', n: state.melhorias.length },
     { key: 'dados', label: '📊 Dados/BI', n },
-    { key: 'sales', label: '📈 Sales Ops',
-      n: state.melhorias.filter(m => !ehMesclada(m) && m.sales_ops && !m.dados_bi).length },
     { key: 'fora', label: 'Fora de Dados',
       n: state.melhorias.filter(m => !ehMesclada(m) && !m.dados_bi).length },
   ];
@@ -5304,15 +5292,12 @@ function esFiltrar(f) { _esFiltro = (_esFiltro === f ? 'todas' : f); renderEntre
    e mostra os numeros dela; clicar de novo volta a todos. Soma com o cartao. */
 let _esPessoa = '';
 function esPessoa(nome) { _esPessoa = (_esPessoa === nome ? '' : nome); renderEntregasSprint(); }
-/* A ESTEIRA (05/11/2026): "Crie um filtro com Dados/BI, Sales OPs e
-   desenvolvimento para sabermos o andamento por esteira." A mesma separacao do
-   filtro Times do painel do dev (`doMeuTime`): marcada Sales Ops (e nao Dados)
-   e Sales Ops; marcada Dados/BI, ou de dev da frente de Dados, e Dados/BI; o
-   resto — inclusive sem frente — e Desenvolvimento. */
+/* A ESTEIRA (05/11/2026): Dados/BI (pela marca, ou de dev da frente de Dados) e
+   Desenvolvimento (o resto, inclusive sem frente). Sales Ops saiu em 30/12/2026:
+   passaram a ser devs como os demais. */
 let _esEsteira = '';
-const ES_ESTEIRAS = [['dev', '💻 Desenvolvimento'], ['dados', '📊 Dados/BI'], ['sales', '📈 Sales Ops']];
+const ES_ESTEIRAS = [['dev', '💻 Desenvolvimento'], ['dados', '📊 Dados/BI']];
 function esteiraDe(m) {
-  if (m && m.sales_ops && !m.dados_bi) return 'sales';
   if (m && m.dados_bi) return 'dados';
   const P = window.PIPELINES;
   if (P && P.FRENTE_DADOS && P.daDemanda(m, state.devs_perfil) === P.FRENTE_DADOS) return 'dados';
@@ -6438,7 +6423,6 @@ function renderKanban() {
         }
       }
       if (m.dados_bi) badges.push('<span class="kb-dados" title="Demanda do time de Dados/BI">📊 Dados/BI</span>');
-      else if (m.sales_ops) badges.push('<span class="kb-dados" title="Demanda de Sales Ops — sprint contabilizada à parte">📈 Sales Ops</span>');
       if (SPRINTPO.ehPrioritariaDaSprint(m)) badges.push('<span class="kb-debito" title="Vencida no início da ' +
         esc(SPRINTPO.rotuloCurto(m.sprint_prioritaria.sprint)) + ' — entrou na sprint como prioritária">⚡ Prioritária</span>');
       /* OS BIs IMPACTADOS, no card. Um chip com a CONTA e os nomes na dica, e
@@ -6638,8 +6622,12 @@ function kbDrop(e, colKey) {
   /* DEPOIS DA PLANNING, SÓ COM SPRINT (29/10) — a mesma jornada do responsável:
      o card não sai do lugar, abre já na etapa escolhida e com o campo Sprint em
      foco. Escolher e salvar é o movimento inteiro. */
-  if (window.SPRINTPO &&
-      SPRINTPO.travaDeAlocacao(m, m.status_planejamento, colKey, window.PRAZO && PRAZO.hojeISO()).trava) {
+  const _leva = window.SPRINTPO && SPRINTPO.ehDonoDaSprint(_eu);
+  const _trvK = window.SPRINTPO
+    ? SPRINTPO.travaDeAlocacao(m, m.status_planejamento, colKey, window.PRAZO && PRAZO.hojeISO(), { leva: _leva }) : { trava: false };
+  // Fora da area de produto nao ha sprint a escolher: diz de quem e o passo.
+  if (_trvK.soProduto) { toast(_trvK.motivo, 'err'); renderKanban(); return; }
+  if (_trvK.trava) {
     toast('🏃 "' + (m.codigo || m.titulo) + '" precisa de sprint para ir a ' +
           (STATUS_LABELS[colKey] || colKey) + '.', 'err');
     renderKanban();
@@ -6929,6 +6917,10 @@ function populateDevSelect(currentVal) {
     manual.style.display = 'none';
     manual.value = '';
   }
+  // Trocar o responsável é do produto (30/12/2026); o servidor recusa igual.
+  const editando = !!(document.getElementById('m-id') || {}).value;
+  sel.disabled = manual.disabled = editando && !SPRINTPO.ehDonoDaSprint(_eu);
+  sel.title = sel.disabled ? SPRINTPO.SO_PRODUTO_TROCA_DEV : '';
 }
 
 function onDevSelectChange() {
@@ -10416,8 +10408,8 @@ function destaqueRenderNoCard(m) {
    usa, e uma segunda conta aqui faria o gerencial discordar do fechamento sobre
    a mesma semana.                                                            */
 let _sprSel = '';
-/* A TRILHA DO PLACAR. Tecnologia por padrão: Dados/BI e Sales Ops têm conta
-   própria e só aparecem quando escolhidas. Vale para o placar, o ranking, a
+/* A TRILHA DO PLACAR. Tecnologia por padrão: Dados/BI tem conta própria e só
+   aparece quando escolhida. Vale para o placar, o ranking, a
    lista, a linha das sprints e o relatório — os cinco leem `_sprTrilha`. */
 let _sprTrilha = 'tecnologia';
 
@@ -10719,6 +10711,7 @@ function renderGerSprint() {
 async function sprDirecionar(id, nome) {
   const m = (state.melhorias || []).find(x => x.id === id);
   if (!m || !nome) return;
+  if (!SPRINTPO.ehDonoDaSprint(_eu)) { toast(SPRINTPO.SO_PRODUTO_TROCA_DEV, 'err'); renderAll(); return; }
   const antes = m.dev || '';
   m.dev = nome;
   _dirtyMelhoriaIds.add(m.id);
@@ -14269,7 +14262,6 @@ function openModalMelhoria(id) {
   comiteAutoriza();
   comiteMostra();
   document.getElementById('m-dados-bi').checked      = !!m?.dados_bi;
-  document.getElementById('m-sales-ops').checked     = !m?.dados_bi && !!m?.sales_ops;
   _mBis = BIS.daDemanda(m);
   bisRender();
   // Card novo abre com a lista vazia; sem esta linha ela viria com os links do
@@ -15242,8 +15234,6 @@ async function saveMelhoria() {
        Sem esta marca, a flag voltava sozinha na mesma gravacao. */
     dados_bi_desligado:  !document.getElementById('m-dados-bi').checked &&
                          (existing.dados_bi === true || existing.dados_bi_desligado === true),
-    // Mesma razao: a marca de Sales Ops separa a conta da sprint (`SPRINTPO.trilhaDe`).
-    sales_ops:           document.getElementById('m-sales-ops').checked,
     /* A MARCA DE PRIORITARIA NASCE NO INICIO DA SPRINT (`SPRINTPO.iniciar`), e
        nao neste formulario. Repassar o que existe evita que salvar qualquer
        outro campo a apague — a armadilha de sempre da lista fechada. */
@@ -15344,7 +15334,8 @@ async function saveMelhoria() {
      campo à vista, e não pela recusa depois. */
   if (window.SPRINTPO) {
     const _trv = SPRINTPO.travaDeAlocacao(obj, existing.status_planejamento || (id ? '' : 'backlog'),
-                                          sp, window.PRAZO && PRAZO.hojeISO());
+                                          sp, window.PRAZO && PRAZO.hojeISO(), { leva: SPRINTPO.ehDonoDaSprint(_eu) });
+    if (_trv.soProduto) { toast(_trv.motivo, 'err'); document.getElementById('m-status').focus(); return; }
     if (_trv.trava) {
       toast('🏃 Escolha a sprint: depois da Planning ela é obrigatória.', 'err');
       document.getElementById('m-sprint').focus();
@@ -16218,14 +16209,10 @@ async function uAreaProduto(login, produto) {
   await renderUsuarios();
 }
 
-/* KANBAN SEM TRAVAS E MARCA DO COMITE (PRD RF-22 a RF-24): eram listas fixas
-   no codigo (Josias e Rikelme; Guilherme Augusto). Agora sao marcas da conta,
-   que qualquer admin liga. A do comite so aparece em conta que nao e admin. */
+/* MARCA DO COMITE (PRD RF-23 e RF-24): marca da conta, que qualquer admin liga e
+   so aparece em conta que nao e admin. O "kanban sem travas" saiu em 30/12/2026. */
 function uMarcasConta(u, l) {
-  return '<label class="us-spike" title="Move todo o Kanban de Desenvolvimento e Sales Ops sem as travas do painel do dev (menos Dados/BI)">' +
-    '<input type="checkbox"' + (u.kanban_livre ? ' checked' : '') +
-    ' onchange="uMarcaConta(\'kanban-livre\', \'' + l + '\', this.checked)"> kanban sem travas</label>' +
-    (u.papel === 'admin' ? '' : '<label class="us-spike" title="Pode marcar o validado pelo comitê (admin já pode)">' +
+  return (u.papel === 'admin' ? '' : '<label class="us-spike" title="Pode marcar o validado pelo comitê (admin já pode)">' +
     '<input type="checkbox"' + (u.marca_comite ? ' checked' : '') +
     ' onchange="uMarcaConta(\'marca-comite\', \'' + l + '\', this.checked)"> marca o comitê</label>');
 }
@@ -16233,7 +16220,7 @@ function uMarcasConta(u, l) {
 async function uMarcaConta(op, login, liga) {
   try {
     await uChamar(op, { login, liga });
-    const nome = op === 'kanban-livre' ? 'kanban sem travas' : 'marca o comitê';
+    const nome = 'marca o comitê';
     toast((liga ? 'Ligado' : 'Desligado') + ' "' + nome + '" para ' + login + '.', 'ok');
   } catch (e) { toast(e.message, 'err'); }
   await renderUsuarios();
@@ -16822,7 +16809,6 @@ function entregaHTML(m, opts) {
   if (m.concluido_em) meta.push('<span>Concluída em: <strong>' + esc(formatDate(m.concluido_em)) + '</strong></span>');
   if (m.debito_tecnico) meta.push('<span><strong>🧱 Débito técnico</strong></span>');
   if (m.dados_bi) meta.push('<span><strong>📊 Dados / BI</strong></span>');
-  else if (m.sales_ops) meta.push('<span><strong>📈 Sales Ops</strong></span>');
   const _biM = BIS.daDemanda(m);
   if (_biM.length) meta.push('<span><strong>📈 BIs:</strong> ' + esc(_biM.join(' · ')) + '</span>');
   if (m.sprint) meta.push('<span>Sprint: <strong>' + esc(m.sprint) + '</strong></span>');
@@ -17193,7 +17179,7 @@ async function valDecidir(aprovar, obs, idExplicito) {
   /* APROVAR E CONCLUIR, e concluir exige sprint (02/11/2026) — a mesma regra do
      arraste e do modal (`SPRINTPO.travaDeAlocacao`); o servidor recusa igual. */
   if (aprovar && window.SPRINTPO) {
-    const trvA = SPRINTPO.travaDeAlocacao(m, m.status_planejamento, 'concluido', PRAZO.hojeISO());
+    const trvA = SPRINTPO.travaDeAlocacao(m, m.status_planejamento, 'concluido', PRAZO.hojeISO(), { leva: SPRINTPO.ehDonoDaSprint(_eu) });
     if (trvA.trava) {
       levaAoCampo(id, 'm-sprint', trvA.motivo);
       return;

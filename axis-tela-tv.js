@@ -304,7 +304,7 @@
      (#tv/<id>; sem id, a "TV principal") e le o perfil da base — que ela ja
      rele a cada 30 s —, entao a mudanca chega sozinha. `forcar_em` novo faz a
      TV recarregar a pagina inteira (e pegar a versao nova do sistema). */
-  var TRILHAS_TV = ['', 'tecnologia', 'dados_bi', 'sales_ops'];
+  var TRILHAS_TV = ['', 'tecnologia', 'dados_bi'];
   /* `ordem` = a sequencia dos projetos (vale para a tabela e para o Gantt);
      `tabela` = os que entram na "Conclusao dos projetos foco" (vazio =
      automatico); `projetos` = os do Gantt (ate 4). */
@@ -868,7 +868,7 @@
       '<div class="tt">' + esc(nomeTr) + ' · Sprint ' + esc(S.rotuloCurto(r)) +
       '</div>' +
       '<div class="ctl">' +
-      (pref.pessoal ? '<select data-tv="trilha" aria-label="Time">' + [['', 'Todos'], ['tecnologia', 'Desenvolvimento'], ['dados_bi', 'Dados/BI'], ['sales_ops', 'Sales Ops']].map(function (t) {
+      (pref.pessoal ? '<select data-tv="trilha" aria-label="Time">' + [['', 'Todos'], ['tecnologia', 'Desenvolvimento'], ['dados_bi', 'Dados/BI']].map(function (t) {
           return '<option value="' + t[0] + '"' + (t[0] === pref.trilha ? ' selected' : '') + '>' + t[1] + '</option>';
         }).join('') + '</select>' +
 
